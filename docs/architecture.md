@@ -26,3 +26,7 @@ See [evidence contract](evidence.md). Treat source, input parameters, artifacts 
 
 Reference implementation is experimental. Stable promotion and full contract conformance are gated by issues and end-to-end positive/negative acceptance, not by existence of YAML.
 
+
+## Native CLI profile
+
+See [CLI distribution](cli.md) and [ADR-004](adr/004-cli-oci.md). Go CLI uses GoReleaser, ORAS and shared evidence policy; combined canonical packaging remains separately gated.

@@ -1,0 +1,44 @@
+name: Go source checks
+on:
+  workflow_call:
+    inputs:
+      directory:
+        type: string
+        default: .
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh go gotestsum golangci-lint
+      - env:
+          DIRECTORY: ${{ inputs.directory }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
+          cd "source/$DIRECTORY"
+          export GOTOOLCHAIN=local
+          gotestsum -- -race -count=1 ./...
+          go vet ./...
+          go mod verify
+          golangci-lint run
+          go run golang.org/x/vuln/cmd/govulncheck@v1.1.4 ./...
+

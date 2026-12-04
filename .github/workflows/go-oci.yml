@@ -5,27 +5,20 @@ on:
       target:
         type: string
         default: ./cmd/app
+      publish-latest:
+        type: boolean
+        default: false
 permissions: {}
 jobs:
   check:
-    runs-on: ubuntu-latest
+    uses: ./.github/workflows/go-check.yml
     permissions:
       contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: '1.27.4'
-          cache: false
-      - run: go test -race -count=1 ./...
-      - run: go vet ./...
-      - run: go mod verify
   build:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
     needs: check
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
@@ -36,14 +29,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          path: source
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          go-version: '1.27.4'
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
           cache: false
-      - uses: ko-build/setup-ko@61b4d1d396f5b2e7d6bb6fefdce3dc38d1a13445 # v0.10
-        with:
-          version: v0.19.1
+      - run: .ci/scripts/install-tools.sh go ko oras
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
@@ -53,17 +51,17 @@ jobs:
         id: publish
         env:
           TARGET: ${{ inputs.target }}
-        shell: bash
         run: |
           set -euo pipefail
-          [[ "$TARGET" =~ ^\./[a-zA-Z0-9_./-]+$ ]]
+          [[ "$TARGET" =~ ^\./[a-zA-Z0-9_./-]+$ && "$TARGET" != *..* ]]
+          cd source
           export KO_DOCKER_REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
-          export CGO_ENABLED=0
+          export CGO_ENABLED=0 GOTOOLCHAIN=local
           tag="candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           ref=$(ko build --bare --sbom=none --platform=linux/amd64,linux/arm64 --tags "$tag" "$TARGET")
           digest=${ref##*@}
           [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          index=$(docker buildx imagetools inspect --raw "$KO_DOCKER_REPO@$digest")
+          index=$(oras manifest fetch "$KO_DOCKER_REPO@$digest")
           matrix=$(jq -ce '
             .manifests | map({digest, arch:.platform.architecture, os:.platform.os}) |
             select(length == 2 and ([.[].arch]|sort)==["amd64","arm64"] and all(.[]; .os=="linux" and (.digest|test("^sha256:[a-f0-9]{64}$")))) |
@@ -76,6 +74,7 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     permissions:
       packages: read
     steps:
@@ -90,116 +89,146 @@ jobs:
           DIGEST: ${{ matrix.digest }}
           ARCH: ${{ matrix.arch }}
         run: docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --platform "linux/$ARCH" "$IMAGE@$DIGEST" --version
-  provenance:
-    needs: [build, smoke]
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-      attestations: write
-      id-token: write
-    steps:
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
-        with:
-          subject-name: ${{ needs.build.outputs.image }}
-          subject-digest: ${{ needs.build.outputs.digest }}
-          push-to-registry: true
-          create-storage-record: false
-      - name: Index test result
-        env:
-          MATRIX: ${{ needs.build.outputs.matrix }}
-        run: |
-          jq -n --arg repo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --arg commit "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --argjson matrix "$MATRIX" '
-            {result:"PASSED",configuration:[{uri:$repo,digest:{gitCommit:$commit}}],url:($repo+"/actions/runs/"+$run),passedTests:(["go-test-race","go-vet","go-mod-verify"]+[$matrix.include[]|("smoke-linux-"+.arch)]),warnedTests:[],failedTests:[]}
-          ' > test-result.json
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ needs.build.outputs.image }}
-          subject-digest: ${{ needs.build.outputs.digest }}
-          predicate-type: https://in-toto.io/attestation/test-result/v0.1
-          predicate-path: test-result.json
-          push-to-registry: true
-          create-storage-record: false
   platform-evidence:
     needs: [build, smoke]
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
       attestations: write
       id-token: write
     steps:
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
         with:
           install: false
-      - name: Scan immutable image
-        env:
-          IMAGE: ${{ needs.build.outputs.image }}
-          DIGEST: ${{ matrix.digest }}
-        run: mise exec syft@1.57.2 -- syft "registry:$IMAGE@$DIGEST" -o spdx-json=sbom.spdx.json
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ needs.build.outputs.image }}
-          subject-digest: ${{ matrix.digest }}
-          sbom-path: sbom.spdx.json
-          push-to-registry: true
-          create-storage-record: false
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ needs.build.outputs.image }}
-          subject-digest: ${{ matrix.digest }}
-          push-to-registry: true
-          create-storage-record: false
-      - name: Platform test result
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: |
-          jq -n --arg repo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --arg commit "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg arch "$ARCH" '
-            {result:"PASSED",configuration:[{uri:$repo,digest:{gitCommit:$commit}}],url:($repo+"/actions/runs/"+$run),passedTests:[("smoke-linux-"+$arch)],warnedTests:[],failedTests:[]}
-          ' > test-result.json
-      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ needs.build.outputs.image }}
-          subject-digest: ${{ matrix.digest }}
-          predicate-type: https://in-toto.io/attestation/test-result/v0.1
-          predicate-path: test-result.json
-          push-to-registry: true
-          create-storage-record: false
-  sign:
-    needs: [build, provenance, platform-evidence]
-    runs-on: ubuntu-latest
-    permissions:
-      packages: write
-      id-token: write
-    steps:
+          cache: false
+      - run: .ci/scripts/install-tools.sh oras syft grype cosign
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
+      - uses: ./.ci/actions/oci-evidence
         with:
-          cosign-release: v3.1.6
+          kind: image
+          image: ${{ needs.build.outputs.image }}
+          root: ${{ needs.build.outputs.digest }}
+          subject: ${{ matrix.digest }}
+          platform: ${{ matrix.os }}/${{ matrix.arch }}
+          workflow: ${{ job.workflow_ref }}
+  index-evidence:
+    needs: [build, smoke, platform-evidence]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh oras cosign
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: ./.ci/actions/oci-evidence
+        with:
+          kind: image
+          image: ${{ needs.build.outputs.image }}
+          root: ${{ needs.build.outputs.digest }}
+          subject: ${{ needs.build.outputs.digest }}
+          platform: index
+          workflow: ${{ job.workflow_ref }}
+  verify:
+    needs: [build, index-evidence]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh oras cosign gh
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
       - env:
+          GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ needs.build.outputs.image }}
-          DIGEST: ${{ needs.build.outputs.digest }}
-          MATRIX: ${{ needs.build.outputs.matrix }}
+          ROOT: ${{ needs.build.outputs.digest }}
+          WORKFLOW: ${{ job.workflow_ref }}
+          REVISION: ${{ job.workflow_sha }}
+        run: .ci/scripts/verify-oci.sh image "$IMAGE" "$ROOT" "$WORKFLOW" "$REVISION"
+  promote:
+    if: inputs.publish-latest && github.ref_protected && github.ref == 'refs/heads/main'
+    needs: [build, verify]
+    concurrency:
+      group: image-latest-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh oras gh
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ needs.build.outputs.image }}
+          ROOT: ${{ needs.build.outputs.digest }}
         run: |
-          cosign sign --yes "$IMAGE@$DIGEST"
-          while read -r child; do cosign sign --yes "$IMAGE@$child"; done < <(jq -r '.include[].digest' <<< "$MATRIX")
-  # Stable promotion intentionally absent until independent verification,
-  # index inventory, vulnerability policy and end-to-end acceptance are implemented.
+          set -euo pipefail
+          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
+          oras tag "$IMAGE@$ROOT" "$GITHUB_SHA"
+          [[ "$(oras resolve "$IMAGE:$GITHUB_SHA")" == "$ROOT" ]]
+          oras tag "$IMAGE@$ROOT" latest
+          [[ "$(oras resolve "$IMAGE:latest")" == "$ROOT" ]]
 

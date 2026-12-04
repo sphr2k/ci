@@ -3,13 +3,22 @@ on:
   pull_request:
   push:
     branches: [main]
+{% if profile == "cli" %}
+    tags: ['v*']
+{% endif %}
 permissions: {}
 jobs:
   go:
     permissions:
-      contents: read
+      contents: {% if profile == "cli" %}write{% else %}read{% endif %}
       packages: write
       id-token: write
       attestations: write
+{% if profile == "cli" %}
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@{{ ci_ref }}
+    with:
+      binary: {{ module.split('/')[-1] }}
+      publish-release: false
+{% else %}
     uses: sphr2k/ci/.github/workflows/go-oci.yml@{{ ci_ref }}
-
+{% endif %}

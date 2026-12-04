@@ -6,7 +6,10 @@ on:
 {% if profile == "cli" %}
     tags: ['v*']
 {% endif %}
-permissions: {}
+{% raw %}concurrency:
+  group: ci-caller-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+{% endraw %}permissions: {}
 jobs:
   go:
     permissions:

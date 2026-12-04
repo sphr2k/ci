@@ -1,0 +1,74 @@
+name: OCI evidence
+description: Issue signed evidence for one immutable OCI subject after required jobs passed
+inputs:
+  kind:
+    required: true
+    description: cli or image
+  image:
+    required: true
+    description: Fully qualified OCI repository
+  root:
+    required: true
+    description: Root index digest
+  subject:
+    required: true
+    description: Exact subject digest
+  platform:
+    required: true
+    description: index or platform
+  workflow:
+    required: true
+    description: Actual job workflow ref
+runs:
+  using: composite
+  steps:
+    - id: prepare
+      shell: bash
+      env:
+        KIND: ${{ inputs.kind }}
+        IMAGE: ${{ inputs.image }}
+        ROOT: ${{ inputs.root }}
+        SUBJECT: ${{ inputs.subject }}
+        PLATFORM: ${{ inputs.platform }}
+        WORKFLOW: ${{ inputs.workflow }}
+      run: '"$GITHUB_ACTION_PATH/../../scripts/prepare-evidence.sh" "$KIND" "$IMAGE" "$ROOT" "$SUBJECT" "$PLATFORM" "$WORKFLOW"'
+    - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        push-to-registry: true
+        create-storage-record: false
+    - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        sbom-path: evidence/sbom.json
+        push-to-registry: true
+        create-storage-record: false
+    - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        predicate-type: https://in-toto.io/attestation/test-result/v0.1
+        predicate-path: evidence/test.json
+        push-to-registry: true
+        create-storage-record: false
+    - if: inputs.platform != 'index'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        predicate-type: https://sphr2k.github.io/ci/vulnerability-result/v1
+        predicate-path: evidence/vulnerability.json
+        push-to-registry: true
+        create-storage-record: false
+    - if: inputs.kind == 'cli' && inputs.platform != 'index'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-path: ${{ steps.prepare.outputs.archive }}
+    - shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        SUBJECT: ${{ inputs.subject }}
+      run: cosign sign --yes "$IMAGE@$SUBJECT"
+

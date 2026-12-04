@@ -11,7 +11,7 @@ Reusable language-independent GitHub Actions CI and supply-chain contracts. Go/O
 ```sh
 REF=$(gh api repos/sphr2k/ci/commits/main --jq .sha)
 uvx copier copy --vcs-ref "$REF" \
-  -d language=go -d module=github.com/OWNER/PROJECT \
+  -d language=go -d profile=image -d module=github.com/OWNER/PROJECT \
   -d ci_ref="$REF" gh:sphr2k/ci ./project
 cd project
 mise trust
@@ -26,3 +26,7 @@ The initial template is a minimal Go executable with a --version smoke contract.
 
 Public repository does not imply an open-source license; license selection remains pending.
 
+
+## Native CLI distribution
+
+See [CLI artifact contract](docs/cli.md). Use Copier with `-d profile=cli` or call the experimental go-cli workflow; production support requires end-to-end acceptance.

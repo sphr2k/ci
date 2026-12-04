@@ -6,3 +6,5 @@
 
 GitHub Issues own implementation and acceptance. These decisions establish intended architecture, not observed production conformance.
 
+
+- [004 — CLI OCI artifacts](004-cli-oci.md)

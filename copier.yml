@@ -14,3 +14,9 @@ ci_ref:
   help: Reviewed full commit SHA of sphr2k/ci
   validator: "{% if not ci_ref | regex_search('^[0-9a-f]{40}$') %}Expected a 40-character commit SHA{% endif %}"
 
+profile:
+  type: str
+  choices:
+    - image
+    - cli
+  default: image

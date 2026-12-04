@@ -24,11 +24,11 @@ jobs:
       publish-release: false
 {% if target != './cmd/app' %}
       target: {{ target }}
-{% endif %}
+{% endif -%}
 {% else %}
     uses: sphr2k/ci/.github/workflows/go-oci.yml@{{ ci_ref }}
 {% if target != './cmd/app' %}
     with:
       target: {{ target }}
-{% endif %}
-{% endif %}
+{% endif -%}
+{% endif -%}

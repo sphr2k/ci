@@ -1,0 +1,5 @@
+# Pin the runtime base by digest before production use.
+defaultBaseImage: cgr.dev/chainguard/static:latest
+defaultEnv:
+  - CGO_ENABLED=0
+

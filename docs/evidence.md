@@ -1,0 +1,32 @@
+# Evidence contract
+
+## Required for production Go OCI releases
+
+| Evidence | Index digest | Each platform manifest digest |
+| --- | --- | --- |
+| Keyless Cosign signature | required | required |
+| SLSA v1 build provenance (https://slsa.dev/provenance/v1) | required | required |
+| Signed SPDX 2.3 (https://spdx.dev/Document/v2.3) | platform manifest inventory | Syft final image scan |
+| in-toto test result (https://in-toto.io/attestation/test-result/v0.1) | complete qualification | platform-specific runtime test |
+| Vulnerability evidence | policy summary | assessed final image |
+
+GitHub Artifact Attestations should be stored in GitHub and pushed to GHCR. Verify registry-discoverable bundles, not merely a local JSON file. Cosign standalone signatures are separate from signed attestations. SBOMs must describe exact final images; do not silently scan only the default architecture. Index inventory records all child manifest digests, platforms and links to child evidence; it is not itself a full filesystem inventory. No fabricated materials or claims of binary reuse. Source provenance records source revision, trusted build workflow and run; if additional base/toolchain inputs are necessary and unavailable in GitHub-generated provenance, provide independently verified supplementary evidence rather than changing signed claims.
+
+Test result uses standard in-toto v0.1 with result PASSED, configuration ResourceDescriptor containing source commit and workflow/test configuration, run URL, passedTests, warnedTests and failedTests. A source suite is a source test, not a runtime test. Qualification for an image binds exact image digest and the source commit actually built. Index qualification requires all expected child digests and each required test result. Runtime smoke runs the immutable platform image on an appropriate runner (native preferred, explicit emulation only if policy permits). No result may be inferred from mere job presence, skipped or soft-failed jobs. Test names are policy-defined; individual suite names must match actual execution. Reports may be preserved as workflow artifacts, but are not substitute for signed evidence.
+
+## Verification and release
+
+Independently enumerate the index and verify exactly the required platforms and subject digests. Verify Cosign identity and GitHub OIDC issuer; verify each GitHub attestation using gh attestation verify with source repo, commit/ref, signer workflow/revision, hosted-runner policy and exact predicate URI. Validate verified payloads (not unverified JSON): source and invocation, required tests, no warnings/failures, inventory consistency and SBOM/vulnerability policy. Reject missing, mismatched, duplicate-conflicting, wrong identity, wrong ref, wrong run or unsupported predicate. Fail closed on registry/network errors, with bounded retries only. Promote immutable digest with crane only after complete verification; verify tag resolution afterwards. Document public vs private package access and downstream verification.
+
+The reference workflow is not a production release contract implementation until all required gates pass. No stable tags until that acceptance is recorded.
+
+## Upstream contracts
+
+- https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/increase-security-rating
+- https://github.com/actions/attest
+- https://github.com/in-toto/attestation/blob/main/spec/predicates/test-result.md
+- https://slsa.dev/spec/v1.0/provenance
+- https://ko.build/
+- https://github.com/anchore/syft
+- https://docs.sigstore.dev/
+

@@ -1,0 +1,28 @@
+# Architecture
+
+## Goals and boundaries
+
+GitHub-hosted Actions and GHCR are the initial execution and artifact platform. The shared core owns immutable artifact identities, evidence generation, verification and release policy. Language adapters own compilation, native tests, lint, dependency analysis and package-specific build inputs. Go uses mise locally, native Go, gotestsum, golangci-lint, govulncheck and ko. TypeScript is a later adapter; no Node implementation is implied.
+
+Use standard upstream tools: actions/attest for SLSA v1 and in-toto predicates; Cosign keyless image signing; Syft SPDX 2.3; Grype for vulnerability assessment; crane for OCI discovery/promotion; gh attestation verify and small jq/OPA policy for verified claims. GoReleaser for future standalone CLI artifacts, not required for OCI. No custom runner, signing stack or OCI assembler.
+
+## Workflow API
+
+Versioned reusable workflows called at immutable commit SHA. Go OCI v1 contract: one root module, pure Go static executable, explicit package path (default ./cmd/app), Linux amd64/arm64, pinned runtime base, executable accepts --version and exits zero. Future typed inputs may extend test suites; arbitrary shell commands are not signing-policy inputs. Image path is derived from caller repository, not arbitrary supplied registry. Caller owns repo branch protection, publication authorization and package access. No secrets passed to untrusted PRs; no pull_request_target execution of PR code.
+
+Source checks -> candidate push -> immutable index/child resolution -> per-platform runtime tests -> evidence generation -> independent verification -> stable aliases. Build once; no rebuild on promotion. Candidate tags include run ID and attempt. All downstream steps consume verified digests, never mutable tags. Production evidence jobs do not execute caller code or source config. Separate permissions for read-only checks, package writing, attesting/signing and promotion. Hosted runners only. Candidate failures never create stable tags. Serialize promotion; version tags immutable, latest moves only after verified qualification and freshness check. Existing stable tags must not be overwritten. Required jobs may not be skipped, soft-failed or canceled. No claim of reproducible build merely from provenance.
+
+## Toolchain
+
+Pin Actions to reviewed commit SHAs and tools to exact versions/verified checksums with mise lockfiles for supported platforms; Renovate maintains pins. Production reusable workflow must not trust caller-controlled installer hooks in privileged jobs. Reference may use exact-version upstream installers while lock coverage is being implemented. Base image must be pinned by digest in supported release. Local checks and CI should share semantics. Caches are optimization, never evidence.
+
+## Scaffolding and evolution
+
+Copier template selected by language, with immutable template revision and explicit workflow SHA, minimal caller YAML and local mise tasks. Generated projects own module and application code. Central changes arrive through reviewed workflow-ref updates rather than copying the CI implementation. No template execution hooks or secrets. Validate scaffold output and update behavior in CI. If independently versioned language templates later diverge, split template repositories rather than building a custom generator.
+
+## Trust and release
+
+See [evidence contract](evidence.md). Treat source, input parameters, artifacts and attestations as potentially attacker-controlled until validated. Verify GitHub source repository, commit, protected publication ref, signer repo/workflow and reviewed signer revision, hosted runner and issuer. Scope credentials and avoid arbitrary shell injection. GitHub documents reusable workflows as a route to SLSA Build L3; evaluate isolation and provenance completeness before claiming L3. Public Sigstore transparency metadata is public. Private repos require a separately reviewed supported attestation strategy.
+
+Reference implementation is experimental. Stable promotion and full contract conformance are gated by issues and end-to-end positive/negative acceptance, not by existence of YAML.
+

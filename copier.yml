@@ -1,0 +1,16 @@
+_subdirectory: "scaffold/{{ language }}"
+_templates_suffix: .jinja
+language:
+  type: str
+  choices:
+    - go
+  default: go
+module:
+  type: str
+  help: Go module path (github.com/OWNER/PROJECT)
+  validator: "{% if not module | regex_search('^github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') %}Expected github.com/OWNER/PROJECT{% endif %}"
+ci_ref:
+  type: str
+  help: Reviewed full commit SHA of sphr2k/ci
+  validator: "{% if not ci_ref | regex_search('^[0-9a-f]{40}$') %}Expected a 40-character commit SHA{% endif %}"
+

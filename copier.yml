@@ -20,3 +20,9 @@ profile:
     - image
     - cli
   default: image
+
+target:
+  type: str
+  default: ./cmd/app
+  help: Go executable package (for existing-project adoption)
+  validator: "{% if not target | regex_search('^[.]/[A-Za-z0-9_./-]+$') or '..' in target %}Expected a relative Go package such as ./cmd/app{% endif %}"

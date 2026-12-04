@@ -14,5 +14,4 @@ run = "golangci-lint run"
 [tasks.check]
 depends = ["test", "lint"]
 [tasks.build]
-run = "go build -trimpath -o bin/app ./cmd/app"
-
+run = "go build -trimpath -o bin/{{ target.split('/')[-1] }} {{ target }}"

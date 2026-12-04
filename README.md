@@ -22,7 +22,7 @@ mise run check
 
 Review the generated files, commit the lockfile, then create the public project with `gh repo create OWNER/PROJECT --public --source=. --push` after initializing and committing Git. The reference workflow publishes only candidate images from trusted main pushes; stable promotion is deliberately not enabled yet. PRs run source checks only. The caller must be public for free GitHub Artifact Attestations.
 
-The initial template is a minimal Go executable with a --version smoke contract. Existing projects can adopt just the caller workflow and adapt their executable. No custom scaffolding CLI is needed. Copier updates should be reviewed; production workflow refs must be immutable and updated deliberately.
+The initial template is a minimal Go executable with a --version smoke contract. For existing projects, render into a temporary directory with `-d target=./cmd/PROJECT` and adopt the caller workflow and Copier answers. Reuse the generated mise tasks and ko configuration where applicable, keeping the project-owned module and command sources. No custom scaffolding CLI is needed. Copier updates should be reviewed; production workflow refs must be immutable and updated deliberately.
 
 Public repository does not imply an open-source license; license selection remains pending.
 

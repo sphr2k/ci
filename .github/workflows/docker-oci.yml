@@ -1,0 +1,107 @@
+name: Docker Bake OCI
+on:
+  workflow_call:
+    inputs:
+      bake-file:
+        type: string
+        default: docker-bake.hcl
+      target:
+        type: string
+        default: image
+      image-name:
+        type: string
+        required: true
+      smoke-argument:
+        type: string
+        default: --version
+    outputs:
+      image:
+        value: ${{ jobs.publish.outputs.image }}
+      digest:
+        value: ${{ jobs.publish.outputs.digest }}
+permissions: {}
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+        with:
+          platforms: arm64
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - uses: docker/bake-action@5be5f02ff8819ecd3092ea6b2e6261c31774f2b4
+        with:
+          source: .
+          files: ${{ inputs.bake-file }}
+          targets: ${{ inputs.target }}
+          provenance: mode=min
+          set: |
+            *.output=type=oci,dest=${{ runner.temp }}/image.tar
+            *.cache-from=type=gha,scope=${{ inputs.image-name }}
+            *.cache-to=type=gha,scope=${{ inputs.image-name }},mode=max
+      - name: Smoke-test each platform in the OCI archive
+        env:
+          SMOKE_ARGUMENT: ${{ inputs.smoke-argument }}
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends skopeo
+          archive="oci-archive:$RUNNER_TEMP/image.tar"
+          index=$(skopeo inspect --raw "$archive")
+          jq -e '[.manifests[] | select(.platform.os != "unknown") | .platform |
+            "\(.os)/\(.architecture)"] | sort == ["linux/amd64", "linux/arm64"]' <<< "$index"
+          for arch in amd64 arm64; do
+            skopeo --override-os linux --override-arch "$arch" copy "$archive" "docker-daemon:ci-smoke:$arch"
+            docker run --rm --platform "linux/$arch" --network none --read-only \
+              --cap-drop ALL --security-opt no-new-privileges "ci-smoke:$arch" "$SMOKE_ARGUMENT"
+          done
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+        with:
+          name: docker-oci-${{ inputs.image-name }}
+          path: ${{ runner.temp }}/image.tar
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+      digest: ${{ steps.publish.outputs.digest }}
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: docker-oci-${{ inputs.image-name }}
+          path: ${{ runner.temp }}
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish the tested OCI archive
+        id: publish
+        env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_NAME" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends skopeo
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/$IMAGE_NAME"
+          tag="candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          archive="oci-archive:$RUNNER_TEMP/image.tar"
+          skopeo copy --all --preserve-digests "$archive" "docker://$image:$tag"
+          digest=$(skopeo inspect --raw "$archive" | sha256sum | cut -d ' ' -f 1)
+          remote=$(skopeo inspect --raw "docker://$image:$tag" | sha256sum | cut -d ' ' -f 1)
+          test "$digest" = "$remote"
+          printf 'image=%s\ndigest=sha256:%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"

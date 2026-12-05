@@ -30,3 +30,14 @@ Reference implementation is experimental. Stable promotion and full contract con
 ## Native CLI profile
 
 See [CLI distribution](cli.md) and [ADR-004](adr/004-cli-oci.md). Go CLI uses GoReleaser, ORAS and shared evidence policy; combined canonical packaging remains separately gated.
+
+## Dockerfile OCI candidates
+
+Call `.github/workflows/docker-oci.yml` at a reviewed commit with a Bake
+target for linux/amd64 and linux/arm64. The caller owns the Dockerfile and
+Bake definition. Pull requests build and smoke-test both entrypoints with a
+read-only repository token. A separate public main-branch job publishes the
+tested OCI archive to GHCR under a run-specific candidate tag and checks the
+registry digest. BuildKit provenance accompanies the index. This candidate
+workflow does not grant production promotion or implement the Go release
+evidence contract.

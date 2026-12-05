@@ -5,6 +5,9 @@ on:
       target:
         type: string
         default: ./cmd/app
+      directory:
+        type: string
+        default: .
       publish-latest:
         type: boolean
         default: false
@@ -12,6 +15,8 @@ permissions: {}
 jobs:
   check:
     uses: ./.github/workflows/go-check.yml
+    with:
+      directory: ${{ inputs.directory }}
     permissions:
       contents: read
   build:
@@ -50,11 +55,13 @@ jobs:
       - name: Build candidate and resolve child manifests
         id: publish
         env:
+          DIRECTORY: ${{ inputs.directory }}
           TARGET: ${{ inputs.target }}
         run: |
           set -euo pipefail
           [[ "$TARGET" =~ ^\./[a-zA-Z0-9_./-]+$ && "$TARGET" != *..* ]]
-          cd source
+          [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
+          cd "source/$DIRECTORY"
           export KO_DOCKER_REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
           export CGO_ENABLED=0 GOTOOLCHAIN=local
           tag="candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"

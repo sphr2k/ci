@@ -224,11 +224,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IMAGE: ${{ needs.build.outputs.image }}
           ROOT: ${{ needs.build.outputs.digest }}
-        run: |
-          set -euo pipefail
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
-          oras tag "$IMAGE@$ROOT" "$GITHUB_SHA"
-          [[ "$(oras resolve "$IMAGE:$GITHUB_SHA")" == "$ROOT" ]]
-          oras tag "$IMAGE@$ROOT" latest
-          [[ "$(oras resolve "$IMAGE:latest")" == "$ROOT" ]]
-
+        run: .ci/scripts/promote-image.sh "$IMAGE" "$ROOT"

@@ -43,10 +43,14 @@ def tests(kind, platform):
         return ["smoke-" + platform.replace("/", "-")]
     return sorted(["go-test-race", "go-vet", "go-mod-verify", "go-lint", "go-vulncheck"] + ["smoke-" + p.replace("/", "-") for p in platforms(kind)])
 
+def invocation_uri(repo, run, attempt):
+    require(re.fullmatch(r"[0-9]+", run) and re.fullmatch(r"[0-9]+", attempt), "invalid run")
+    return f"https://github.com/{repo}/actions/runs/{run}/attempts/{attempt}"
+
+
 def predicate(kind, platform, repo, commit, run, attempt, workflow):
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "invalid source commit")
-    require(run.isdigit() and attempt.isdigit(), "invalid run")
-    return {"result":"PASSED","configuration":[{"uri":"git+https://github.com/"+repo,"digest":{"gitCommit":commit}},{"uri":workflow}],"url":f"https://github.com/{repo}/actions/runs/{run}/attempts/{attempt}","passedTests":tests(kind,platform),"warnedTests":[],"failedTests":[]}
+    return {"result":"PASSED","configuration":[{"uri":"git+https://github.com/"+repo,"digest":{"gitCommit":commit}},{"uri":workflow}],"url":invocation_uri(repo,run,attempt),"passedTests":tests(kind,platform),"warnedTests":[],"failedTests":[]}
 
 def inventory(index, kind, image, root):
     children = members(index, kind)
@@ -56,17 +60,47 @@ def inventory(index, kind, image, root):
         packages.append({"SPDXID":f"SPDXRef-Platform-{i}","name":platform,"downloadLocation":f"https://{image}@{child}","filesAnalyzed":False,"checksums":[{"algorithm":"SHA256","checksumValue":digest(child)}],"licenseConcluded":"NOASSERTION","licenseDeclared":"NOASSERTION","copyrightText":"NOASSERTION"})
     return {"spdxVersion":"SPDX-2.3","dataLicense":"CC0-1.0","SPDXID":"SPDXRef-DOCUMENT","name":image+" OCI index inventory","documentNamespace":"https://spdx.org/spdxdocs/ci-"+str(uuid.uuid5(uuid.NAMESPACE_URL,image+"@"+root)),"creationInfo":{"created":datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),"creators":["Tool: sphr2k-ci"]},"packages":packages,"relationships":[{"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":p["SPDXID"]} for p in packages]}
 
-def verify_statements(data, image, subject, expected_type, predicate_check=None):
-    require(isinstance(data,list) and data, "no verified attestations")
+def verify_statements(data, image, subject, expected_type, invocation, predicate_check):
+    require(isinstance(data, list) and data, "no verified attestations")
+    expected_digest = digest(subject)
     matches = []
     for item in data:
-        statement = item["verificationResult"]["statement"]
-        require(statement.get("predicateType")==expected_type, "wrong predicate type")
-        require(any(s.get("name")==image and s.get("digest",{}).get("sha256")==digest(subject) for s in statement["subject"]), "wrong attestation subject")
-        if predicate_check:
-            predicate_check(statement["predicate"])
-        matches.append(statement["predicate"])
-    require(matches, "missing matching predicate")
+        verified = item["verificationResult"]
+        certificate = verified.get("signature", {}).get("certificate", {})
+        # Reproducible artifacts can have verified evidence from earlier attempts.
+        # Only the run in the verified certificate selects evidence for this attempt.
+        if certificate.get("runInvocationURI") != invocation:
+            continue
+        statement = verified["statement"]
+        require(statement.get("predicateType") == expected_type, "wrong predicate type")
+        require(any(s.get("name") == image and s.get("digest", {}).get("sha256") == expected_digest
+                    for s in statement["subject"]), "wrong attestation subject")
+        value = statement["predicate"]
+        predicate_check(value, certificate)
+        matches.append(value)
+    require(matches, "no verified attestations for the current run and attempt")
+    return matches
+
+
+def verify_provenance(value, certificate, repo, commit, workflow):
+    source = "https://github.com/" + repo
+    ref = certificate.get("sourceRepositoryRef")
+    require(ref and certificate.get("sourceRepositoryURI") == source and
+            certificate.get("sourceRepositoryDigest") == commit, "provenance source certificate mismatch")
+    definition = value["buildDefinition"]
+    require(definition.get("buildType") == "https://actions.github.io/buildtypes/workflow/v1",
+            "unexpected provenance build type")
+    caller = definition["externalParameters"]["workflow"]
+    path = caller.get("path")
+    require(path and caller.get("repository") == source and caller.get("ref") == ref and
+            certificate.get("buildConfigURI") == f"{source}/{path}@{ref}", "provenance caller workflow mismatch")
+    dependencies = [item for item in definition["resolvedDependencies"] if item.get("uri") == f"git+{source}@{ref}"]
+    require(len(dependencies) == 1 and dependencies[0].get("digest", {}).get("gitCommit") == commit,
+            "provenance source dependency mismatch")
+    run = value["runDetails"]
+    signer = "https://github.com/" + workflow
+    require(run["builder"].get("id") == signer == certificate.get("buildSignerURI"), "provenance builder mismatch")
+    require(run["metadata"].get("invocationId") == certificate["runInvocationURI"], "provenance invocation mismatch")
 
 def main():
     p=argparse.ArgumentParser()
@@ -87,7 +121,7 @@ def main():
     elif a.cmd=="inventory":
         emit(inventory(load(a.index),a.kind,a.image,a.root))
     else:
-        def check(value):
+        def check(value, certificate):
             if a.type=="https://in-toto.io/attestation/test-result/v0.1":
                 require(value==predicate(a.kind,a.platform,a.repo,a.commit,a.run,a.attempt,a.workflow),"test qualification mismatch")
             elif a.type=="https://spdx.dev/Document/v2.3":
@@ -99,9 +133,10 @@ def main():
             elif a.type=="https://sphr2k.github.io/ci/vulnerability-result/v1":
                 require(value.get("result")=="PASSED" and value.get("threshold")=="high" and value.get("sbomSha256"),"vulnerability policy mismatch")
             elif a.type=="https://slsa.dev/provenance/v1":
-                require(value.get("buildDefinition") and value.get("runDetails"),"invalid SLSA provenance")
-        verify_statements(load(a.json),a.image,a.subject,a.type,check)
-        print("Verified predicate policy",a.type,a.subject)
+                verify_provenance(value, certificate, a.repo, a.commit, a.workflow)
+            else:
+                raise ValueError("unsupported predicate type")
+        emit(verify_statements(load(a.json), a.image, a.subject, a.type, invocation_uri(a.repo, a.run, a.attempt), check))
 
 if __name__=="__main__":
     main()

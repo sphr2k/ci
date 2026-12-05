@@ -8,8 +8,24 @@ config=$(mktemp)
 trap 'rm -f "$config"' EXIT
 jq -n --arg binary "$binary" --arg target "$target" '
  {version:2,project_name:$binary,
- builds:[{id:"cli",main:$target,binary:$binary,env:["CGO_ENABLED=0"],goos:["linux","darwin"],goarch:["amd64","arm64"],flags:["-trimpath"],ldflags:[]}],
- archives:[{ids:["cli"],formats:["tar.gz"],name_template:($binary+"_{{ .Os }}_{{ .Arch }}"),files:["none*"]}],
+ builds:[{
+   id:"cli",
+   main:$target,
+   binary:$binary,
+   env:["CGO_ENABLED=0"],
+   goos:["linux","darwin"],
+   goarch:["amd64","arm64"],
+   flags:["-trimpath"],
+   ldflags:["-s -w -X main.version={{.Version}} -X main.commit={{.Commit}} -X main.date={{.CommitDate}}"],
+   mod_timestamp:"{{.CommitTimestamp}}"
+ }],
+ archives:[{
+   ids:["cli"],
+   formats:["tar.gz"],
+   name_template:($binary+"_{{ .Os }}_{{ .Arch }}"),
+   files:["none*"],
+   builds_info:{owner:"root",group:"root"}
+ }],
  checksum:{name_template:"checksums.txt"}}' > "$config"
 goreleaser release --snapshot --clean --config "$config"
 mkdir "$out"

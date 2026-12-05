@@ -41,7 +41,7 @@ jobs:
           targets: ${{ inputs.target }}
           provenance: mode=min
           set: |
-            *.output=type=oci,dest=${{ runner.temp }}/image.tar
+            *.output=type=oci,dest=image.tar
             *.cache-from=type=gha,scope=${{ inputs.image-name }}
             *.cache-to=type=gha,scope=${{ inputs.image-name }},mode=max
       - name: Smoke-test each platform in the OCI archive
@@ -64,7 +64,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
         with:
           name: docker-oci-${{ inputs.image-name }}
-          path: ${{ runner.temp }}/image.tar
+          path: image.tar
           if-no-files-found: error
           compression-level: 0
           retention-days: 1

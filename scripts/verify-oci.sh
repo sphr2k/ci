@@ -18,11 +18,12 @@ verify_subject() {
   local sbom_hash=
   for uri in "${predicates[@]}"; do
     gh attestation verify "oci://$image@$subject" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --signer-workflow "${workflow%@*}" --signer-digest "$revision" --deny-self-hosted-runners --bundle-from-oci --predicate-type "$uri" --format json > verified.json
-    python3 "$base/evidence.py" verify "$kind" "$platform" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$workflow" "$image" "$subject" "$uri" verified.json --index index.json
+    python3 "$base/evidence.py" verify "$kind" "$platform" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$workflow" "$image" "$subject" "$uri" verified.json --index index.json > accepted.json
+    printf 'Verified predicate policy %s %s\n' "$uri" "$subject"
     if [[ "$uri" == https://spdx.dev/Document/v2.3 && "$platform" != index ]]; then
-      sbom_hash=$(python3 -c 'import json,hashlib; a=json.load(open("verified.json")); hs={hashlib.sha256(json.dumps(x["verificationResult"]["statement"]["predicate"],sort_keys=True,separators=(",",":")).encode()).hexdigest() for x in a}; assert len(hs)==1; print(hs.pop())')
+      sbom_hash=$(python3 -c 'import json,hashlib; a=json.load(open("accepted.json")); hs={hashlib.sha256(json.dumps(x,sort_keys=True,separators=(",",":")).encode()).hexdigest() for x in a}; assert len(hs)==1; print(hs.pop())')
     elif [[ "$uri" == https://sphr2k.github.io/ci/vulnerability-result/v1 ]]; then
-      jq -e --arg hash "$sbom_hash" 'length>0 and all(.[]; .verificationResult.statement.predicate.sbomSha256==$hash)' verified.json >/dev/null
+      jq -e --arg hash "$sbom_hash" 'length>0 and all(.[]; .sbomSha256==$hash)' accepted.json >/dev/null
     fi
   done
   if [[ "$kind" == cli && "$platform" != index ]]; then

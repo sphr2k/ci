@@ -1,0 +1,50 @@
+name: Approve Kairos release
+on:
+  workflow_call:
+    inputs:
+      digest:
+        type: string
+        required: true
+permissions: {}
+jobs:
+  approve:
+    if: github.workflow_ref == 'sphr2k/incus-ops/.github/workflows/kairos-approve.yml@refs/heads/main' && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+      attestations: write
+      id-token: write
+    env:
+      IMAGE: ghcr.io/sphr2k/incus-ops/kairos
+      DIGEST: ${{ inputs.digest }}
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify the image and prepare the approval predicate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo 'Expected a SHA-256 image digest.' >&2
+            exit 2
+          fi
+          gh attestation verify "oci://$IMAGE@$DIGEST" --bundle-from-oci \
+            --repo sphr2k/incus-ops --source-ref refs/heads/main \
+            --signer-workflow sphr2k/ci/.github/workflows/kairos-release.yml \
+            --signer-digest "$WORKFLOW_SHA" --deny-self-hosted-runners
+          jq -n --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --argjson sequence "$GITHUB_RUN_NUMBER" \
+            '{channel: "standalone", approvalRun: $url, sequence: $sequence}' > "$RUNNER_TEMP/approval.json"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ inputs.digest }}
+          predicate-type: https://github.com/sphr2k/ci/blob/main/docs/evidence.md#kairos-deployment-approval-v1
+          predicate-path: ${{ runner.temp }}/approval.json
+          push-to-registry: true

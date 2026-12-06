@@ -20,6 +20,12 @@ Independently enumerate the index and verify exactly the required platforms and 
 
 The reference workflow is not a production release contract implementation until all required gates pass. No stable tags until that acceptance is recorded.
 
+## Kairos deployment approval v1
+
+The Kairos build attests the exact published Bake candidate digest with GitHub build provenance. An owner-dispatched approval workflow verifies that provenance, then attaches a separate in-toto attestation to the same digest. The predicate type is `https://github.com/sphr2k/ci/blob/main/docs/evidence.md#kairos-deployment-approval-v1`. Its `channel` is `standalone`, `approvalRun` is the approving GitHub Actions run URL, and `sequence` is that workflow's run number. The workflow leaves candidate tags in place.
+
+A consumer verifies both attestations against the expected caller repository, protected source ref, distinct reusable signer workflows and trusted signer revision. It uses the attestation's verified subject digest as the image reference. Installer artifacts with deployment-specific configuration are emitted only in the private caller repository. Acceptance for automatic host rollout and stable tag promotion remains tracked separately.
+
 ## Upstream contracts
 
 - https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/increase-security-rating

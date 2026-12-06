@@ -1,0 +1,90 @@
+name: Plan protected SemVer release
+on:
+  workflow_call:
+    inputs:
+      shipped-paths:
+        type: string
+        required: true
+      approve-v1:
+        type: boolean
+        default: false
+    outputs:
+      mode:
+        value: ${{ jobs.plan.outputs.mode }}
+      version:
+        value: ${{ jobs.plan.outputs.version }}
+      release-id:
+        value: ${{ jobs.plan.outputs.release-id }}
+      previous-version:
+        value: ${{ jobs.plan.outputs.previous-version }}
+      breaking:
+        value: ${{ jobs.plan.outputs.breaking }}
+      notes:
+        value: ${{ jobs.plan.outputs.notes }}
+permissions: {}
+jobs:
+  inventory:
+    if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      # GitHub hides draft releases from contents-read tokens.
+      contents: write
+    outputs:
+      releases: ${{ steps.releases.outputs.result }}
+    steps:
+      - id: releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          releases=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq '.[] | {id, tag_name, draft, prerelease, immutable, target_commitish}' | jq -sc .)
+          printf 'result=%s\n' "$releases" >> "$GITHUB_OUTPUT"
+
+  plan:
+    needs: inventory
+    if: >-
+      !cancelled() && (github.event_name == 'pull_request' || needs.inventory.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      version: ${{ steps.plan.outputs.version }}
+      release-id: ${{ steps.plan.outputs.release-id }}
+      previous-version: ${{ steps.plan.outputs.previous-version }}
+      breaking: ${{ steps.plan.outputs.breaking }}
+      notes: ${{ steps.plan.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name != 'pull_request'
+        with:
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --prefix .ci/scripts/release --ignore-scripts --no-audit --no-fund
+      - if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node .ci/scripts/release/plan.mjs title
+      - id: plan
+        if: github.event_name != 'pull_request'
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVE_V1: ${{ inputs.approve-v1 }}
+          SHIPPED_PATHS: ${{ inputs.shipped-paths }}
+          RELEASE_INVENTORY: ${{ needs.inventory.outputs.releases }}
+        run: node ../.ci/scripts/release/plan.mjs

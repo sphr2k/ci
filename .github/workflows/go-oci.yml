@@ -15,6 +15,20 @@ on:
         description: Optional module-relative Dockerfile for multi-executable management images
         type: string
         default: ''
+      coordinated-release:
+        type: boolean
+        default: false
+      version:
+        type: string
+        default: ''
+      release-executables:
+        type: string
+        default: ''
+    outputs:
+      image:
+        value: ${{ jobs.verify.outputs.image }}
+      digest:
+        value: ${{ jobs.verify.outputs.digest }}
 permissions: {}
 jobs:
   check:
@@ -24,7 +38,10 @@ jobs:
     permissions:
       contents: read
   build:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    if: >-
+      github.ref == 'refs/heads/main' && !github.event.repository.private &&
+      ((inputs.coordinated-release && inputs.version != '' && github.ref_protected) ||
+       (!inputs.coordinated-release && github.event_name == 'push'))
     needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -64,6 +81,7 @@ jobs:
           DIRECTORY: ${{ inputs.directory }}
           TARGET: ${{ inputs.target }}
           DOCKERFILE: ${{ inputs.dockerfile }}
+          RELEASE_VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
           [[ "$TARGET" =~ ^\./[a-zA-Z0-9_./-]+$ && "$TARGET" != *..* ]]
@@ -73,11 +91,15 @@ jobs:
           export CGO_ENABLED=0 GOTOOLCHAIN=local
           tag="candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           if [[ -z "$DOCKERFILE" ]]; then
+            [[ -z "$RELEASE_VERSION" ]]
             ref=$(ko build --bare --sbom=none --platform=linux/amd64,linux/arm64 --tags "$tag" "$TARGET")
             digest=${ref##*@}
           else
             [[ "$DOCKERFILE" =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ && "$DOCKERFILE" != *..* && -f "$DOCKERFILE" ]]
             version=${RELEASE_VERSION:-$GITHUB_SHA}
+            if [[ -n "$RELEASE_VERSION" ]]; then
+              [[ "$RELEASE_VERSION" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]
+            fi
             [[ "$version" =~ ^[0-9A-Za-z.+_-]+$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
             epoch=$(git show -s --format=%ct "$GITHUB_SHA")
             if [[ -n "${RELEASE_VERSION:-}" ]]; then
@@ -122,7 +144,28 @@ jobs:
           IMAGE: ${{ needs.build.outputs.image }}
           DIGEST: ${{ matrix.digest }}
           ARCH: ${{ matrix.arch }}
-        run: docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --platform "linux/$ARCH" "$IMAGE@$DIGEST" --version
+          RELEASE_VERSION: ${{ inputs.version }}
+          EXECUTABLES: ${{ inputs.release-executables }}
+        run: |
+          set -euo pipefail
+          options=(--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --platform "linux/$ARCH")
+          ref="$IMAGE@$DIGEST"
+          if [[ -z "$RELEASE_VERSION" ]]; then
+            docker run "${options[@]}" "$ref" --version
+            exit 0
+          fi
+          docker pull --platform "linux/$ARCH" "$ref"
+          docker image inspect "$ref" | jq -e --arg version "$RELEASE_VERSION" --arg source "$GITHUB_SHA" '
+            .[0].Config.Labels | .["org.opencontainers.image.version"] == $version and
+            .["org.opencontainers.image.revision"] == $source' >/dev/null
+          read -r -a executables <<< "$EXECUTABLES"
+          [[ ${#executables[@]} -gt 0 ]]
+          for executable in "${executables[@]}"; do
+            [[ "$executable" =~ ^/[a-zA-Z0-9_./-]+$ && "$executable" != *..* ]]
+            docker run "${options[@]}" --entrypoint "$executable" "$ref" --build-info |
+              jq -e --arg name "${executable##*/}" --arg version "$RELEASE_VERSION" --arg source "$GITHUB_SHA" \
+                '.name == $name and .version == $version and .sourceRevision == $source' >/dev/null
+          done
   platform-evidence:
     needs: [build, smoke]
     strategy:
@@ -196,6 +239,9 @@ jobs:
           workflow: ${{ job.workflow_ref }}
   verify:
     needs: [build, index-evidence]
+    outputs:
+      image: ${{ needs.build.outputs.image }}
+      digest: ${{ needs.build.outputs.digest }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -227,7 +273,7 @@ jobs:
           REVISION: ${{ job.workflow_sha }}
         run: .ci/scripts/verify-oci.sh image "$IMAGE" "$ROOT" "$WORKFLOW" "$REVISION"
   promote:
-    if: inputs.publish-latest && github.ref_protected && github.ref == 'refs/heads/main'
+    if: '!inputs.coordinated-release && inputs.publish-latest && github.ref_protected && github.ref == ''refs/heads/main'''
     needs: [build, verify]
     concurrency:
       group: image-latest-${{ github.repository }}

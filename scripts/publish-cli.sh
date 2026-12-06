@@ -7,7 +7,17 @@ binary=${2:?binary}
 repo=${3:?repository or layout}
 candidate=${4:?candidate tag}
 mode=${5:-registry}
-flags=()
+version=${6:-}; source=${7:-}
+flags=(); annotations=(); remote=
+if [[ "$mode" == release ]]; then
+  [[ "$repo" =~ ^ghcr[.]io/[a-z0-9_.-]+/[a-z0-9_.-]+-cli$ ]]
+  [[ "$version" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ && "$source" =~ ^[a-f0-9]{40}$ ]]
+  remote=$repo
+  repo=$(mktemp -d)
+  trap 'rm -rf "$repo"' EXIT
+  annotations=(--annotation "org.opencontainers.image.version=$version" --annotation "org.opencontainers.image.revision=$source")
+  mode=layout
+fi
 if [[ "$mode" == layout ]]; then
   repo=$(realpath -m "$repo")
   flags=(--oci-layout)
@@ -36,7 +46,7 @@ for platform in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
   ' <<< "$manifest" >/dev/null
   digests+=("$digest")
 done
-oras manifest index create "${flags[@]}" "$repo:$candidate" "${digests[@]}" >&2
+oras manifest index create "${flags[@]}" "${annotations[@]}" "$repo:$candidate" "${digests[@]}" >&2
 descriptor=$(oras manifest fetch "${flags[@]}" --descriptor "$repo:$candidate")
 root=$(jq -er '.digest | select(test("^sha256:[0-9a-f]{64}$"))' <<< "$descriptor")
 index=$(oras manifest fetch "${flags[@]}" "$repo@$root")
@@ -50,6 +60,10 @@ jq -e --argjson expected "$expected" '
     ((.platform.variant // "")=="" or (.platform.architecture=="arm64" and .platform.variant=="v8")) and
     (.platform["os.version"]==null and .platform["os.features"]==null))
 ' <<< "$index" >/dev/null
+if [[ -n "$remote" ]]; then
+  oras copy --from-oci-layout "$repo@$root" "$remote" >&2
+  [[ "$(oras manifest fetch --descriptor "$remote@$root" | jq -er .digest)" == "$root" ]]
+fi
 # Return only machine-readable output, no tool logs.
 jq -cn --arg digest "$root" --argjson index "$index" '{digest:$digest,matrix:{include:[$index.manifests[]|{digest,os:.platform.os,arch:.platform.architecture}]}}'
 

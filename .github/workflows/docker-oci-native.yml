@@ -1,0 +1,115 @@
+name: Native Docker OCI
+on:
+  workflow_call:
+    inputs:
+      image-name:
+        type: string
+        required: true
+      build-script:
+        description: Executable in the caller repository taking OCI archive path and local image tag
+        type: string
+        required: true
+      smoke-script:
+        description: Executable in the caller repository taking the loaded image tag
+        type: string
+        required: true
+
+permissions: {}
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - name: Build and smoke-test the native OCI archive
+        env:
+          BUILD_SCRIPT: ${{ inputs.build-script }}
+          SMOKE_SCRIPT: ${{ inputs.smoke-script }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          for script in "$BUILD_SCRIPT" "$SMOKE_SCRIPT"; do
+            [[ "$script" =~ ^[a-zA-Z0-9_./-]+$ && "$script" != /* && "$script" != *..* ]]
+            test -x "./$script"
+          done
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends skopeo
+          archive="$RUNNER_TEMP/$ARCH.tar"
+          tag="ci-smoke:$ARCH"
+          "./$BUILD_SCRIPT" "$archive" "$tag"
+          skopeo --override-os linux --override-arch "$ARCH" inspect --raw "oci-archive:$archive" |
+            jq -e '.schemaVersion == 2 and .mediaType == "application/vnd.oci.image.manifest.v1+json" and
+              .config.mediaType == "application/vnd.oci.image.config.v1+json" and
+              all(.layers[]; .mediaType == "application/vnd.oci.image.layer.v1.tar+gzip")'
+          skopeo copy "oci-archive:$archive" "docker-daemon:$tag"
+          "./$SMOKE_SCRIPT" "$tag"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
+        with:
+          name: native-oci-${{ matrix.arch }}
+          path: ${{ runner.temp }}/${{ matrix.arch }}.tar
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+          retention-days: 7
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          pattern: native-oci-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/archives
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish and verify the exact native manifests
+        env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_NAME" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends skopeo
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/$IMAGE_NAME"
+          members=()
+          expected='{}'
+          for arch in amd64 arm64; do
+            archive="oci-archive:$RUNNER_TEMP/archives/$arch.tar"
+            destination="$image:$GITHUB_SHA-$arch"
+            skopeo --override-os linux --override-arch "$arch" inspect --config "$archive" |
+              jq -e --arg arch "$arch" '.os == "linux" and .architecture == $arch'
+            digest="sha256:$(skopeo inspect --raw "$archive" | sha256sum | cut -d ' ' -f 1)"
+            skopeo copy --preserve-digests "$archive" "docker://$destination"
+            remote="sha256:$(skopeo inspect --raw "docker://$destination" | sha256sum | cut -d ' ' -f 1)"
+            test "$digest" == "$remote"
+            members+=("$image@$digest")
+            expected=$(jq --arg arch "$arch" --arg digest "$digest" '.[$arch] = $digest' <<< "$expected")
+          done
+          docker buildx imagetools create --tag "$image:$GITHUB_SHA" "${members[@]}"
+          docker buildx imagetools inspect --raw "$image:$GITHUB_SHA" |
+            jq -e --argjson expected "$expected" '
+              .mediaType == "application/vnd.oci.image.index.v1+json" and
+              (.manifests | length == 2 and all(.platform.os == "linux")) and
+              (.manifests | map({key: .platform.architecture, value: .digest}) | from_entries) == $expected'

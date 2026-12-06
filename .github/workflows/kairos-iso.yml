@@ -75,10 +75,15 @@ jobs:
             exit 1
           fi
           iso=${images[0]}
-          embedded_config=$(xorriso -abort_on FAILURE -indev "$iso" -find / -name config.yaml -exec echo --)
-          if [[ -n "$embedded_config" ]]; then
-            echo 'Expected a generic ISO without cloud-config.' >&2
-            exit 1
+          config_entry=$(xorriso -abort_on FAILURE -indev "$iso" -find / -wholename /config.yaml -exec echo --)
+          if [[ -n "$config_entry" ]]; then
+            # AuroraBoot creates an empty placeholder when no cloud-config is supplied.
+            config="$RUNNER_TEMP/iso-config.yaml"
+            xorriso -abort_on FAILURE -osirrox on -indev "$iso" -extract /config.yaml "$config" -end
+            if [[ -s "$config" ]]; then
+              echo 'Expected a generic ISO without embedded host configuration.' >&2
+              exit 1
+            fi
           fi
           boot_entries=$(xorriso -indev "$iso" -report_el_torito plain)
           grep -Eq 'El Torito boot img.* BIOS ' <<< "$boot_entries"

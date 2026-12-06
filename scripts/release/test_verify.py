@@ -62,3 +62,21 @@ class ReleaseVerificationTest(unittest.TestCase):
                 (directory / "release.json").write_text(json.dumps(record))
                 self.assertEqual(verify.verify(REPO, VERSION, "operator", {SHARED}, directory), record)
                 evidence.assert_called_once()
+
+    def test_require_exact_installer_result_when_configured(self):
+        record = {"version": VERSION, "sourceRevision": SOURCE, "artifacts": {"cli": {"digest": ROOTS["cli"]}}}
+        predicate = {"version": VERSION, "sourceRevision": SOURCE, "cliDigest": ROOTS["cli"], "result": "passed"}
+        workflow = f"{REPO}/.github/workflows/installer.yml"
+
+        with patch.object(finalize, "command") as command:
+            for attested in ([], [dict(predicate, result="failed")], [dict(predicate, sourceRevision="f" * 40)]):
+                with self.subTest(attested=attested):
+                    command.return_value = json.dumps([
+                        {"verificationResult": {"statement": {"predicate": value}}} for value in attested
+                    ])
+                    with self.assertRaisesRegex(ValueError, "qualification"):
+                        verify.verify_installer(REPO, workflow, Path("release.json"), record)
+            command.return_value = json.dumps([{"verificationResult": {"statement": {"predicate": predicate}}}])
+            verify.verify_installer(REPO, workflow, Path("release.json"), record)
+            self.assertIn(workflow, command.call_args.args)
+            self.assertIn("refs/heads/main", command.call_args.args)

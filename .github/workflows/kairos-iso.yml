@@ -1,20 +1,14 @@
-name: Private Kairos ISO
+name: Generic Kairos ISO
 on:
   workflow_call:
     inputs:
       digest:
         type: string
         required: true
-      cloud-config:
-        type: string
-        required: true
-    secrets:
-      registry-token:
-        required: false
 permissions: {}
 jobs:
   iso:
-    if: github.event.repository.private && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    if: github.workflow_ref == 'sphr2k/incus-ops/.github/workflows/kairos-install-media.yml@refs/heads/main' && github.event_name == 'workflow_dispatch' && !github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -24,12 +18,8 @@ jobs:
     env:
       IMAGE: ghcr.io/sphr2k/incus-ops/kairos
       DIGEST: ${{ inputs.digest }}
-      CLOUD_CONFIG: ${{ inputs.cloud-config }}
       AURORABOOT: quay.io/kairos/auroraboot:v4.7.0@sha256:cba8ccbc0914e439945b1d370e609c4ce70d5f1c1533d34506581243f3824899
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
@@ -45,7 +35,7 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
-          password: ${{ secrets.registry-token || github.token }}
+          password: ${{ github.token }}
       - name: Verify build provenance and release approval
         env:
           GH_TOKEN: ${{ github.token }}
@@ -66,47 +56,41 @@ jobs:
             --predicate-type 'https://github.com/sphr2k/ci/blob/main/docs/evidence.md#kairos-deployment-approval-v1' \
             | jq -e 'any(.[]; .verificationResult.statement.predicate |
               .channel == "standalone" and (.sequence | type) == "number" and .sequence > 0)' >/dev/null
-      - name: Build and verify the private installer
+      - name: Build and verify the generic installer
         run: |
           set -euo pipefail
-          config=$(realpath -- "$CLOUD_CONFIG")
-          if [[ ! -f "$config" || "$config" != "$GITHUB_WORKSPACE/"* ]]; then
-            echo 'Expected the cloud-config in the caller repository.' >&2
-            exit 2
-          fi
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xorriso yq
-          yq -e '.install.auto == false and (.install | has("device") | not)' "$config" >/dev/null
+          sudo apt-get install -y --no-install-recommends xorriso
 
           docker pull --platform linux/amd64 "$IMAGE@$DIGEST"
           docker tag "$IMAGE@$DIGEST" kairos-verified:local
-          base="$RUNNER_TEMP/kairos-base"
           output="$RUNNER_TEMP/kairos-iso"
-          mkdir -p "$base" "$output"
-          docker run --rm -v "$base:/output" -v /var/run/docker.sock:/var/run/docker.sock \
-            "$AURORABOOT" build-iso --override-name kairos-base --output /output oci:kairos-verified:local
-          images=("$base"/*.iso)
+          mkdir -p "$output"
+          docker run --rm -v "$output:/output" -v /var/run/docker.sock:/var/run/docker.sock \
+            "$AURORABOOT" build-iso --override-name kairos-debian13-incus-amd64 \
+            --output /output oci:kairos-verified:local
+          images=("$output"/*.iso)
           if [[ ${#images[@]} -ne 1 || ! -f "${images[0]}" ]]; then
             echo 'Expected one ISO from AuroraBoot.' >&2
             exit 1
           fi
-          iso="$output/kairos-amd64.iso"
-          xorriso -abort_on FAILURE -indev "${images[0]}" -outdev "$iso" \
-            -map "$config" /config.yaml -boot_image any replay -commit -end
-          xorriso -abort_on FAILURE -osirrox on -indev "$iso" \
-            -extract /config.yaml "$RUNNER_TEMP/extracted.yaml" -end
-          cmp "$config" "$RUNNER_TEMP/extracted.yaml"
+          iso=${images[0]}
+          embedded_config=$(xorriso -abort_on FAILURE -indev "$iso" -find / -name config.yaml -exec echo --)
+          if [[ -n "$embedded_config" ]]; then
+            echo 'Expected a generic ISO without cloud-config.' >&2
+            exit 1
+          fi
           boot_entries=$(xorriso -indev "$iso" -report_el_torito plain)
           grep -Eq 'El Torito boot img.* BIOS ' <<< "$boot_entries"
           grep -Eq 'El Torito boot img.* UEFI ' <<< "$boot_entries"
           cd "$output"
-          sha256sum kairos-amd64.iso > SHA256SUMS
           printf '%s@%s\n' "$IMAGE" "$DIGEST" > OCI_IMAGE
+          sha256sum "${iso##*/}" OCI_IMAGE > SHA256SUMS
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: kairos-private-amd64
+          name: kairos-debian13-incus-amd64
           path: |
-            ${{ runner.temp }}/kairos-iso/kairos-amd64.iso
+            ${{ runner.temp }}/kairos-iso/*.iso
             ${{ runner.temp }}/kairos-iso/SHA256SUMS
             ${{ runner.temp }}/kairos-iso/OCI_IMAGE
           if-no-files-found: error

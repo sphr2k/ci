@@ -24,6 +24,12 @@ on:
       release-executables:
         type: string
         default: ''
+      source-check-proof:
+        type: string
+        default: ''
+      require-source-check-proof:
+        type: boolean
+        default: false
     outputs:
       image:
         value: ${{ jobs.verify.outputs.image }}
@@ -35,6 +41,8 @@ jobs:
     uses: ./.github/workflows/go-check.yml
     with:
       directory: ${{ inputs.directory }}
+      proof: ${{ inputs.source-check-proof }}
+      require-proof: ${{ inputs.require-source-check-proof }}
     permissions:
       contents: read
   build:

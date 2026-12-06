@@ -1,0 +1,78 @@
+name: Coordinated Go product artifacts
+on:
+  workflow_call:
+    inputs:
+      directory:
+        type: string
+        default: .
+      binary:
+        type: string
+        required: true
+      cli-target:
+        type: string
+        required: true
+      runtime-target:
+        type: string
+        required: true
+      dockerfile:
+        type: string
+        required: true
+      release-executables:
+        type: string
+        required: true
+      version:
+        type: string
+        default: ''
+    outputs:
+      cli-image:
+        value: ${{ jobs.cli.outputs.image }}
+      cli-digest:
+        value: ${{ jobs.cli.outputs.digest }}
+      runtime-image:
+        value: ${{ jobs.runtime.outputs.image }}
+      runtime-digest:
+        value: ${{ jobs.runtime.outputs.digest }}
+permissions: {}
+jobs:
+  source:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/go-check.yml
+    with:
+      directory: ${{ inputs.directory }}
+      emit-proof: true
+
+  cli:
+    needs: source
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/go-cli.yml
+    with:
+      binary: ${{ inputs.binary }}
+      directory: ${{ inputs.directory }}
+      target: ${{ inputs.cli-target }}
+      coordinated-release: true
+      version: ${{ inputs.version }}
+      source-check-proof: ${{ needs.source.outputs.proof }}
+      require-source-check-proof: true
+
+  runtime:
+    needs: source
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/go-oci.yml
+    with:
+      directory: ${{ inputs.directory }}
+      target: ${{ inputs.runtime-target }}
+      dockerfile: ${{ inputs.dockerfile }}
+      coordinated-release: true
+      version: ${{ inputs.version }}
+      release-executables: ${{ inputs.release-executables }}
+      source-check-proof: ${{ needs.source.outputs.proof }}
+      require-source-check-proof: true

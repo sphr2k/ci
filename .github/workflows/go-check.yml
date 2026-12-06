@@ -5,9 +5,23 @@ on:
       directory:
         type: string
         default: .
+      proof:
+        description: Completed check proof from the coordinated build workflow
+        type: string
+        default: ''
+      require-proof:
+        type: boolean
+        default: false
+      emit-proof:
+        type: boolean
+        default: false
+    outputs:
+      proof:
+        value: ${{ jobs.proof.outputs.value }}
 permissions: {}
 jobs:
   check:
+    if: '!inputs.require-proof'
     strategy:
       fail-fast: false
       matrix:
@@ -53,4 +67,29 @@ jobs:
             golangci-lint run
             go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
           fi
+
+  proof:
+    needs: check
+    if: >-
+      !cancelled() && ((inputs.require-proof && needs.check.result == 'skipped') ||
+      (inputs.emit-proof && !inputs.require-proof && needs.check.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    outputs:
+      value: ${{ steps.result.outputs.value }}
+    steps:
+      - id: result
+        env:
+          DIRECTORY: ${{ inputs.directory }}
+          SOURCE_PROOF: ${{ inputs.proof }}
+          REQUIRE_PROOF: ${{ inputs.require-proof }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
+          value="$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$DIRECTORY"
+          if [[ "$REQUIRE_PROOF" == true ]]; then
+            [[ "$SOURCE_PROOF" == "$value" ]] || { echo 'Missing or mismatched Go source check proof.' >&2; exit 1; }
+          fi
+          printf 'value=%s\n' "$value" >> "$GITHUB_OUTPUT"
 

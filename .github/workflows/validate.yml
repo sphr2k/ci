@@ -19,5 +19,9 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
         with:
           install: false
+      - run: scripts/install-tools.sh go goreleaser
+      - run: python3 -B scripts/test_cli_archives.py
+        env:
+          GOTOOLCHAIN: local
       - run: mise exec jactionlint@2.7.0 -- jactionlint
 

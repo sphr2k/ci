@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from threading import Barrier
 from unittest.mock import patch
 
 import finalize
@@ -84,6 +85,30 @@ class ReleaseTest(unittest.TestCase):
             self.assertIsNone(self.release)
             self.assertFalse(self.writes)
             self.assertFalse(Path(self.values["GITHUB_OUTPUT"]).exists())
+
+    def test_artifact_readback_waits_for_both_families_and_rejects_a_failure(self):
+        record = {
+            "version": VERSION, "sourceRevision": SOURCE, "sourceRef": "refs/heads/main",
+            "evidence": {"runId": "17", "runAttempt": "1"},
+            "artifacts": {
+                kind: {"repository": finalize.artifact_repository(REPO, kind), "digest": ROOTS[kind],
+                       "platforms": CHILDREN[kind], "signer": {"workflow": finalize.WORKFLOWS[kind], "revision": SHARED}}
+                for kind in ROOTS
+            },
+        }
+        concurrent = Barrier(2, timeout=5)
+
+        def verify(_script, kind, _repository, _digest, _workflow, _revision, **_kwargs):
+            concurrent.wait()
+            if kind == "image":
+                raise subprocess.CalledProcessError(1, "verify runtime")
+
+        with (
+            patch.object(finalize, "load_index", side_effect=lambda *args: CHILDREN[args[2]]),
+            patch.object(finalize, "command", side_effect=verify),
+            self.assertRaises(subprocess.CalledProcessError),
+        ):
+            finalize.verify_artifacts(REPO, record)
 
     def test_partial_publication_resumes_exact_original_source_and_attempt(self):
         self.fail_alias = True

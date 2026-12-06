@@ -8,6 +8,10 @@ on:
 permissions: {}
 jobs:
   check:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [race, analysis]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -28,17 +32,25 @@ jobs:
           install: false
           cache: false
       - run: .ci/scripts/install-tools.sh go gotestsum golangci-lint
+      - uses: ./.ci/actions/go-cache
+        with:
+          directory: ${{ inputs.directory }}
+          scope: ${{ matrix.suite }}
       - env:
           DIRECTORY: ${{ inputs.directory }}
+          SUITE: ${{ matrix.suite }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
           cd "source/$DIRECTORY"
           export GOTOOLCHAIN=local
-          gotestsum -- -race -count=1 ./...
-          go vet ./...
-          go mod verify
-          golangci-lint run
-          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+          if [[ "$SUITE" == race ]]; then
+            gotestsum -- -race -count=1 ./...
+          else
+            go vet ./...
+            go mod verify
+            golangci-lint run
+            go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+          fi
 

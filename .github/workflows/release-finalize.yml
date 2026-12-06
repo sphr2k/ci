@@ -1,0 +1,88 @@
+name: Finalize verified SemVer release
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      binary:
+        required: true
+        type: string
+      release-id:
+        type: string
+        default: ''
+      previous-version:
+        type: string
+        default: ''
+      breaking:
+        type: string
+        default: 'false'
+      notes:
+        type: string
+        default: ''
+      cli-image:
+        type: string
+        default: ''
+      cli-digest:
+        type: string
+        default: ''
+      runtime-image:
+        type: string
+        default: ''
+      runtime-digest:
+        type: string
+        default: ''
+    outputs:
+      version:
+        value: ${{ jobs.publish.outputs.version }}
+      source-revision:
+        value: ${{ jobs.publish.outputs.source-revision }}
+permissions: {}
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      packages: write
+      attestations: read
+    outputs:
+      version: ${{ steps.finalize.outputs.version }}
+      source-revision: ${{ steps.finalize.outputs.source-revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh oras cosign gh
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: finalize
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARED_REVISION: ${{ job.workflow_sha }}
+          VERSION: ${{ inputs.version }}
+          BINARY: ${{ inputs.binary }}
+          RELEASE_ID: ${{ inputs.release-id }}
+          PREVIOUS_VERSION: ${{ inputs.previous-version }}
+          BREAKING: ${{ inputs.breaking }}
+          NOTES: ${{ inputs.notes }}
+          CLI_IMAGE: ${{ inputs.cli-image }}
+          CLI_DIGEST: ${{ inputs.cli-digest }}
+          RUNTIME_IMAGE: ${{ inputs.runtime-image }}
+          RUNTIME_DIGEST: ${{ inputs.runtime-digest }}
+        run: |
+          python3 .ci/scripts/release/finalize.py --shared-revision "$SHARED_REVISION" --version "$VERSION" \
+            --binary "$BINARY" --release-id "$RELEASE_ID" --previous-version "$PREVIOUS_VERSION" \
+            --breaking "${BREAKING:-false}" --notes "$NOTES" --cli-image "$CLI_IMAGE" --cli-digest "$CLI_DIGEST" \
+            --runtime-image "$RUNTIME_IMAGE" --runtime-digest "$RUNTIME_DIGEST"

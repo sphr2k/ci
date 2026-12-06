@@ -1,0 +1,115 @@
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import finalize
+
+
+REPO = "example/project"
+VERSION = "v0.1.0"
+SOURCE = "a" * 40
+SHARED = "b" * 40
+ROOTS = {kind: "sha256:" + letter * 64 for kind, letter in (("cli", "c"), ("runtime", "d"))}
+CHILDREN = {kind: {platform: "sha256:" + str(index) * 64
+                   for index, platform in enumerate(platforms)}
+            for kind, platforms in finalize.PLATFORMS.items()}
+ARCHIVES = {f"operator_{platform.replace('/', '_')}.tar.gz": "sha256:" + letter * 64
+            for platform, letter in zip(finalize.PLATFORMS["cli"], "abcd")}
+
+
+class ReleaseTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.work = Path(temp.name)
+        self.values = dict(GITHUB_REPOSITORY=REPO, GITHUB_SHA=SOURCE, GITHUB_RUN_ID="17",
+                           GITHUB_RUN_ATTEMPT="1", GITHUB_REF="refs/heads/main", GITHUB_REF_PROTECTED="true",
+                           GITHUB_OUTPUT=str(self.work / "github-output"))
+        self.writes = []
+        self.release = None
+        self.fail_alias = False
+        self.artifacts = self.work / "assets"
+        self.artifacts.mkdir()
+        self.args = argparse.Namespace(version=VERSION, binary="operator", shared_revision=SHARED,
+                                       release_id="", previous_version="", breaking="false", notes="",
+                                       cli_image=finalize.artifact_repository(REPO, "cli"), cli_digest=ROOTS["cli"],
+                                       runtime_image=finalize.artifact_repository(REPO, "runtime"), runtime_digest=ROOTS["runtime"])
+
+    def api(self, endpoint, method, operation, *, value):
+        self.assertEqual(method, "--method")
+        if operation == "POST":
+            self.assertEqual(endpoint, f"repos/{REPO}/releases")
+            self.assertIsNone(self.release)
+            self.release = {**value, "id": 27}
+            self.writes.append("draft")
+        else:
+            self.assertEqual(endpoint, f"repos/{REPO}/releases/27")
+            self.assertEqual(operation, "PATCH")
+            self.release.update(draft=False, immutable=True)
+            self.writes.append("published")
+        return self.release
+
+    def alias(self, artifact, version):
+        self.assertEqual(version, VERSION)
+        if artifact["digest"] == ROOTS["runtime"] and self.fail_alias:
+            raise RuntimeError("synthetic registry error after CLI alias")
+        self.writes.append(artifact["digest"])
+
+    def execute(self, failed_evidence=False, conflict=False):
+        with (
+            patch.dict(finalize.os.environ, self.values),
+            patch.object(finalize, "github", side_effect=self.api),
+            patch.object(finalize, "load_index", side_effect=lambda *args: CHILDREN[args[2]]),
+            patch.object(finalize, "request_release", side_effect=lambda *args: self.release),
+            patch.object(finalize, "require_main_ancestor"),
+            patch.object(finalize, "fetch_archives", return_value=ARCHIVES),
+            patch.object(finalize, "alias_exists", side_effect=ValueError("alias conflict") if conflict else None,
+                         return_value=True),
+            patch.object(finalize, "verify_artifacts", side_effect=ValueError("missing evidence") if failed_evidence else None),
+            patch.object(finalize, "upload_missing", side_effect=lambda *args: self.writes.append("assets")),
+            patch.object(finalize, "ensure_git_tag", side_effect=lambda *args, **kw: self.writes.append("tag") if kw else None),
+            patch.object(finalize, "set_alias", side_effect=self.alias),
+            patch.object(finalize, "verify_published", side_effect=lambda *args: self.writes.append("verified")),
+        ):
+            finalize.finalize(self.args, self.artifacts)
+
+    def test_failed_or_conflicting_evidence_does_not_create_draft_or_aliases(self):
+        for failure in ({"failed_evidence": True}, {"conflict": True}):
+            with self.subTest(failure=failure), self.assertRaises(ValueError):
+                self.execute(**failure)
+            self.assertIsNone(self.release)
+            self.assertFalse(self.writes)
+            self.assertFalse(Path(self.values["GITHUB_OUTPUT"]).exists())
+
+    def test_partial_publication_resumes_exact_original_source_and_attempt(self):
+        self.fail_alias = True
+        with self.assertRaisesRegex(RuntimeError, "synthetic registry error"):
+            self.execute()
+        self.assertTrue(self.release["draft"])
+        self.assertFalse(Path(self.values["GITHUB_OUTPUT"]).exists())
+        self.assertEqual(self.writes, ["draft", "assets", "tag", ROOTS["cli"]])
+        self.values.update(GITHUB_SHA="f" * 40, GITHUB_RUN_ATTEMPT="2")
+        self.args.release_id = "27"
+        self.fail_alias = False
+        self.execute()
+        record = json.loads((self.artifacts / "release.json").read_text())
+        self.assertEqual(record["sourceRevision"], SOURCE)
+        self.assertEqual(record["evidence"], {"runId": "17", "runAttempt": "1"})
+        self.assertEqual(self.writes[-6:], ["assets", "tag", ROOTS["cli"], ROOTS["runtime"], "published", "verified"])
+        self.assertEqual(self.writes.count("draft"), 1)
+        self.assertEqual(Path(self.values["GITHUB_OUTPUT"]).read_text(),
+                         f"version={VERSION}\nsource-revision={SOURCE}\n")
+
+    def test_unknown_registry_error_never_means_missing_tag(self):
+        artifact = {"repository": finalize.artifact_repository(REPO, "cli"), "digest": ROOTS["cli"]}
+        with patch.object(finalize.subprocess, "run", return_value=subprocess.CompletedProcess(
+                [], 1, "", "unexpected status 403 Forbidden")):
+            with self.assertRaisesRegex(RuntimeError, "403 Forbidden"):
+                finalize.alias_exists(artifact, VERSION)
+        message = f"Error response from registry: failed to resolve digest: {artifact['repository']}:{VERSION}: not found\n"
+        with patch.object(finalize.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", message)):
+            self.assertFalse(finalize.alias_exists(artifact, VERSION))

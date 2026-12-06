@@ -21,4 +21,11 @@ jobs:
           install: false
       - run: mise exec jactionlint@2.7.0 -- jactionlint
       - run: python3 -B -m unittest discover -s scripts -p 'test_*.py'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --prefix scripts/release --ignore-scripts --no-audit --no-fund
+      - run: node --test scripts/release/plan.test.mjs
+      - run: python3 -B -m unittest discover -s scripts/release -p 'test_*.py'
 

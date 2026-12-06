@@ -2,6 +2,7 @@
 """Verify the mise-oci archive contract without extracting arbitrary paths."""
 import argparse
 import hashlib
+import json
 import pathlib
 import platform
 import re
@@ -50,6 +51,8 @@ def main():
     parser.add_argument("directory", type=pathlib.Path)
     parser.add_argument("binary")
     parser.add_argument("--smoke", choices=PLATFORMS)
+    parser.add_argument("--version", default="")
+    parser.add_argument("--source-revision", default="")
     args = parser.parse_args()
     validate(args.directory, args.binary)
     if args.smoke:
@@ -64,7 +67,16 @@ def main():
                     import shutil
                     shutil.copyfileobj(source, target)
             executable.chmod(0o755)
-            subprocess.run([str(executable), "--version"], check=True, timeout=30)
+            if args.version:
+                result = subprocess.run([str(executable), "--build-info"], check=True,
+                                        capture_output=True, timeout=30)
+                require(json.loads(result.stdout) == {
+                    "name": args.binary,
+                    "version": args.version,
+                    "sourceRevision": args.source_revision,
+                }, "CLI version or source revision mismatch")
+            else:
+                subprocess.run([str(executable), "--version"], check=True, timeout=30)
     print("Verified four archive checksums and structure")
 
 if __name__ == "__main__":

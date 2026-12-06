@@ -29,3 +29,7 @@ jobs:
       - run: node --test scripts/release/plan.test.mjs
       - run: python3 -B -m unittest discover -s scripts/release -p 'test_*.py'
 
+      - run: scripts/install-tools.sh go goreleaser
+      - run: python3 -B scripts/release/verify_cli_build.py
+        env:
+          GOTOOLCHAIN: local

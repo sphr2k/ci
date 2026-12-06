@@ -91,11 +91,15 @@ jobs:
           export CGO_ENABLED=0 GOTOOLCHAIN=local
           tag="candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           if [[ -z "$DOCKERFILE" ]]; then
+            [[ -z "$RELEASE_VERSION" ]]
             ref=$(ko build --bare --sbom=none --platform=linux/amd64,linux/arm64 --tags "$tag" "$TARGET")
             digest=${ref##*@}
           else
             [[ "$DOCKERFILE" =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ && "$DOCKERFILE" != *..* && -f "$DOCKERFILE" ]]
             version=${RELEASE_VERSION:-$GITHUB_SHA}
+            if [[ -n "$RELEASE_VERSION" ]]; then
+              [[ "$RELEASE_VERSION" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]
+            fi
             [[ "$version" =~ ^[0-9A-Za-z.+_-]+$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
             epoch=$(git show -s --format=%ct "$GITHUB_SHA")
             if [[ -n "${RELEASE_VERSION:-}" ]]; then
@@ -158,7 +162,9 @@ jobs:
           [[ ${#executables[@]} -gt 0 ]]
           for executable in "${executables[@]}"; do
             [[ "$executable" =~ ^/[a-zA-Z0-9_./-]+$ && "$executable" != *..* ]]
-            docker run "${options[@]}" --entrypoint "$executable" "$ref" --build-info | jq -e               --arg name "${executable##*/}" --arg version "$RELEASE_VERSION" --arg source "$GITHUB_SHA"               '.name == $name and .version == $version and .sourceRevision == $source' >/dev/null
+            docker run "${options[@]}" --entrypoint "$executable" "$ref" --build-info |
+              jq -e --arg name "${executable##*/}" --arg version "$RELEASE_VERSION" --arg source "$GITHUB_SHA" \
+                '.name == $name and .version == $version and .sourceRevision == $source' >/dev/null
           done
   platform-evidence:
     needs: [build, smoke]

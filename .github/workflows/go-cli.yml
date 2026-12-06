@@ -37,7 +37,6 @@ jobs:
     with:
       directory: ${{ inputs.directory }}
   build:
-    needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -59,6 +58,10 @@ jobs:
           install: false
           cache: false
       - run: .ci/scripts/install-tools.sh go goreleaser
+      - uses: ./.ci/actions/go-cache
+        with:
+          directory: ${{ inputs.directory }}
+          scope: cli
       - env:
           DIRECTORY: ${{ inputs.directory }}
           BINARY: ${{ inputs.binary }}
@@ -118,7 +121,7 @@ jobs:
       ((inputs.coordinated-release && inputs.version != '' && github.ref_protected && github.ref == 'refs/heads/main') ||
        (!inputs.coordinated-release && inputs.publish-candidate && github.event_name == 'push' &&
         (github.ref == 'refs/heads/main' || (inputs.publish-release && github.ref_protected && startsWith(github.ref, 'refs/tags/v')))))
-    needs: [build, smoke]
+    needs: [check, build, smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:

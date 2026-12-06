@@ -10,6 +10,7 @@ import re
 import subprocess
 import tempfile
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -144,7 +145,8 @@ def verify_artifacts(repo, record):
     environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_SHA=record["sourceRevision"],
                        GITHUB_REF=record["sourceRef"], GITHUB_RUN_ID=record["evidence"]["runId"],
                        GITHUB_RUN_ATTEMPT=record["evidence"]["runAttempt"])
-    for kind, artifact in record["artifacts"].items():
+
+    def verify(kind, artifact):
         repository, digest = artifact["repository"], artifact["digest"]
         platforms = load_index(repository, digest, kind, record["version"], record["sourceRevision"])
         require(platforms == artifact["platforms"], "OCI index platform mapping changed")
@@ -152,6 +154,11 @@ def verify_artifacts(repo, record):
         command(str(SCRIPTS / "verify-oci.sh"), "image" if kind == "runtime" else kind,
                 repository, digest, f"{signer['workflow']}@{signer['revision']}",
                 signer["revision"], env=environment, capture=False)
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [executor.submit(verify, kind, artifact) for kind, artifact in record["artifacts"].items()]
+        for future in futures:
+            future.result()
 
 
 def fetch_archives(record, binary, directory):

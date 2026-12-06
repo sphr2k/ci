@@ -1,0 +1,37 @@
+name: Cache Go modules and compilation
+description: Restore Go caches without reusing test results
+inputs:
+  directory:
+    description: Module directory relative to the source checkout
+    required: true
+  scope:
+    description: Workload sharing the Go compilation cache
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: paths
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        GOTOOLCHAIN: local
+      run: |
+        set -euo pipefail
+        [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
+        cd "source/$DIRECTORY"
+        version=$(go env GOVERSION)
+        modules=$(go env GOMODCACHE)
+        build=$(go env GOCACHE)
+        manifests=(go.mod)
+        if [[ -f go.sum ]]; then manifests+=(go.sum); fi
+        dependencies=$(sha256sum "${manifests[@]}" | sha256sum | cut -d' ' -f1)
+        printf 'version=%s\nmodules=%s\nbuild=%s\ndependencies=%s\n' "$version" "$modules" "$build" "$dependencies" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      with:
+        path: ${{ steps.paths.outputs.modules }}
+        key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ inputs.directory }}-${{ steps.paths.outputs.dependencies }}
+    - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      with:
+        path: ${{ steps.paths.outputs.build }}
+        key: gobuild-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ inputs.directory }}-${{ inputs.scope }}-${{ github.sha }}
+        restore-keys: gobuild-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ inputs.directory }}-${{ inputs.scope }}-

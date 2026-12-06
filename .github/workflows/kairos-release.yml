@@ -35,3 +35,4 @@ jobs:
           subject-name: ${{ needs.build.outputs.image }}
           subject-digest: ${{ needs.build.outputs.digest }}
           push-to-registry: true
+          create-storage-record: false

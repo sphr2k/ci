@@ -36,6 +36,7 @@ jobs:
           fi
           gh attestation verify "oci://$IMAGE@$DIGEST" --bundle-from-oci \
             --repo sphr2k/incus-ops --source-ref refs/heads/main \
+            --predicate-type https://slsa.dev/provenance/v1 \
             --signer-workflow sphr2k/ci/.github/workflows/kairos-release.yml \
             --signer-digest "$WORKFLOW_SHA" --deny-self-hosted-runners
           jq -n --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
@@ -48,3 +49,4 @@ jobs:
           predicate-type: https://github.com/sphr2k/ci/blob/main/docs/evidence.md#kairos-deployment-approval-v1
           predicate-path: ${{ runner.temp }}/approval.json
           push-to-registry: true
+          create-storage-record: false

@@ -48,6 +48,7 @@ jobs:
           args=("oci://$IMAGE@$DIGEST" --bundle-from-oci --repo sphr2k/incus-ops
             --source-ref refs/heads/main --signer-digest "$WORKFLOW_SHA" --deny-self-hosted-runners)
           gh attestation verify "${args[@]}" \
+            --predicate-type https://slsa.dev/provenance/v1 \
             --signer-workflow sphr2k/ci/.github/workflows/kairos-release.yml
           gh attestation verify "${args[@]}" --format json \
             --signer-workflow sphr2k/ci/.github/workflows/kairos-approve.yml \

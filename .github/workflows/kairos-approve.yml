@@ -2,6 +2,9 @@ name: Approve Kairos release
 on:
   workflow_call:
     inputs:
+      ingress:
+        type: boolean
+        default: false
       digest:
         type: string
         required: true
@@ -17,7 +20,7 @@ jobs:
       attestations: write
       id-token: write
     env:
-      IMAGE: ghcr.io/sphr2k/incus-ops/kairos
+      IMAGE: ${{ inputs.ingress && 'ghcr.io/sphr2k/incus-ops/kairos-ingress' || 'ghcr.io/sphr2k/incus-ops/kairos' }}
       DIGEST: ${{ inputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

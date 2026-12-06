@@ -38,8 +38,8 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def command(*args, env=None, capture=True, value=None):
-    return subprocess.run(args, check=True, stdout=subprocess.PIPE if capture else None,
+def command(*args, env=None, capture=True, value=None, output=None):
+    return subprocess.run(args, check=True, stdout=subprocess.PIPE if capture else output,
                           input=value, encoding="utf-8", env=env).stdout
 
 
@@ -109,7 +109,7 @@ def draft_record(release):
     return json.loads(base64.b64decode(marker[1], validate=True))
 
 
-def validate_record(record, repo, version, source, shared_revision, binary):
+def validate_record(record, repo, version, source, signer_revisions, binary):
     require(record["schemaVersion"] == 1 and record["version"] == version and
             record["sourceRevision"] == source and record["sourceRef"] == "refs/heads/main" and
             isinstance(record["breaking"], bool), "invalid release identity")
@@ -121,7 +121,8 @@ def validate_record(record, repo, version, source, shared_revision, binary):
     for kind, artifact in record["artifacts"].items():
         require(artifact["repository"] == artifact_repository(repo, kind) and
                 DIGEST.fullmatch(artifact["digest"]) and artifact["mediaType"] == INDEX_TYPE and
-                artifact["signer"] == {"workflow": WORKFLOWS[kind], "revision": shared_revision} and
+                artifact["signer"]["workflow"] == WORKFLOWS[kind] and
+                artifact["signer"]["revision"] in signer_revisions and
                 tuple(sorted(artifact["platforms"])) == PLATFORMS[kind] and
                 all(DIGEST.fullmatch(child) for child in artifact["platforms"].values()),
                 f"invalid or untrusted {kind} descriptor")
@@ -138,10 +139,11 @@ def require_main_ancestor(repo, source, require_tip=False):
     if head != source:
         require(not require_tip, "protected main advanced before the release reservation; use the next planned run")
         compare = github(f"repos/{repo}/compare/{source}...{head}")
-        require(compare["status"] == "ahead", "verified source is no longer an ancestor of protected main")
+        require(compare["status"] == "ahead" and compare["merge_base_commit"]["sha"] == source,
+                "verified source is no longer an ancestor of protected main")
 
 
-def verify_artifacts(repo, record):
+def verify_artifacts(repo, record, output=None):
     environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_SHA=record["sourceRevision"],
                        GITHUB_REF=record["sourceRef"], GITHUB_RUN_ID=record["evidence"]["runId"],
                        GITHUB_RUN_ATTEMPT=record["evidence"]["runAttempt"])
@@ -153,7 +155,7 @@ def verify_artifacts(repo, record):
         signer = artifact["signer"]
         command(str(SCRIPTS / "verify-oci.sh"), "image" if kind == "runtime" else kind,
                 repository, digest, f"{signer['workflow']}@{signer['revision']}",
-                signer["revision"], env=environment, capture=False)
+                signer["revision"], env=environment, capture=False, output=output)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [executor.submit(verify, kind, artifact) for kind, artifact in record["artifacts"].items()]
@@ -277,7 +279,7 @@ def finalize(args, directory):
         require(release["tag_name"] == version and not release["prerelease"], "unexpected release reservation")
         record = draft_record(release)
         source = release["target_commitish"]
-        validate_record(record, repo, version, source, args.shared_revision, binary)
+        validate_record(record, repo, version, source, {args.shared_revision}, binary)
     else:
         source = current_source
         evidence = {"runId": os.environ["GITHUB_RUN_ID"], "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"]}
@@ -297,7 +299,7 @@ def finalize(args, directory):
         require(archives == record["archives"], "verified OCI no longer matches the reserved archives")
     else:
         record["archives"] = archives
-    validate_record(record, repo, version, source, args.shared_revision, binary)
+    validate_record(record, repo, version, source, {args.shared_revision}, binary)
     for artifact in record["artifacts"].values():
         alias_exists(artifact, version)
     verify_artifacts(repo, record)

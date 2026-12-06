@@ -63,3 +63,10 @@ to a different shared CI pin, rerun the original workflow from the draft's
 evidence invocation using its original pin. Resolve tag or asset conflicts with
 a reviewed recovery. A completed release remains the source of truth when
 notification fails, so a consumer's periodic reconciliation can catch up.
+
+At a reviewed shared CI revision, consumers can invoke
+`python3 scripts/release/verify.py --repository OWNER/REPO --version vX.Y.Z
+--binary PRODUCT --signer-revision SHA` with the locked tools. Repeat
+`--signer-revision` for explicitly trusted historical workflow revisions.
+Standard output contains only the verified release record. Consumers use
+their own compatibility policy and rollout checks after verification.

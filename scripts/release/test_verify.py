@@ -1,0 +1,64 @@
+"""Exercise the consumer path without contacting GitHub or the registry."""
+
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import finalize
+from test_finalize import ARCHIVES, CHILDREN, REPO, ROOTS, SHARED, SOURCE, VERSION
+import verify
+
+
+class ReleaseVerificationTest(unittest.TestCase):
+    def test_require_immutable_release_and_trusted_signer(self):
+        record = {
+            "schemaVersion": 1, "version": VERSION, "previousVersion": None,
+            "sourceRevision": SOURCE, "sourceRef": "refs/heads/main", "breaking": False,
+            "archives": ARCHIVES, "evidence": {"runId": "17", "runAttempt": "1"},
+            "artifacts": {
+                kind: {
+                    "repository": finalize.artifact_repository(REPO, kind),
+                    "digest": ROOTS[kind], "mediaType": finalize.INDEX_TYPE,
+                    "platforms": CHILDREN[kind],
+                    "signer": {"workflow": finalize.WORKFLOWS[kind], "revision": SHARED},
+                }
+                for kind in ROOTS
+            },
+        }
+        release = {
+            "draft": False, "prerelease": False, "immutable": True,
+            "tag_name": VERSION, "target_commitish": SOURCE,
+        }
+
+        with tempfile.TemporaryDirectory() as work:
+            directory = Path(work)
+            (directory / "release.json").write_text(json.dumps(record))
+            with (
+                patch.object(finalize, "github", return_value=release),
+                patch.object(finalize, "ensure_git_tag"),
+                patch.object(finalize, "require_main_ancestor"),
+                patch.object(finalize, "command"),
+                patch.object(finalize, "alias_exists", return_value=True),
+                patch.object(finalize, "verify_artifacts") as evidence,
+            ):
+                release["immutable"] = False
+                with self.assertRaisesRegex(ValueError, "immutable"):
+                    verify.verify(REPO, VERSION, "operator", {SHARED}, directory)
+
+                release["immutable"] = True
+                with self.assertRaisesRegex(ValueError, "untrusted"):
+                    verify.verify(REPO, VERSION, "operator", {"f" * 40}, directory)
+                evidence.assert_not_called()
+
+                record["sourceRevision"] = "f" * 40
+                (directory / "release.json").write_text(json.dumps(record))
+                with self.assertRaisesRegex(ValueError, "release identity"):
+                    verify.verify(REPO, VERSION, "operator", {SHARED}, directory)
+                evidence.assert_not_called()
+
+                record["sourceRevision"] = SOURCE
+                (directory / "release.json").write_text(json.dumps(record))
+                self.assertEqual(verify.verify(REPO, VERSION, "operator", {SHARED}, directory), record)
+                evidence.assert_called_once()

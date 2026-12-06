@@ -11,6 +11,9 @@ on:
       image-name:
         type: string
         required: true
+      additional-cache-scope:
+        type: string
+        default: ''
       smoke-argument:
         type: string
         default: --version
@@ -53,6 +56,7 @@ jobs:
           set: |
             *.output=type=oci,dest=image.tar
             *.cache-from=type=gha,scope=${{ inputs.image-name }}
+            ${{ inputs.additional-cache-scope != '' && format('*.cache-from+=type=gha,scope={0}', inputs.additional-cache-scope) || '' }}
             *.cache-to=type=gha,scope=${{ inputs.image-name }},mode=max
       - name: Smoke-test each platform in the OCI archive
         env:

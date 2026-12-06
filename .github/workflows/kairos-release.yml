@@ -1,6 +1,10 @@
 name: Kairos OCI release
 on:
   workflow_call:
+    inputs:
+      ingress:
+        type: boolean
+        default: false
 permissions: {}
 jobs:
   build:
@@ -11,10 +15,12 @@ jobs:
       packages: write
     with:
       bake-file: projects/kairos/docker-bake.hcl
-      image-name: kairos
+      target: ${{ inputs.ingress && 'ingress' || 'image' }}
+      image-name: ${{ inputs.ingress && 'kairos-ingress' || 'kairos' }}
+      additional-cache-scope: ${{ inputs.ingress && 'kairos' || '' }}
       platforms: linux/amd64
       publish-on-dispatch: true
-      smoke-entrypoint: /usr/bin/incus
+      smoke-entrypoint: ${{ inputs.ingress && '/usr/bin/podman' || '/usr/bin/incus' }}
   provenance:
     needs: build
     if: needs.build.outputs.digest != ''

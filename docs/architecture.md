@@ -49,3 +49,9 @@ build provenance to the published digest. After owner approval via
 against the same digest to produce a generic USB installer. The operator
 provides deployment-specific cloud-config at installation.
 See the [Kairos approval contract](evidence.md#kairos-deployment-approval-v1).
+
+For images that need real amd64 and arm64 hosts or a service-specific smoke
+test, `docker-oci-native.yml` runs the caller's build and smoke scripts in
+read-only jobs on native runners. The protected-main publisher consumes the
+tested OCI archives, compares registry child digests and assembles the commit
+tag from those digests. The publisher does not execute the caller's scripts.

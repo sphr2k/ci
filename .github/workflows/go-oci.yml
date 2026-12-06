@@ -38,13 +38,14 @@ on:
 permissions: {}
 jobs:
   check:
-    uses: ./.github/workflows/go-check.yml
+    permissions:
+      contents: read
+      attestations: read
+    uses: ./.github/workflows/go-artifact-check.yml
     with:
       directory: ${{ inputs.directory }}
       proof: ${{ inputs.source-check-proof }}
-      require-proof: ${{ inputs.require-source-check-proof }}
-    permissions:
-      contents: read
+      require-proof: ${{ inputs.coordinated-release && inputs.require-source-check-proof }}
   build:
     if: >-
       github.ref == 'refs/heads/main' && !github.event.repository.private &&

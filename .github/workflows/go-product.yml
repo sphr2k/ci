@@ -40,10 +40,34 @@ jobs:
     uses: ./.github/workflows/go-check.yml
     with:
       directory: ${{ inputs.directory }}
-      emit-proof: true
+
+  source-proof:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      value: ${{ steps.result.outputs.value }}
+    steps:
+      - id: result
+        env:
+          DIRECTORY: ${{ inputs.directory }}
+        run: |
+          set -euo pipefail
+          [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
+          value="$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$DIRECTORY"
+          printf '%s\n' "$value" > "$RUNNER_TEMP/go-source-check.txt"
+          printf 'value=%s\n' "$value" >> "$GITHUB_OUTPUT"
+      - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private && inputs.version != ''
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/go-source-check.txt
 
   cli:
-    needs: source
+    needs: source-proof
     permissions:
       contents: write
       packages: write
@@ -56,11 +80,11 @@ jobs:
       target: ${{ inputs.cli-target }}
       coordinated-release: true
       version: ${{ inputs.version }}
-      source-check-proof: ${{ needs.source.outputs.proof }}
+      source-check-proof: ${{ needs.source-proof.outputs.value }}
       require-source-check-proof: true
 
   runtime:
-    needs: source
+    needs: source-proof
     permissions:
       contents: read
       packages: write
@@ -74,5 +98,5 @@ jobs:
       coordinated-release: true
       version: ${{ inputs.version }}
       release-executables: ${{ inputs.release-executables }}
-      source-check-proof: ${{ needs.source.outputs.proof }}
+      source-check-proof: ${{ needs.source-proof.outputs.value }}
       require-source-check-proof: true

@@ -1,0 +1,74 @@
+name: Go artifact source gate
+on:
+  workflow_call:
+    inputs:
+      directory:
+        type: string
+        required: true
+      proof:
+        type: string
+        required: true
+      require-proof:
+        type: boolean
+        required: true
+permissions: {}
+jobs:
+  check:
+    if: '!inputs.require-proof'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/go-check.yml
+    with:
+      directory: ${{ inputs.directory }}
+
+  verify:
+    if: inputs.require-proof
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - env:
+          DIRECTORY: ${{ inputs.directory }}
+          SOURCE_PROOF: ${{ inputs.proof }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
+          [[ "$SOURCE_PROOF" == "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$DIRECTORY" ]] || {
+            echo 'Missing or mismatched Go source check proof.' >&2
+            exit 1
+          }
+          printf '%s\n' "$SOURCE_PROOF" > "$RUNNER_TEMP/go-source-check.txt"
+      - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
+        run: .ci/scripts/install-tools.sh gh
+      - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHARED_REVISION: ${{ job.workflow_sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          for delay in 0 3 10; do
+            sleep "$delay"
+            if gh attestation verify "$RUNNER_TEMP/go-source-check.txt" --repo "$GITHUB_REPOSITORY" \
+              --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" \
+              --signer-workflow sphr2k/ci/.github/workflows/go-product.yml \
+              --signer-digest "$SHARED_REVISION" --deny-self-hosted-runners; then
+              exit 0
+            fi
+          done
+          exit 1

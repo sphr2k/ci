@@ -23,6 +23,12 @@ on:
       version:
         type: string
         default: ''
+      source-check-proof:
+        type: string
+        default: ''
+      require-source-check-proof:
+        type: boolean
+        default: false
     outputs:
       image:
         value: ${{ jobs.verify.outputs.image }}
@@ -33,9 +39,12 @@ jobs:
   check:
     permissions:
       contents: read
-    uses: ./.github/workflows/go-check.yml
+      attestations: read
+    uses: ./.github/workflows/go-artifact-check.yml
     with:
       directory: ${{ inputs.directory }}
+      proof: ${{ inputs.source-check-proof }}
+      require-proof: ${{ inputs.coordinated-release && inputs.require-source-check-proof }}
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

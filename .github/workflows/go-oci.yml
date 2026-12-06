@@ -24,6 +24,12 @@ on:
       release-executables:
         type: string
         default: ''
+      source-check-proof:
+        type: string
+        default: ''
+      require-source-check-proof:
+        type: boolean
+        default: false
     outputs:
       image:
         value: ${{ jobs.verify.outputs.image }}
@@ -32,11 +38,14 @@ on:
 permissions: {}
 jobs:
   check:
-    uses: ./.github/workflows/go-check.yml
-    with:
-      directory: ${{ inputs.directory }}
     permissions:
       contents: read
+      attestations: read
+    uses: ./.github/workflows/go-artifact-check.yml
+    with:
+      directory: ${{ inputs.directory }}
+      proof: ${{ inputs.source-check-proof }}
+      require-proof: ${{ inputs.coordinated-release && inputs.require-source-check-proof }}
   build:
     if: >-
       github.ref == 'refs/heads/main' && !github.event.repository.private &&

@@ -78,3 +78,9 @@ At a reviewed shared CI revision, consumers can invoke
 `--signer-revision` for explicitly trusted historical workflow revisions.
 Standard output contains only the verified release record. Consumers use
 their own compatibility policy and rollout checks after verification.
+
+Consumers can require an installer result from a specific protected source
+workflow with `--installer-workflow OWNER/REPO/.github/workflows/NAME.yml`.
+The matching in-toto attestation uses the immutable `release.json` asset as
+its subject and records the passed installation, version, source commit and
+CLI digest. An unavailable or mismatched attestation blocks qualification.

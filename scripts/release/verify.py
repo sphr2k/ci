@@ -11,7 +11,27 @@ import tempfile
 import finalize
 
 
-def verify(repo, version, binary, signer_revisions, directory):
+INSTALLER_PREDICATE = "https://sphr2k.github.io/ci/installer-result/v1"
+
+
+def verify_installer(repo, workflow, path, record):
+    results = json.loads(finalize.command(
+        "gh", "attestation", "verify", str(path), "--repo", repo,
+        "--signer-workflow", workflow, "--source-ref", "refs/heads/main",
+        "--predicate-type", INSTALLER_PREDICATE, "--deny-self-hosted-runners",
+        "--format", "json",
+    ))
+    expected = {
+        "version": record["version"], "sourceRevision": record["sourceRevision"],
+        "cliDigest": record["artifacts"]["cli"]["digest"], "result": "passed",
+    }
+    finalize.require(any(
+        result["verificationResult"]["statement"]["predicate"] == expected
+        for result in results
+    ), "missing matching installer qualification")
+
+
+def verify(repo, version, binary, signer_revisions, directory, installer_workflow=None):
     release = finalize.github(f"repos/{repo}/releases/tags/{version}")
     source = release["target_commitish"]
     finalize.require(
@@ -31,6 +51,8 @@ def verify(repo, version, binary, signer_revisions, directory):
     finalize.command("gh", "release", "verify-asset", version, str(path), "--repo", repo)
     record = json.loads(path.read_text(encoding="utf-8"))
     finalize.validate_record(record, repo, version, source, signer_revisions, binary)
+    if installer_workflow:
+        verify_installer(repo, installer_workflow, path, record)
     for artifact in record["artifacts"].values():
         finalize.require(finalize.alias_exists(artifact, version), "published OCI tag is missing")
     finalize.verify_artifacts(repo, record, output=sys.stderr)
@@ -43,13 +65,19 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--binary", required=True)
     parser.add_argument("--signer-revision", action="append", required=True)
+    parser.add_argument("--installer-workflow", help="Require a passing installer attestation from this source workflow")
     args = parser.parse_args()
     finalize.require(re.fullmatch(r"[\w.-]+/[\w.-]+", args.repository) and
                      finalize.VERSION.fullmatch(args.version) and finalize.BINARY.fullmatch(args.binary) and
                      all(finalize.REVISION.fullmatch(revision) for revision in args.signer_revision),
                      "invalid caller-supplied release policy")
+    if args.installer_workflow:
+        finalize.require(re.fullmatch(
+            re.escape(args.repository) + r"/\.github/workflows/[\w.-]+\.ya?ml", args.installer_workflow,
+        ), "installer workflow must belong to the release source repository")
     with tempfile.TemporaryDirectory() as work:
-        record = verify(args.repository, args.version, args.binary, set(args.signer_revision), Path(work))
+        record = verify(args.repository, args.version, args.binary, set(args.signer_revision), Path(work),
+                        args.installer_workflow)
     print(json.dumps(record, separators=(",", ":")))
 
 

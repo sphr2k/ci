@@ -1,0 +1,38 @@
+name: Kairos OCI release
+on:
+  workflow_call:
+permissions: {}
+jobs:
+  build:
+    if: github.repository == 'sphr2k/incus-ops'
+    uses: ./.github/workflows/docker-oci.yml
+    permissions:
+      contents: read
+      packages: write
+    with:
+      bake-file: projects/kairos/docker-bake.hcl
+      image-name: kairos
+      platforms: linux/amd64
+      publish-on-dispatch: true
+      smoke-entrypoint: /usr/bin/incus
+  provenance:
+    needs: build
+    if: needs.build.outputs.digest != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      packages: write
+      attestations: write
+      id-token: write
+    steps:
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ needs.build.outputs.image }}
+          subject-digest: ${{ needs.build.outputs.digest }}
+          push-to-registry: true
+          create-storage-record: false

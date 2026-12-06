@@ -14,6 +14,15 @@ on:
       smoke-argument:
         type: string
         default: --version
+      smoke-entrypoint:
+        type: string
+        default: ''
+      platforms:
+        type: string
+        default: linux/amd64,linux/arm64
+      publish-on-dispatch:
+        type: boolean
+        default: false
     outputs:
       image:
         value: ${{ jobs.publish.outputs.image }}
@@ -31,6 +40,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
+        if: inputs.platforms != 'linux/amd64'
         with:
           platforms: arm64
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
@@ -47,21 +57,33 @@ jobs:
       - name: Smoke-test each platform in the OCI archive
         env:
           SMOKE_ARGUMENT: ${{ inputs.smoke-argument }}
+          SMOKE_ENTRYPOINT: ${{ inputs.smoke-entrypoint }}
+          PLATFORMS: ${{ inputs.platforms }}
         run: |
           set -euo pipefail
+          case "$PLATFORMS" in
+            linux/amd64|linux/amd64,linux/arm64) ;;
+            *) printf 'Unsupported platform list: %s\n' "$PLATFORMS" >&2; exit 1 ;;
+          esac
+          IFS=, read -ra platforms <<< "$PLATFORMS"
+          entrypoint=()
+          if [[ -n "$SMOKE_ENTRYPOINT" ]]; then
+            entrypoint=(--entrypoint "$SMOKE_ENTRYPOINT")
+          fi
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends skopeo
           archive="oci-archive:image.tar"
           index=$(skopeo inspect --raw "$archive")
-          jq -e '[.manifests[] | select(.platform.os != "unknown") | .platform |
-            "\(.os)/\(.architecture)"] | sort == ["linux/amd64", "linux/arm64"]' <<< "$index"
-          for arch in amd64 arm64; do
+          jq -e --arg platforms "$PLATFORMS" '[.manifests[] | select(.platform.os != "unknown") | .platform |
+            "\(.os)/\(.architecture)"] | sort == ($platforms | split(","))' <<< "$index"
+          for platform in "${platforms[@]}"; do
+            arch=${platform#linux/}
             skopeo --override-os linux --override-arch "$arch" copy "$archive" "docker-daemon:ci-smoke:$arch"
-            docker run --rm --platform "linux/$arch" --network none --read-only \
-              --cap-drop ALL --security-opt no-new-privileges "ci-smoke:$arch" "$SMOKE_ARGUMENT"
+            docker run --rm --platform "$platform" --network none --read-only \
+              --cap-drop ALL --security-opt no-new-privileges "${entrypoint[@]}" "ci-smoke:$arch" "$SMOKE_ARGUMENT"
           done
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish-on-dispatch)) && github.ref == 'refs/heads/main' && !github.event.repository.private
         with:
           name: docker-oci-${{ inputs.image-name }}
           path: image.tar
@@ -70,7 +92,7 @@ jobs:
           retention-days: 1
   publish:
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.private
+    if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish-on-dispatch)) && github.ref == 'refs/heads/main' && !github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

@@ -1,0 +1,103 @@
+name: Generic Kairos ISO
+on:
+  workflow_call:
+    inputs:
+      digest:
+        type: string
+        required: true
+permissions: {}
+jobs:
+  iso:
+    if: github.workflow_ref == 'sphr2k/incus-ops/.github/workflows/kairos-install-media.yml@refs/heads/main' && github.event_name == 'workflow_dispatch' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: read
+      attestations: read
+    env:
+      IMAGE: ghcr.io/sphr2k/incus-ops/kairos
+      DIGEST: ${{ inputs.digest }}
+      AURORABOOT: quay.io/kairos/auroraboot:v4.7.0@sha256:cba8ccbc0914e439945b1d370e609c4ce70d5f1c1533d34506581243f3824899
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh gh
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Verify build provenance and release approval
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo 'Expected a SHA-256 image digest.' >&2
+            exit 2
+          fi
+          args=("oci://$IMAGE@$DIGEST" --bundle-from-oci --repo sphr2k/incus-ops
+            --source-ref refs/heads/main --signer-digest "$WORKFLOW_SHA" --deny-self-hosted-runners)
+          gh attestation verify "${args[@]}" \
+            --predicate-type https://slsa.dev/provenance/v1 \
+            --signer-workflow sphr2k/ci/.github/workflows/kairos-release.yml
+          gh attestation verify "${args[@]}" --format json \
+            --signer-workflow sphr2k/ci/.github/workflows/kairos-approve.yml \
+            --predicate-type 'https://github.com/sphr2k/ci/blob/main/docs/evidence.md#kairos-deployment-approval-v1' \
+            | jq -e 'any(.[]; .verificationResult.statement.predicate |
+              .channel == "standalone" and (.sequence | type) == "number" and .sequence > 0)' >/dev/null
+      - name: Build and verify the generic installer
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xorriso
+
+          docker pull --platform linux/amd64 "$IMAGE@$DIGEST"
+          docker tag "$IMAGE@$DIGEST" kairos-verified:local
+          output="$RUNNER_TEMP/kairos-iso"
+          mkdir -p "$output"
+          docker run --rm -v "$output:/output" -v /var/run/docker.sock:/var/run/docker.sock \
+            "$AURORABOOT" build-iso --override-name kairos-debian13-incus-amd64 \
+            --output /output oci:kairos-verified:local
+          images=("$output"/*.iso)
+          if [[ ${#images[@]} -ne 1 || ! -f "${images[0]}" ]]; then
+            echo 'Expected one ISO from AuroraBoot.' >&2
+            exit 1
+          fi
+          iso=${images[0]}
+          config_entry=$(xorriso -abort_on FAILURE -indev "$iso" -find / -wholename /config.yaml -exec echo --)
+          if [[ -n "$config_entry" ]]; then
+            # AuroraBoot creates an empty placeholder when no cloud-config is supplied.
+            config="$RUNNER_TEMP/iso-config.yaml"
+            xorriso -abort_on FAILURE -osirrox on -indev "$iso" -extract /config.yaml "$config" -end
+            if [[ -s "$config" ]]; then
+              echo 'Expected a generic ISO without embedded host configuration.' >&2
+              exit 1
+            fi
+          fi
+          boot_entries=$(xorriso -indev "$iso" -report_el_torito plain)
+          grep -Eq 'El Torito boot img.* BIOS ' <<< "$boot_entries"
+          grep -Eq 'El Torito boot img.* UEFI ' <<< "$boot_entries"
+          cd "$output"
+          printf '%s@%s\n' "$IMAGE" "$DIGEST" > OCI_IMAGE
+          sha256sum "${iso##*/}" OCI_IMAGE > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: kairos-debian13-incus-amd64
+          path: |
+            ${{ runner.temp }}/kairos-iso/*.iso
+            ${{ runner.temp }}/kairos-iso/SHA256SUMS
+            ${{ runner.temp }}/kairos-iso/OCI_IMAGE
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

@@ -41,3 +41,11 @@ tested OCI archive to GHCR under a run-specific candidate tag and checks the
 registry digest. BuildKit provenance accompanies the index. This candidate
 workflow does not grant production promotion or implement the Go release
 evidence contract.
+
+The Kairos release uses the same Bake archive contract with its native amd64
+target and the Incus CLI smoke test. The `kairos-release.yml` workflow adds
+build provenance to the published digest. After owner approval via
+`kairos-approve.yml`, the public `incus-ops` caller can run `kairos-iso.yml`
+against the same digest to produce a generic USB installer. The operator
+provides deployment-specific cloud-config at installation.
+See the [Kairos approval contract](evidence.md#kairos-deployment-approval-v1).

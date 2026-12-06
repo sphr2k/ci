@@ -130,11 +130,12 @@ def validate_record(record, repo, version, source, shared_revision, binary):
             "missing or invalid release archive checksums")
 
 
-def require_main_ancestor(repo, source):
+def require_main_ancestor(repo, source, require_tip=False):
     main = github(f"repos/{repo}/branches/main")
     head = main["commit"]["sha"]
     require(main["protected"] is True and REVISION.fullmatch(head), "main must be protected")
     if head != source:
+        require(not require_tip, "protected main advanced before the release reservation; use the next planned run")
         compare = github(f"repos/{repo}/compare/{source}...{head}")
         require(compare["status"] == "ahead", "verified source is no longer an ancestor of protected main")
 
@@ -293,7 +294,7 @@ def finalize(args, directory):
     for artifact in record["artifacts"].values():
         alias_exists(artifact, version)
     verify_artifacts(repo, record)
-    require_main_ancestor(repo, source)
+    require_main_ancestor(repo, source, require_tip=release is None)
     (directory / "release.json").write_text(record_text(record), encoding="utf-8")
     if not release:
         notes = base64.b64decode(args.notes, validate=True).decode("utf-8").replace(RECORD_MARKER, "")

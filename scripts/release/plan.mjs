@@ -50,9 +50,7 @@ function ancestor(older, newer) {
   return spawnSync('git', ['merge-base', '--is-ancestor', older, newer]).status === 0;
 }
 
-function stableHistory(repo, head) {
-  const releases = JSON.parse(gh('--paginate', '--slurp', `repos/${repo}/releases?per_page=100`))
-    .flat().filter(release => stable.test(release.tag_name));
+function stableHistory(releases, head) {
   const tagNames = git('tag', '--list', 'v*').split('\n').filter(tag => stable.test(tag));
   const stableNames = new Set(releases.map(release => release.tag_name));
   if (tagNames.some(tag => !stableNames.has(tag)) || stableNames.size !== releases.length) {
@@ -101,18 +99,19 @@ function plan() {
   }
   const main = JSON.parse(gh(`repos/${repo}/branches/main`));
   if (!main.protected || !sha.test(main.commit.sha)) throw new Error('Release branch must be protected.');
+  const releases = JSON.parse(process.env.RELEASE_INVENTORY)
+    .filter(release => stable.test(release.tag_name));
   if (main.commit.sha !== source) {
     // A rerun for the original source may recover its own reservation. It
     // must not allocate a new version while protected main has moved on.
-    const drafts = JSON.parse(gh('--paginate', '--slurp', `repos/${repo}/releases?per_page=100`))
-      .flat().filter(release => release.draft && stable.test(release.tag_name));
+    const drafts = releases.filter(release => release.draft);
     if (drafts.length === 1 && drafts[0].target_commitish === source) {
       return output({ mode: 'recover', version: drafts[0].tag_name, 'release-id': drafts[0].id });
     }
     return output({ mode: 'none' });
   }
 
-  const history = stableHistory(repo, source);
+  const history = stableHistory(releases, source);
   const unfinished = history.filter(release => release.draft);
   const previous = history.find(release => !release.draft);
   if (unfinished.length > 1 || unfinished.length && history[0] !== unfinished[0]) {

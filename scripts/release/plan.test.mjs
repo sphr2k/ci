@@ -1,4 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { delimiter, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { releasePolicy, validateTitle } from './plan.mjs';
 
@@ -40,5 +45,50 @@ test('pull request titles use the same Conventional Commits parser', () => {
   assert.doesNotThrow(() => validateTitle('chore(deps): update build input'));
   for (const title of ['new feature', 'feat: ', 'unrecognized: attempt']) {
     assert.throws(() => validateTitle(title));
+  }
+});
+
+test('plans from first-parent shipped history and recovers a draft before new versions', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'release-plan-'));
+  try {
+    const git = (...args) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+    const commit = (name, message) => {
+      writeFileSync(join(dir, name), message);
+      git('add', '--', name);
+      git('-c', 'user.name=Release fixture', '-c', 'user.email=fixture@example.test',
+        '-c', 'commit.gpgSign=false', 'commit', '--quiet', '-m', message);
+      return git('rev-parse', 'HEAD');
+    };
+    git('init', '--quiet');
+    const base = commit('product.go', 'feat: first release');
+    git('tag', 'v0.1.0');
+    const docs = commit('README.md', 'feat: describe deployment');
+    const shipped = commit('product.go', 'fix(deps): repair runtime linkage');
+    writeFileSync(join(dir, 'gh'), '#!/bin/sh\nprintf "%s" "$MAIN_RESPONSE"\n', { mode: 0o755 });
+    const inventory = [{ id: 1, tag_name: 'v0.1.0', target_commitish: base, immutable: true,
+      draft: false, prerelease: false }];
+    const run = (checkout, main = checkout) => {
+      git('checkout', '--quiet', '--detach', checkout);
+      const output = join(dir, 'output');
+      writeFileSync(output, '');
+      execFileSync(process.execPath, [fileURLToPath(new URL('./plan.mjs', import.meta.url))], {
+        cwd: dir,
+        env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, GITHUB_REPOSITORY: 'example/product',
+          GITHUB_SHA: checkout, GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'push', GITHUB_OUTPUT: output,
+          MAIN_RESPONSE: JSON.stringify({ protected: true, commit: { sha: main } }),
+          SHIPPED_PATHS: '["product.go"]', RELEASE_INVENTORY: JSON.stringify(inventory) },
+      });
+      return readFileSync(output, 'utf8');
+    };
+    assert.equal(run(docs), 'mode=none\n');
+    assert.match(run(shipped), /^mode=build\nversion=v0\.1\.1\n/);
+    assert.equal(run(docs, shipped), 'mode=none\n');
+    inventory.push({ id: 2, tag_name: 'v0.1.1', target_commitish: docs, immutable: false,
+      draft: true, prerelease: false });
+    const recovery = 'mode=recover\nversion=v0.1.1\nrelease-id=2\n';
+    assert.equal(run(shipped), recovery);
+    assert.equal(run(docs, shipped), recovery);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

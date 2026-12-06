@@ -20,7 +20,7 @@ jobs:
       additional-cache-scope: ${{ inputs.ingress && 'kairos' || '' }}
       platforms: linux/amd64
       publish-on-dispatch: true
-      smoke-entrypoint: ${{ inputs.ingress && '/usr/bin/podman' || '/usr/bin/incus' }}
+      smoke-entrypoint: ${{ inputs.ingress && '/usr/sbin/nft' || '/usr/bin/incus' }}
   provenance:
     needs: build
     if: needs.build.outputs.digest != ''

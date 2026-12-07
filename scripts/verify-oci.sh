@@ -21,7 +21,7 @@ verify_subject() (
   local sbom_hash=
   for uri in "${predicates[@]}"; do
     gh attestation verify "oci://$image@$subject" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --signer-workflow "${workflow%@*}" --signer-digest "$revision" --deny-self-hosted-runners --bundle-from-oci --predicate-type "$uri" --format json > verified.json
-    python3 "$base/evidence.py" verify "$kind" "$platform" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$workflow" "$image" "$subject" "$uri" verified.json --index "$work/index.json" > accepted.json
+    python3 "$base/evidence.py" verify "$kind" "$platform" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$workflow" "$image" "$subject" "$uri" verified.json --index "$work/index.json" --cli-qualification "${CLI_QUALIFICATION:-native}" > accepted.json
     printf 'Verified predicate policy %s %s\n' "$uri" "$subject"
     if [[ "$uri" == https://spdx.dev/Document/v2.3 && "$platform" != index ]]; then
       sbom_hash=$(python3 -c 'import json,hashlib; a=json.load(open("accepted.json")); hs={hashlib.sha256(json.dumps(x,sort_keys=True,separators=(",",":")).encode()).hexdigest() for x in a}; assert len(hs)==1; print(hs.pop())')

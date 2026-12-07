@@ -117,6 +117,8 @@ def validate_record(record, repo, version, source, signer_revisions, binary):
     require(previous is None or VERSION.fullmatch(previous), "invalid previous release version")
     for key in ("runId", "runAttempt"):
         checked_number(record["evidence"][key])
+    require(record["evidence"].get("cliQualification", "native") in ("native", "archives"),
+            "invalid CLI qualification")
     require(set(record["artifacts"]) == set(PLATFORMS), "unexpected artifact family")
     for kind, artifact in record["artifacts"].items():
         require(artifact["repository"] == artifact_repository(repo, kind) and
@@ -146,7 +148,8 @@ def require_main_ancestor(repo, source, require_tip=False):
 def verify_artifacts(repo, record, output=None):
     environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_SHA=record["sourceRevision"],
                        GITHUB_REF=record["sourceRef"], GITHUB_RUN_ID=record["evidence"]["runId"],
-                       GITHUB_RUN_ATTEMPT=record["evidence"]["runAttempt"])
+                       GITHUB_RUN_ATTEMPT=record["evidence"]["runAttempt"],
+                       CLI_QUALIFICATION=record["evidence"].get("cliQualification", "native"))
 
     def verify(kind, artifact):
         repository, digest = artifact["repository"], artifact["digest"]
@@ -283,6 +286,8 @@ def finalize(args, directory):
     else:
         source = current_source
         evidence = {"runId": os.environ["GITHUB_RUN_ID"], "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"]}
+        if args.cli_qualification != "native":
+            evidence["cliQualification"] = args.cli_qualification
         record = {
             "schemaVersion": 1, "version": version, "sourceRevision": source, "sourceRef": "refs/heads/main",
             "previousVersion": args.previous_version or None, "breaking": args.breaking == "true", "evidence": evidence,
@@ -340,6 +345,7 @@ def main():
         parser.add_argument(f"--{name}", required=True)
     for name in ("release-id", "previous-version", "cli-image", "cli-digest", "runtime-image", "runtime-digest", "notes"):
         parser.add_argument(f"--{name}", default="")
+    parser.add_argument("--cli-qualification", choices=("native", "archives"), default="native")
     parser.add_argument("--breaking", choices=("true", "false"), default="false")
     with tempfile.TemporaryDirectory() as workdir:
         finalize(parser.parse_args(), Path(workdir))

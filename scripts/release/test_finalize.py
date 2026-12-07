@@ -36,7 +36,7 @@ class ReleaseTest(unittest.TestCase):
         self.artifacts = self.work / "assets"
         self.artifacts.mkdir()
         self.args = argparse.Namespace(version=VERSION, binary="operator", shared_revision=SHARED,
-                                       release_id="", previous_version="", breaking="false", notes="",
+                                       release_id="", previous_version="", breaking="false", notes="", cli_qualification="archives",
                                        cli_image=finalize.artifact_repository(REPO, "cli"), cli_digest=ROOTS["cli"],
                                        runtime_image=finalize.artifact_repository(REPO, "runtime"), runtime_digest=ROOTS["runtime"])
 
@@ -89,7 +89,7 @@ class ReleaseTest(unittest.TestCase):
     def test_artifact_readback_waits_for_both_families_and_rejects_a_failure(self):
         record = {
             "version": VERSION, "sourceRevision": SOURCE, "sourceRef": "refs/heads/main",
-            "evidence": {"runId": "17", "runAttempt": "1"},
+            "evidence": {"runId": "17", "runAttempt": "1", "cliQualification": "archives"},
             "artifacts": {
                 kind: {"repository": finalize.artifact_repository(REPO, kind), "digest": ROOTS[kind],
                        "platforms": CHILDREN[kind], "signer": {"workflow": finalize.WORKFLOWS[kind], "revision": SHARED}}
@@ -123,7 +123,7 @@ class ReleaseTest(unittest.TestCase):
         self.execute()
         record = json.loads((self.artifacts / "release.json").read_text())
         self.assertEqual(record["sourceRevision"], SOURCE)
-        self.assertEqual(record["evidence"], {"runId": "17", "runAttempt": "1"})
+        self.assertEqual(record["evidence"], {"runId": "17", "runAttempt": "1", "cliQualification": "archives"})
         self.assertEqual(self.writes[-6:], ["assets", "tag", ROOTS["cli"], ROOTS["runtime"], "published", "verified"])
         self.assertEqual(self.writes.count("draft"), 1)
         self.assertEqual(Path(self.values["GITHUB_OUTPUT"]).read_text(),

@@ -1,0 +1,158 @@
+name: OpenTofu provider
+on:
+  workflow_call:
+    inputs:
+      directory:
+        type: string
+        default: .
+      target:
+        type: string
+        required: true
+      provider:
+        type: string
+        required: true
+      version:
+        type: string
+        required: true
+      publish:
+        type: boolean
+        default: false
+    outputs:
+      repository:
+        value: ${{ jobs.release.outputs.repository }}
+      digest:
+        value: ${{ jobs.release.outputs.digest }}
+
+permissions: {}
+
+jobs:
+  source:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/go-check.yml
+    with:
+      directory: ${{ inputs.directory }}
+
+  package:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh go oras
+      - name: Build OpenTofu OCI packages
+        env:
+          VERSION: ${{ inputs.version }}
+          DIRECTORY: ${{ inputs.directory }}
+          TARGET: ${{ inputs.target }}
+          PROVIDER: ${{ inputs.provider }}
+        run: |
+          set -euo pipefail
+          .ci/scripts/build-tofu-provider.sh "source/$DIRECTORY" "$TARGET" "$PROVIDER" "$VERSION" "$RUNNER_TEMP/tofu-provider"
+          oras manifest fetch --oci-layout "$RUNNER_TEMP/tofu-provider/layout:$VERSION" |
+            jq -e '.artifactType == "application/vnd.opentofu.provider" and
+                   ([.manifests[].platform | .os + "/" + .architecture] | sort) ==
+                   ["darwin/arm64","linux/amd64","linux/arm64"]'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: opentofu-provider-layout
+          path: ${{ runner.temp }}/tofu-provider/layout
+          if-no-files-found: error
+
+  release:
+    needs: package
+    if: inputs.publish && github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      repository: ${{ steps.candidate.outputs.repository }}
+      digest: ${{ steps.candidate.outputs.digest }}
+    concurrency:
+      group: tofu-provider-${{ github.repository }}-${{ inputs.provider }}-${{ inputs.version }}
+      cancel-in-progress: false
+    env:
+      VERSION: ${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh oras
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: opentofu-provider-layout
+          path: ${{ runner.temp }}/tofu-provider/layout
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: candidate
+        env:
+          PROVIDER: ${{ inputs.provider }}
+        run: |
+          set -euo pipefail
+          repository="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tofu-provider-$PROVIDER"
+          candidate="$repository:build-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          oras cp --from-oci-layout "$RUNNER_TEMP/tofu-provider/layout:$VERSION" "$candidate"
+          digest=$(oras resolve "$candidate")
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "repository=$repository" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-name: ${{ steps.candidate.outputs.repository }}
+          subject-digest: ${{ steps.candidate.outputs.digest }}
+          push-to-registry: true
+      - name: Verify the published provenance
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ steps.candidate.outputs.repository }}
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+          SIGNER_REPO: ${{ job.workflow_repository }}
+          SIGNER_SHA: ${{ job.workflow_sha }}
+        run: |
+          set -euo pipefail
+          gh attestation verify "oci://$REPOSITORY@$DIGEST" --repo "$GITHUB_REPOSITORY" \
+            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
+            --signer-workflow "$SIGNER_REPO/.github/workflows/tofu-provider.yml" \
+            --signer-digest "$SIGNER_SHA" --deny-self-hosted-runners
+      - name: Publish immutable provider version
+        env:
+          REPOSITORY: ${{ steps.candidate.outputs.repository }}
+          DIGEST: ${{ steps.candidate.outputs.digest }}
+        run: |
+          set -euo pipefail
+          tags=$(oras repo tags "$REPOSITORY")
+          if grep -Fxq "$VERSION" <<< "$tags"; then
+            [[ "$(oras resolve "$REPOSITORY:$VERSION")" == "$DIGEST" ]]
+          else
+            oras tag "$REPOSITORY@$DIGEST" "$VERSION"
+          fi
+          [[ "$(oras resolve "$REPOSITORY:$VERSION")" == "$DIGEST" ]]

@@ -56,7 +56,8 @@ def main():
             for run in runs["workflow_runs"][:100]:
                 if run["status"] != "completed" or run["conclusion"] != "success":
                     continue
-                if not any(item["number"] == number for item in run.get("pull_requests", [])):
+                linked = run.get("pull_requests", [])
+                if linked and not any(item["number"] == number for item in linked):
                     continue
                 run_id, attempt = run["id"], run["run_attempt"]
                 artifacts = api(f"repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100")

@@ -63,12 +63,12 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected
+      - if: github.ref == 'refs/heads/main' && github.ref_protected
         uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
         with:
           install: false
           cache: false
-      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected
+      - if: github.ref == 'refs/heads/main' && github.ref_protected
         run: .ci/scripts/install-tools.sh gh
       - id: reuse
         env:
@@ -76,10 +76,9 @@ jobs:
           DIRECTORY: ${{ inputs.directory }}
           SHARED_REVISION: ${{ job.workflow_sha }}
           REF_PROTECTED: ${{ github.ref_protected }}
-          EVENT: ${{ github.event_name }}
         run: |
           set -euo pipefail
-          if [[ "$EVENT" != push || "$GITHUB_REF" != refs/heads/main || "$REF_PROTECTED" != true ]]; then
+          if [[ "$GITHUB_REF" != refs/heads/main || "$REF_PROTECTED" != true ]]; then
             echo 'reuse=false' >> "$GITHUB_OUTPUT"
             exit 0
           fi

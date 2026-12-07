@@ -22,3 +22,10 @@ A standalone CLI and standalone ko profile may compile independently. They do NO
 
 After verified publication and confirmed public GHCR visibility, install using the existing mise-oci plugin with repository ghcr.io/OWNER/REPOSITORY-cli, binary CLI_NAME, tag_prefix v, issuer https://token.actions.githubusercontent.com and the exact verified certificate subject from the reviewed CI revision. Pin the optional index digest for additional immutability. Do not copy a guessed subject or disable verification. See the plugin README for syntax. Compatibility must be proven with the real installer in #17.
 
+
+
+The native smoke and publication jobs download the exact archive artifact
+identified by the build job. Retrying a consumer reuses that ID when the
+producer was already successful. The `darwin-pr-smoke` workflow input defaults
+to true. Consumers can disable the two Darwin smoke jobs for pull requests.
+Release events still test the archives on all four native platforms.

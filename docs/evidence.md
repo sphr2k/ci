@@ -22,6 +22,8 @@ The reference workflow is not a production release contract implementation until
 
 OCI verification reads Sigstore v0.3 bundles once per immutable subject through registry referrer discovery. It checks the raw manifest and bundle-layer digests and verifies each required predicate with GitHub CLI against the same manifest and one fresh set of Sigstore trust roots. The finalizer checks GitHub's CLI archive provenance against the same digest-verified bytes it will upload as release assets.
 
+Coordinated releases may fetch the compressed upstream Grype database while source checks run. Every platform independently compares the archive digest to Grype's active upstream listing before importing it. If the prepared database cannot be imported, the scanner uses its normal upstream database refresh. The scan still validates database age and integrity and applies the same vulnerability threshold to the exact SBOM.
+
 ## Kairos deployment approval v1
 
 The Kairos build attests the exact published Bake candidate digest with GitHub build provenance. An owner-dispatched approval workflow verifies that provenance, then attaches a separate in-toto attestation to the same digest. The predicate type is `https://github.com/sphr2k/ci/blob/main/docs/evidence.md#kairos-deployment-approval-v1`. Its `channel` is `standalone`, `approvalRun` is the approving GitHub Actions run URL, and `sequence` is that workflow's run number. The workflow leaves candidate tags in place.

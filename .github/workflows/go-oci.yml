@@ -40,9 +40,15 @@ on:
       digest:
         value: ${{ jobs.verify.outputs.digest }}
       candidate-image:
-        value: ${{ jobs.index-evidence.outputs.candidate-image }}
+        value: >-
+          ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
+          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.build.outputs.image || '' }}
       candidate-digest:
-        value: ${{ jobs.index-evidence.outputs.candidate-digest }}
+        value: >-
+          ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
+          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.build.outputs.digest || '' }}
 permissions: {}
 jobs:
   check:
@@ -221,10 +227,9 @@ jobs:
           platform: ${{ matrix.os }}/${{ matrix.arch }}
           workflow: ${{ job.workflow_ref }}
   index-evidence:
-    needs: [build, smoke, platform-evidence]
-    outputs:
-      candidate-image: ${{ inputs.coordinated-release && inputs.verify-in-finalizer && needs.build.outputs.image || '' }}
-      candidate-digest: ${{ inputs.coordinated-release && inputs.verify-in-finalizer && needs.build.outputs.digest || '' }}
+    # Index claims require the complete native smoke matrix. Per-platform
+    # SBOMs and their vulnerability evidence are independently required below.
+    needs: [build, smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -259,7 +264,7 @@ jobs:
           workflow: ${{ job.workflow_ref }}
   verify:
     if: ${{ !(inputs.coordinated-release && inputs.verify-in-finalizer) }}
-    needs: [build, index-evidence]
+    needs: [build, platform-evidence, index-evidence]
     outputs:
       image: ${{ needs.build.outputs.image }}
       digest: ${{ needs.build.outputs.digest }}

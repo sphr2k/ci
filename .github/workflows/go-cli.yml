@@ -45,9 +45,15 @@ on:
       digest:
         value: ${{ jobs.verify.outputs.digest }}
       candidate-image:
-        value: ${{ jobs.index-evidence.outputs.candidate-image }}
+        value: >-
+          ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
+          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.publish.outputs.image || '' }}
       candidate-digest:
-        value: ${{ jobs.index-evidence.outputs.candidate-digest }}
+        value: >-
+          ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
+          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.publish.outputs.digest || '' }}
 permissions: {}
 env:
   CLI_QUALIFICATION: ${{ inputs.native-cli-smoke && 'native' || 'archives' }}
@@ -238,11 +244,10 @@ jobs:
           platform: ${{ matrix.os }}/${{ matrix.arch }}
           workflow: ${{ job.workflow_ref }}
   index-evidence:
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.platform-evidence.result == 'success' }}
-    needs: [publish, platform-evidence]
-    outputs:
-      candidate-image: ${{ inputs.coordinated-release && inputs.verify-in-finalizer && needs.publish.outputs.image || '' }}
-      candidate-digest: ${{ inputs.coordinated-release && inputs.verify-in-finalizer && needs.publish.outputs.digest || '' }}
+    # Archive qualification is covered by publish's prerequisites; all platform
+    # evidence must still complete before any candidate or verified output.
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    needs: publish
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -278,8 +283,9 @@ jobs:
   verify:
     if: >-
       !cancelled() && !(inputs.coordinated-release && inputs.verify-in-finalizer) &&
-      needs.publish.result == 'success' && needs.index-evidence.result == 'success'
-    needs: [publish, index-evidence]
+      needs.publish.result == 'success' && needs.platform-evidence.result == 'success' &&
+      needs.index-evidence.result == 'success'
+    needs: [publish, platform-evidence, index-evidence]
     outputs:
       image: ${{ needs.publish.outputs.image }}
       digest: ${{ needs.publish.outputs.digest }}

@@ -141,12 +141,12 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: ${{ runner.temp }}/go-source-check.txt
-      - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
+      - if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: source
           persist-credentials: false
-      - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
+      - if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
         env:
           DIRECTORY: ${{ inputs.directory }}
           SHARED_REVISION: ${{ job.workflow_sha }}
@@ -163,11 +163,11 @@ jobs:
               commit=os.environ['GITHUB_SHA'], run=os.environ['GITHUB_RUN_ID'], attempt=os.environ['GITHUB_RUN_ATTEMPT'])
           Path(os.environ['RUNNER_TEMP'], 'source-proof.json').write_text(json.dumps(proof, sort_keys=True) + '\n')
           PYPROOF
-      - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
+      - if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: ${{ runner.temp }}/source-proof.json
-      - if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
+      - if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: go-source-proof-${{ github.run_attempt }}

@@ -12,6 +12,8 @@ def matches(proof, expected, verified, repo, run, attempt):
         "schema", "tree", "directory", "checker", "runner", "suites", "commit", "run", "attempt"
     }:
         return False
+    if not isinstance(proof["runner"], str) or not re.fullmatch(r"ubuntu24:[A-Za-z0-9._-]+", proof["runner"]):
+        return False
     if proof["schema"] != 1 or not all(isinstance(proof[k], str) and HEX.fullmatch(proof[k]) for k in ("tree", "checker", "commit")):
         return False
     if proof["run"] != str(run) or proof["attempt"] != str(attempt):

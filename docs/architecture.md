@@ -55,3 +55,14 @@ test, `docker-oci-native.yml` runs the caller's build and smoke scripts in
 read-only jobs on native runners. The protected-main publisher consumes the
 tested OCI archives, compares registry child digests and assembles the commit
 tag from those digests. The publisher does not execute the caller's scripts.
+
+## OpenTofu provider artifacts
+
+`tofu-provider.yml` takes a Go module directory, package target, provider name
+and exact version. It runs the Go source checks, then creates
+provider ZIPs for macOS arm64, Linux amd64 and Linux arm64 in an OpenTofu OCI
+index. PR runs produce a workflow artifact with a read-only token. The
+protected-main publisher downloads the archive without checking out caller
+source, publishes an attested GHCR candidate, then assigns the version tag.
+Existing version tags must resolve to the same digest. The caller owns package
+visibility and consumers pin their provider version and lock-file checksums.

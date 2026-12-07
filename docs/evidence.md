@@ -48,5 +48,6 @@ and locked tool inputs. Checks run without checkout Git metadata or event-specif
 environment variables, so the squash commit identity cannot alter their inputs. Proof from an unavailable, foreign, mismatched or
 untrusted run causes both source checks to execute again. Fork PRs and private
 repositories use the normal checks until they have an equivalent supported
-proof path. The online vulnerability check always executes on the current run.
+proof path. A source-only PR invocation can produce this proof without building artifacts.
+The online vulnerability check always executes on the current run.
 This source proof is separate from OCI artifact and release provenance.

@@ -2,6 +2,9 @@ name: Coordinated Go product artifacts
 on:
   workflow_call:
     inputs:
+      source-only:
+        type: boolean
+        default: false
       native-cli-smoke:
         type: boolean
         default: true
@@ -176,6 +179,7 @@ jobs:
 
   cli:
     needs: source-proof
+    if: '!inputs.source-only'
     permissions:
       contents: write
       packages: write
@@ -195,6 +199,7 @@ jobs:
 
   runtime:
     needs: source-proof
+    if: '!inputs.source-only'
     permissions:
       contents: read
       packages: write

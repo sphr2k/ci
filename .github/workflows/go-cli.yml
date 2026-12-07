@@ -192,6 +192,7 @@ jobs:
           result=$(.ci/scripts/publish-cli.sh archives "$BINARY" "$image" "candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$mode" "$RELEASE_VERSION" "$GITHUB_SHA")
           printf 'image=%s\ndigest=%s\nmatrix=%s\n' "$image" "$(jq -er .digest <<< "$result")" "$(jq -ce .matrix <<< "$result")" >> "$GITHUB_OUTPUT"
   platform-evidence:
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
     needs: [publish]
     strategy:
       fail-fast: false
@@ -229,6 +230,7 @@ jobs:
           platform: ${{ matrix.os }}/${{ matrix.arch }}
           workflow: ${{ job.workflow_ref }}
   index-evidence:
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.platform-evidence.result == 'success' }}
     needs: [publish, platform-evidence]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -263,6 +265,7 @@ jobs:
           platform: index
           workflow: ${{ job.workflow_ref }}
   verify:
+    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.index-evidence.result == 'success' }}
     needs: [publish, index-evidence]
     outputs:
       image: ${{ needs.publish.outputs.image }}
@@ -298,7 +301,7 @@ jobs:
           REVISION: ${{ job.workflow_sha }}
         run: .ci/scripts/verify-oci.sh cli "$IMAGE" "$ROOT" "$WORKFLOW" "$REVISION"
   promote:
-    if: '!inputs.coordinated-release && inputs.publish-release && github.event_name == ''push'' && github.ref_protected && startsWith(github.ref, ''refs/tags/v'')'
+    if: '!cancelled() && needs.build.result == ''success'' && needs.publish.result == ''success'' && needs.verify.result == ''success'' && !inputs.coordinated-release && inputs.publish-release && github.event_name == ''push'' && github.ref_protected && startsWith(github.ref, ''refs/tags/v'')'
     needs: [build, publish, verify]
     concurrency:
       group: cli-release-${{ github.repository }}-${{ github.ref }}

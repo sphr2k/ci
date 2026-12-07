@@ -29,3 +29,10 @@ identified by the build job. Retrying a consumer reuses that ID when the
 producer was already successful. The `darwin-pr-smoke` workflow input defaults
 to true. Consumers can disable the two Darwin smoke jobs for pull requests.
 Release events still test the archives on all four native platforms.
+
+
+A coordinated product can set `native-cli-smoke: false` on both its build
+and finalizer calls. The archive gate still validates all four outputs.
+The release record declares the archive qualification and verification
+requires that same qualification in every signed CLI test result. Runtime
+image smoke and installer qualification have their own gates.

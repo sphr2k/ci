@@ -7,7 +7,7 @@ kind=${1:?kind}; image=${2:?image}; root=${3:?root}; subject=${4:?subject}; plat
 base=$(cd "$(dirname "$0")" && pwd)
 mkdir -p evidence
 oras manifest fetch "$image@$root" > evidence/index.json
-python3 "$base/evidence.py" test "$kind" "$platform" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$workflow" > evidence/test.json
+python3 "$base/evidence.py" test "$kind" "$platform" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$workflow" --cli-qualification "${CLI_QUALIFICATION:-native}" > evidence/test.json
 if [[ "$platform" == index ]]; then
   [[ "$root" == "$subject" ]]
   python3 "$base/evidence.py" inventory "$kind" "$image" "$root" evidence/index.json > evidence/sbom.json

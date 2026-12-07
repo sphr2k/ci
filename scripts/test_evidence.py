@@ -69,6 +69,14 @@ class EvidencePolicyTest(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
 
+    def test_archive_qualification_never_claims_native_smoke(self):
+        for platform in ("index", "linux/amd64", "darwin/arm64"):
+            evidence = predicate("cli", platform, REPO, COMMIT, RUN, ATTEMPT, WORKFLOW, "archives")
+            self.assertTrue(any(test.startswith("archive-validation-") for test in evidence["passedTests"]))
+            self.assertFalse(any(test.startswith("smoke-") for test in evidence["passedTests"]))
+        runtime = predicate("image", "linux/amd64", REPO, COMMIT, RUN, ATTEMPT, WORKFLOW, "archives")
+        self.assertEqual(runtime["passedTests"], ["smoke-linux-amd64"])
+
     def test_selects_current_attempt_from_reproducible_artifact_evidence(self):
         current = predicate("image", "linux/amd64", REPO, COMMIT, RUN, ATTEMPT, WORKFLOW)
         earlier = predicate("image", "linux/amd64", REPO, COMMIT, RUN, "1", WORKFLOW)

@@ -28,15 +28,6 @@ else
   syft scan "registry:$image@$subject" -o spdx-json=evidence/sbom.json
 fi
 jq -e '.spdxVersion=="SPDX-2.3" and (.packages|length)>0' evidence/sbom.json >/dev/null
-if [[ -n "${GRYPE_DB_ARCHIVE:-}" ]]; then
-  db=$(mktemp -d)
-  trap 'rm -rf -- "$db"' EXIT
-  if GRYPE_DB_CACHE_DIR="$db" bash "$base/grype-db.sh" import "$GRYPE_DB_ARCHIVE"; then
-    export GRYPE_DB_CACHE_DIR="$db" GRYPE_DB_AUTO_UPDATE=false
-  else
-    echo 'Prepared Grype database is unavailable or has advanced. Checking upstream during the scan.' >&2
-  fi
-fi
 # A failing scan cannot generate a passed assessment.
 grype sbom:evidence/sbom.json --fail-on high -o json > evidence/grype.json
 python3 - <<'PY' > evidence/vulnerability.json

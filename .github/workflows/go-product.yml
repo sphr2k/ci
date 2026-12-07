@@ -60,37 +60,6 @@ on:
         value: ${{ jobs.runtime.outputs.candidate-digest }}
 permissions: {}
 jobs:
-  vulnerability-db:
-    if: >-
-      inputs.verify-in-finalizer && inputs.version != '' && github.ref == 'refs/heads/main' &&
-      github.ref_protected && !github.event.repository.private
-    runs-on: ubuntu-24.04
-    timeout-minutes: 8
-    permissions:
-      contents: read
-    outputs:
-      archive-id: ${{ steps.archive.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
-        with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh grype
-      - run: bash .ci/scripts/grype-db.sh download "$RUNNER_TEMP/grype-db.tar.zst"
-      - id: archive
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: release-grype-db-${{ github.run_attempt }}
-          path: ${{ runner.temp }}/grype-db.tar.zst
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
   native-runtime:
     if: >-
       inputs.native-runtime-script != '' && inputs.version != '' &&
@@ -275,10 +244,7 @@ jobs:
           if-no-files-found: error
 
   cli:
-    needs: [source-proof, vulnerability-db]
-    if: >-
-      !cancelled() && needs.source-proof.result == 'success' &&
-      (needs.vulnerability-db.result == 'success' || needs.vulnerability-db.result == 'skipped')
+    needs: source-proof
     permissions:
       contents: write
       packages: write
@@ -293,16 +259,14 @@ jobs:
       darwin-pr-smoke: ${{ inputs.darwin-pr-smoke }}
       coordinated-release: true
       verify-in-finalizer: ${{ inputs.verify-in-finalizer }}
-      vulnerability-db-artifact: ${{ needs.vulnerability-db.outputs.archive-id }}
       version: ${{ inputs.version }}
       source-check-proof: ${{ needs.source-proof.outputs.value }}
       require-source-check-proof: true
 
   runtime:
-    needs: [source-proof, native-runtime, vulnerability-db]
+    needs: [source-proof, native-runtime]
     if: >-
       !cancelled() && needs.source-proof.result == 'success' &&
-      (needs.vulnerability-db.result == 'success' || needs.vulnerability-db.result == 'skipped') &&
       (inputs.native-runtime-script == '' || needs.native-runtime.result == 'success')
     permissions:
       contents: read
@@ -317,7 +281,6 @@ jobs:
       native-runtime-payload: ${{ inputs.native-runtime-script != '' }}
       coordinated-release: true
       verify-in-finalizer: ${{ inputs.verify-in-finalizer }}
-      vulnerability-db-artifact: ${{ needs.vulnerability-db.outputs.archive-id }}
       version: ${{ inputs.version }}
       release-executables: ${{ inputs.release-executables }}
       source-check-proof: ${{ needs.source-proof.outputs.value }}

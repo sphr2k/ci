@@ -19,17 +19,9 @@ inputs:
   workflow:
     required: true
     description: Actual job workflow ref
-  vulnerability-db-artifact:
-    description: Optional archive of the current upstream Grype database from this run
-    required: false
 runs:
   using: composite
   steps:
-    - if: inputs.vulnerability-db-artifact != ''
-      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-      with:
-        artifact-ids: ${{ inputs.vulnerability-db-artifact }}
-        path: ${{ runner.temp }}/release-grype-artifact
     - id: prepare
       shell: bash
       env:
@@ -39,7 +31,6 @@ runs:
         SUBJECT: ${{ inputs.subject }}
         PLATFORM: ${{ inputs.platform }}
         WORKFLOW: ${{ inputs.workflow }}
-        GRYPE_DB_ARCHIVE: ${{ inputs.vulnerability-db-artifact != '' && format('{0}/release-grype-artifact/grype-db.tar.zst', runner.temp) || '' }}
       run: '"$GITHUB_ACTION_PATH/../../scripts/prepare-evidence.sh" "$KIND" "$IMAGE" "$ROOT" "$SUBJECT" "$PLATFORM" "$WORKFLOW"'
     - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:

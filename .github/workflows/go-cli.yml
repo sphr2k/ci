@@ -2,10 +2,6 @@ name: Go native CLI and OCI (experimental)
 on:
   workflow_call:
     inputs:
-      vulnerability-db-artifact:
-        description: Optional archive of the current upstream Grype database from this run
-        type: string
-        default: ''
       native-cli-smoke:
         type: boolean
         default: true
@@ -247,7 +243,6 @@ jobs:
           subject: ${{ matrix.digest }}
           platform: ${{ matrix.os }}/${{ matrix.arch }}
           workflow: ${{ job.workflow_ref }}
-          vulnerability-db-artifact: ${{ inputs.vulnerability-db-artifact }}
   index-evidence:
     # Archive qualification is covered by publish's prerequisites; all platform
     # evidence must still complete before any candidate or verified output.

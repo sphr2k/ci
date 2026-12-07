@@ -35,15 +35,23 @@ digest without staging aliases. A coordinated runtime builder must publish by
 digest with `org.opencontainers.image.version` and `org.opencontainers.image.revision`
 on the index and platform image configs. Production CLI and runtime executables
 must expose `--build-info` as JSON with `name`, `version`, and `sourceRevision`.
-The CLI archive and OCI platform layer have the same bytes. Each reusable build
-supplies its image and digest only after verification.
+The CLI archive and OCI platform layer have the same bytes. The `image` and
+`digest` outputs are supplied after builder verification. Coordinated callers can
+set `verify-in-finalizer: true` and pass the explicitly named candidate outputs
+directly to `release-finalize.yml` at the same pin. Candidate outputs are bound
+to completed platform and index evidence and require the finalizer's verification
+before reservation or publication. Standalone builders always verify before
+making their verified outputs available or promoting an alias.
+
+Set `reuse-source-checks: false` on `go-product.yml` to run race and static
+analysis afresh. The online vulnerability check always runs.
 
 Go source checks run the race suite and static analysis on separate runners.
 GitHub caches reuse downloaded modules and Go compilation outputs. The race
 suite executes on every run. CLI archive creation and native smoke can run
 while source checks are in progress. OCI publication waits for both.
 
-Finalization re-verifies the two OCI families and their original invocation.
+Finalization verifies the two OCI families and their original invocation.
 Readback runs independent artifact families and OCI subjects concurrently with
 separate work directories and Sigstore TUF caches. Every verifier must pass
 before the finalizer can reserve or publish a release.

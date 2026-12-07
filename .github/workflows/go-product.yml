@@ -2,6 +2,14 @@ name: Coordinated Go product artifacts
 on:
   workflow_call:
     inputs:
+      verify-in-finalizer:
+        description: Return attested candidates for verification by the pinned release finalizer
+        type: boolean
+        default: false
+      reuse-source-checks:
+        description: Allow race and analysis proof from a matching PR
+        type: boolean
+        default: true
       native-cli-smoke:
         type: boolean
         default: true
@@ -38,9 +46,18 @@ on:
         value: ${{ jobs.runtime.outputs.image }}
       runtime-digest:
         value: ${{ jobs.runtime.outputs.digest }}
+      cli-candidate-image:
+        value: ${{ jobs.cli.outputs.candidate-image }}
+      cli-candidate-digest:
+        value: ${{ jobs.cli.outputs.candidate-digest }}
+      runtime-candidate-image:
+        value: ${{ jobs.runtime.outputs.candidate-image }}
+      runtime-candidate-digest:
+        value: ${{ jobs.runtime.outputs.candidate-digest }}
 permissions: {}
 jobs:
   reuse:
+    if: inputs.reuse-source-checks
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -141,12 +158,12 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: ${{ runner.temp }}/go-source-check.txt
-      - if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
+      - if: inputs.reuse-source-checks && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: source
           persist-credentials: false
-      - if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
+      - if: inputs.reuse-source-checks && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
         env:
           DIRECTORY: ${{ inputs.directory }}
           SHARED_REVISION: ${{ job.workflow_sha }}
@@ -163,11 +180,11 @@ jobs:
               commit=os.environ['GITHUB_SHA'], run=os.environ['GITHUB_RUN_ID'], attempt=os.environ['GITHUB_RUN_ATTEMPT'])
           Path(os.environ['RUNNER_TEMP'], 'source-proof.json').write_text(json.dumps(proof, sort_keys=True) + '\n')
           PYPROOF
-      - if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
+      - if: inputs.reuse-source-checks && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: ${{ runner.temp }}/source-proof.json
-      - if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
+      - if: inputs.reuse-source-checks && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: go-source-proof-${{ github.run_attempt }}
@@ -189,6 +206,7 @@ jobs:
       native-cli-smoke: ${{ inputs.native-cli-smoke }}
       darwin-pr-smoke: ${{ inputs.darwin-pr-smoke }}
       coordinated-release: true
+      verify-in-finalizer: ${{ inputs.verify-in-finalizer }}
       version: ${{ inputs.version }}
       source-check-proof: ${{ needs.source-proof.outputs.value }}
       require-source-check-proof: true
@@ -206,6 +224,7 @@ jobs:
       target: ${{ inputs.runtime-target }}
       dockerfile: ${{ inputs.dockerfile }}
       coordinated-release: true
+      verify-in-finalizer: ${{ inputs.verify-in-finalizer }}
       version: ${{ inputs.version }}
       release-executables: ${{ inputs.release-executables }}
       source-check-proof: ${{ needs.source-proof.outputs.value }}

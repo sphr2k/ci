@@ -26,6 +26,10 @@ on:
       coordinated-release:
         type: boolean
         default: false
+      verify-in-finalizer:
+        description: Return attested candidates only, for the pinned coordinated release finalizer
+        type: boolean
+        default: false
       version:
         type: string
         default: ''
@@ -40,6 +44,10 @@ on:
         value: ${{ jobs.verify.outputs.image }}
       digest:
         value: ${{ jobs.verify.outputs.digest }}
+      candidate-image:
+        value: ${{ jobs.index-evidence.outputs.candidate-image }}
+      candidate-digest:
+        value: ${{ jobs.index-evidence.outputs.candidate-digest }}
 permissions: {}
 env:
   CLI_QUALIFICATION: ${{ inputs.native-cli-smoke && 'native' || 'archives' }}
@@ -232,6 +240,9 @@ jobs:
   index-evidence:
     if: ${{ !cancelled() && needs.publish.result == 'success' && needs.platform-evidence.result == 'success' }}
     needs: [publish, platform-evidence]
+    outputs:
+      candidate-image: ${{ inputs.coordinated-release && inputs.verify-in-finalizer && needs.publish.outputs.image || '' }}
+      candidate-digest: ${{ inputs.coordinated-release && inputs.verify-in-finalizer && needs.publish.outputs.digest || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -265,7 +276,9 @@ jobs:
           platform: index
           workflow: ${{ job.workflow_ref }}
   verify:
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.index-evidence.result == 'success' }}
+    if: >-
+      !cancelled() && !(inputs.coordinated-release && inputs.verify-in-finalizer) &&
+      needs.publish.result == 'success' && needs.index-evidence.result == 'success'
     needs: [publish, index-evidence]
     outputs:
       image: ${{ needs.publish.outputs.image }}

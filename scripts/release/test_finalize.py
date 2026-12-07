@@ -98,7 +98,8 @@ class ReleaseTest(unittest.TestCase):
         }
         concurrent = Barrier(2, timeout=5)
 
-        def verify(_script, kind, _repository, _digest, _workflow, _revision, **_kwargs):
+        def verify(_script, kind, _repository, _digest, _workflow, _revision, *, env, **_kwargs):
+            self.assertEqual(env["RELEASE_CLI_ARCHIVES"], str(self.artifacts.resolve()))
             concurrent.wait()
             if kind == "image":
                 raise subprocess.CalledProcessError(1, "verify runtime")
@@ -108,7 +109,7 @@ class ReleaseTest(unittest.TestCase):
             patch.object(finalize, "command", side_effect=verify),
             self.assertRaises(subprocess.CalledProcessError),
         ):
-            finalize.verify_artifacts(REPO, record)
+            finalize.verify_artifacts(REPO, record, cli_archives=self.artifacts)
 
     def test_partial_publication_resumes_exact_original_source_and_attempt(self):
         self.fail_alias = True

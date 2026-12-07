@@ -39,11 +39,16 @@ verify_subject() (
     fi
   done
   if [[ "$kind" == cli && "$platform" != index ]]; then
-    local blob archive
+    local blob archive path
     read -r archive blob < <(jq -er 'select(.artifactType=="application/vnd.mise.tool.v1" and (.layers|length)==1)|.layers[0]|select(.mediaType=="application/gzip" and (.annotations["org.opencontainers.image.title"]|test("^[A-Za-z0-9_][A-Za-z0-9_.-]*[.]tar[.]gz$")))|[.annotations["org.opencontainers.image.title"],.digest]|@tsv' manifest.json)
-    oras blob fetch --output "$archive" "$image@$blob"
-    [[ "$(sha256sum "$archive" | cut -d' ' -f1)" == "${blob#sha256:}" ]]
-    gh attestation verify "$archive" --custom-trusted-root "$work/trusted_root.jsonl" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --signer-workflow "${workflow%@*}" --signer-digest "$revision" --deny-self-hosted-runners >/dev/null
+    path="$archive"
+    if [[ -n "${RELEASE_CLI_ARCHIVES:-}" ]]; then
+      path="$RELEASE_CLI_ARCHIVES/$archive"
+    else
+      oras blob fetch --output "$path" "$image@$blob"
+    fi
+    [[ "$(sha256sum "$path" | cut -d' ' -f1)" == "${blob#sha256:}" ]]
+    gh attestation verify "$path" --custom-trusted-root "$work/trusted_root.jsonl" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --signer-workflow "${workflow%@*}" --signer-digest "$revision" --deny-self-hosted-runners >/dev/null
   fi
 )
 children=$(jq -er '.manifests[]|[.digest,(.platform.os+"/"+.platform.architecture)]|@tsv' index.json)

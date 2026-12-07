@@ -20,7 +20,7 @@ Independently enumerate the index and verify exactly the required platforms and 
 
 The reference workflow is not a production release contract implementation until all required gates pass. No stable tags until that acceptance is recorded.
 
-OCI verification reads Sigstore v0.3 bundles once per immutable subject through registry referrer discovery. It checks the raw manifest and bundle-layer digests and verifies each required predicate with GitHub CLI against the same manifest and one fresh set of Sigstore trust roots. CLI archive provenance is still retrieved from the GitHub attestation API and checked against the archive bytes.
+OCI verification reads Sigstore v0.3 bundles once per immutable subject through registry referrer discovery. It checks the raw manifest and bundle-layer digests and verifies each required predicate with GitHub CLI against the same manifest and one fresh set of Sigstore trust roots. The finalizer checks GitHub's CLI archive provenance against the same digest-verified bytes it will upload as release assets.
 
 ## Kairos deployment approval v1
 

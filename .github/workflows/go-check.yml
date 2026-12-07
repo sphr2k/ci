@@ -5,18 +5,28 @@ on:
       directory:
         type: string
         default: .
+      suite:
+        type: string
+        default: all
+    outputs:
+      runner:
+        value: ${{ jobs.check.outputs.runner }}
 permissions: {}
 jobs:
   check:
     strategy:
       fail-fast: false
       matrix:
-        suite: [race, analysis]
+        suite: ${{ fromJSON(inputs.suite == 'all' && '["race","analysis","vulnerability"]' || format('["{0}"]', inputs.suite)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      runner: ${{ steps.runner.outputs.value }}
     steps:
+      - id: runner
+        run: printf 'value=%s:%s\n' "$ImageOS" "$ImageVersion" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: source
@@ -43,14 +53,16 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
+          [[ "$SUITE" == race || "$SUITE" == analysis || "$SUITE" == vulnerability ]]
           cd "source/$DIRECTORY"
           export GOTOOLCHAIN=local
           if [[ "$SUITE" == race ]]; then
             gotestsum -- -race -count=1 ./...
-          else
+          elif [[ "$SUITE" == analysis ]]; then
             go vet ./...
             go mod verify
             golangci-lint run
+          else
             go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
           fi
 

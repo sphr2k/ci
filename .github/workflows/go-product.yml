@@ -28,6 +28,10 @@ on:
       dockerfile:
         type: string
         required: true
+      native-runtime-script:
+        description: Optional module-relative script taking a release version and output directory for a native runtime payload
+        type: string
+        default: ''
       release-executables:
         type: string
         required: true
@@ -56,6 +60,54 @@ on:
         value: ${{ jobs.runtime.outputs.candidate-digest }}
 permissions: {}
 jobs:
+  native-runtime:
+    if: >-
+      inputs.native-runtime-script != '' && inputs.version != '' &&
+      github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16
+        with:
+          go-version-file: ${{ inputs.directory }}/go.mod
+          cache-dependency-path: ${{ inputs.directory }}/go.sum
+      - name: Build native runtime payload
+        env:
+          ARCH: ${{ matrix.arch }}
+          DIRECTORY: ${{ inputs.directory }}
+          BUILD_SCRIPT: ${{ inputs.native-runtime-script }}
+          RELEASE_VERSION: ${{ inputs.version }}
+          RELEASE_SOURCE_REVISION: ${{ github.sha }}
+          GOTOOLCHAIN: local
+        run: |
+          set -euo pipefail
+          [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
+          [[ "$BUILD_SCRIPT" =~ ^[a-zA-Z0-9][a-zA-Z0-9_./-]*$ && "$BUILD_SCRIPT" != *..* ]]
+          [[ "$RELEASE_VERSION" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]
+          [[ "$(go env GOOS)/$(go env GOARCH)" == "linux/$ARCH" ]]
+          cd "$DIRECTORY"
+          mkdir "$RUNNER_TEMP/runtime-payload"
+          "./$BUILD_SCRIPT" "$RELEASE_VERSION" "$RUNNER_TEMP/runtime-payload"
+          tar -C "$RUNNER_TEMP/runtime-payload" -cf "$RUNNER_TEMP/runtime.tar" .
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-runtime-${{ github.run_attempt }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/runtime.tar
+          if-no-files-found: error
+          retention-days: 1
   reuse:
     if: inputs.reuse-source-checks
     runs-on: ubuntu-24.04
@@ -212,7 +264,10 @@ jobs:
       require-source-check-proof: true
 
   runtime:
-    needs: source-proof
+    needs: [source-proof, native-runtime]
+    if: >-
+      !cancelled() && needs.source-proof.result == 'success' &&
+      (inputs.native-runtime-script == '' || needs.native-runtime.result == 'success')
     permissions:
       contents: read
       packages: write
@@ -223,6 +278,7 @@ jobs:
       directory: ${{ inputs.directory }}
       target: ${{ inputs.runtime-target }}
       dockerfile: ${{ inputs.dockerfile }}
+      native-runtime-payload: ${{ inputs.native-runtime-script != '' }}
       coordinated-release: true
       verify-in-finalizer: ${{ inputs.verify-in-finalizer }}
       version: ${{ inputs.version }}

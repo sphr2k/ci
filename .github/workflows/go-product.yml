@@ -40,15 +40,85 @@ on:
         value: ${{ jobs.runtime.outputs.digest }}
 permissions: {}
 jobs:
-  source:
+  reuse:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+    outputs:
+      value: ${{ steps.reuse.outputs.reuse }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected
+        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected
+        run: .ci/scripts/install-tools.sh gh
+      - id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DIRECTORY: ${{ inputs.directory }}
+          SHARED_REVISION: ${{ job.workflow_sha }}
+          REF_PROTECTED: ${{ github.ref_protected }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" != push || "$GITHUB_REF" != refs/heads/main || "$REF_PROTECTED" != true ]]; then
+            echo 'reuse=false' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          SOURCE_TREE=$(git -C source rev-parse 'HEAD^{tree}')
+          export SOURCE_TREE
+          export RUNNER_IMAGE="$ImageOS:$ImageVersion"
+          python3 .ci/scripts/source_reuse.py
+
+  source-race:
+    needs: reuse
+    if: always() && !cancelled() && needs.reuse.outputs.value != 'true'
     permissions:
       contents: read
     uses: ./.github/workflows/go-check.yml
     with:
       directory: ${{ inputs.directory }}
+      suite: race
+
+  source-analysis:
+    needs: reuse
+    if: always() && !cancelled() && needs.reuse.outputs.value != 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/go-check.yml
+    with:
+      directory: ${{ inputs.directory }}
+      suite: analysis
+
+  vulnerability:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/go-check.yml
+    with:
+      directory: ${{ inputs.directory }}
+      suite: vulnerability
 
   source-proof:
-    needs: source
+    needs: [reuse, source-race, source-analysis, vulnerability]
+    if: >-
+      !cancelled() && needs.vulnerability.result == 'success' &&
+      ((needs.reuse.result == 'success' && needs.reuse.outputs.value == 'true') ||
+       (needs.source-race.result == 'success' && needs.source-analysis.result == 'success'))
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -71,6 +141,38 @@ jobs:
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
           subject-path: ${{ runner.temp }}/go-source-check.txt
+      - if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          persist-credentials: false
+      - if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
+        env:
+          DIRECTORY: ${{ inputs.directory }}
+          SHARED_REVISION: ${{ job.workflow_sha }}
+          CHECK_RUNNER: ${{ needs.source-race.outputs.runner }}
+        run: |
+          set -euo pipefail
+          SOURCE_TREE=$(git -C source rev-parse 'HEAD^{tree}')
+          export SOURCE_TREE
+          python3 - <<'PYPROOF'
+          import json, os
+          from pathlib import Path
+          proof = dict(schema=1, tree=os.environ['SOURCE_TREE'], directory=os.environ['DIRECTORY'],
+              checker=os.environ['SHARED_REVISION'], runner=os.environ['CHECK_RUNNER'], suites=['analysis', 'race'],
+              commit=os.environ['GITHUB_SHA'], run=os.environ['GITHUB_RUN_ID'], attempt=os.environ['GITHUB_RUN_ATTEMPT'])
+          Path(os.environ['RUNNER_TEMP'], 'source-proof.json').write_text(json.dumps(proof, sort_keys=True) + '\n')
+          PYPROOF
+      - if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+        with:
+          subject-path: ${{ runner.temp }}/source-proof.json
+      - if: github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: go-source-proof-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/source-proof.json
+          if-no-files-found: error
 
   cli:
     needs: source-proof

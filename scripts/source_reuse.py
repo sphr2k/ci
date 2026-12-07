@@ -1,5 +1,6 @@
 """Validate already authenticated source-check evidence before reuse."""
 
+import os
 import re
 
 HEX = re.compile(r"^[0-9a-f]{40}$")
@@ -29,7 +30,6 @@ def matches(proof, expected, verified, repo, run, attempt):
 
 def main():
     import json
-    import os
     import pathlib
     import subprocess
     import tempfile

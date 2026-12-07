@@ -145,11 +145,12 @@ def require_main_ancestor(repo, source, require_tip=False):
                 "verified source is no longer an ancestor of protected main")
 
 
-def verify_artifacts(repo, record, output=None):
+def verify_artifacts(repo, record, output=None, cli_archives=None):
     environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_SHA=record["sourceRevision"],
                        GITHUB_REF=record["sourceRef"], GITHUB_RUN_ID=record["evidence"]["runId"],
                        GITHUB_RUN_ATTEMPT=record["evidence"]["runAttempt"],
-                       CLI_QUALIFICATION=record["evidence"].get("cliQualification", "native"))
+                       CLI_QUALIFICATION=record["evidence"].get("cliQualification", "native"),
+                       RELEASE_CLI_ARCHIVES=str(cli_archives.resolve()) if cli_archives else "")
 
     def verify(kind, artifact):
         repository, digest = artifact["repository"], artifact["digest"]
@@ -169,8 +170,9 @@ def verify_artifacts(repo, record, output=None):
 def fetch_archives(record, binary, directory):
     cli = record["artifacts"]["cli"]
     repository = cli["repository"]
-    archives = {}
-    for platform, digest in cli["platforms"].items():
+
+    def fetch(platform_entry):
+        platform, digest = platform_entry
         manifest = json.loads(command("oras", "manifest", "fetch", f"{repository}@{digest}"))
         layers = manifest.get("layers", [])
         require(manifest.get("artifactType") == "application/vnd.mise.tool.v1" and len(layers) == 1,
@@ -185,7 +187,10 @@ def fetch_archives(record, binary, directory):
         command("oras", "blob", "fetch", "--output", str(path), f"{repository}@{layer['digest']}", capture=False)
         digest = sha256(path)
         require(path.stat().st_size == layer["size"] and digest == layer["digest"], "CLI bytes do not match OCI")
-        archives[name] = digest
+        return name, digest
+
+    with ThreadPoolExecutor(max_workers=len(PLATFORMS["cli"])) as executor:
+        archives = dict(executor.map(fetch, cli["platforms"].items()))
     (directory / "checksums.txt").write_text("".join(
         f"{archives[name][7:]}  {name}\n" for name in sorted(archives)), encoding="utf-8")
     command("python3", str(SCRIPTS / "cli-archives.py"), str(directory), binary, capture=False)
@@ -307,7 +312,7 @@ def finalize(args, directory):
     validate_record(record, repo, version, source, {args.shared_revision}, binary)
     for artifact in record["artifacts"].values():
         alias_exists(artifact, version)
-    verify_artifacts(repo, record)
+    verify_artifacts(repo, record, cli_archives=directory)
     require_main_ancestor(repo, source, require_tip=release is None)
     (directory / "release.json").write_text(record_text(record), encoding="utf-8")
     if not release:

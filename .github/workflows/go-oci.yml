@@ -2,6 +2,10 @@ name: Go OCI reference (experimental)
 on:
   workflow_call:
     inputs:
+      native-runtime-payload:
+        description: Package native payload archives from the coordinated build in this run attempt
+        type: boolean
+        default: false
       target:
         type: string
         default: ./cmd/app
@@ -16,6 +20,10 @@ on:
         type: string
         default: ''
       coordinated-release:
+        type: boolean
+        default: false
+      verify-in-finalizer:
+        description: Return attested candidates only, for the pinned coordinated release finalizer
         type: boolean
         default: false
       version:
@@ -35,6 +43,16 @@ on:
         value: ${{ jobs.verify.outputs.image }}
       digest:
         value: ${{ jobs.verify.outputs.digest }}
+      candidate-image:
+        value: >-
+          ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
+          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.build.outputs.image || '' }}
+      candidate-digest:
+        value: >-
+          ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
+          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.build.outputs.digest || '' }}
 permissions: {}
 jobs:
   check:
@@ -84,6 +102,11 @@ jobs:
           password: ${{ github.token }}
       - if: inputs.dockerfile != ''
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - if: inputs.native-runtime-payload
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: native-runtime-${{ github.run_attempt }}-*
+          path: ${{ runner.temp }}/native-runtime
       - name: Build candidate and resolve child manifests
         id: publish
         env:
@@ -91,6 +114,7 @@ jobs:
           TARGET: ${{ inputs.target }}
           DOCKERFILE: ${{ inputs.dockerfile }}
           RELEASE_VERSION: ${{ inputs.version }}
+          NATIVE_RUNTIME_PAYLOAD: ${{ inputs.native-runtime-payload }}
         run: |
           set -euo pipefail
           [[ "$TARGET" =~ ^\./[a-zA-Z0-9_./-]+$ && "$TARGET" != *..* ]]
@@ -99,6 +123,17 @@ jobs:
           export KO_DOCKER_REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
           export CGO_ENABLED=0 GOTOOLCHAIN=local
           tag="candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          payload_args=()
+          if [[ "$NATIVE_RUNTIME_PAYLOAD" == true ]]; then
+            [[ -n "$DOCKERFILE" && -n "$RELEASE_VERSION" ]]
+            mkdir .release-native
+            for arch in amd64 arm64; do
+              archive="$RUNNER_TEMP/native-runtime/native-runtime-$GITHUB_RUN_ATTEMPT-$arch/runtime.tar"
+              mkdir ".release-native/$arch"
+              tar --extract --file "$archive" --directory ".release-native/$arch"
+            done
+            payload_args=(--build-arg RELEASE_PAYLOAD_STAGE=prebuilt)
+          fi
           if [[ -z "$DOCKERFILE" ]]; then
             [[ -z "$RELEASE_VERSION" ]]
             ref=$(ko build --bare --sbom=none --platform=linux/amd64,linux/arm64 --tags "$tag" "$TARGET")
@@ -117,6 +152,7 @@ jobs:
               image_output="type=image,name=$KO_DOCKER_REPO:$tag,push=true,oci-mediatypes=true,rewrite-timestamp=true"
             fi
             docker buildx build --platform linux/amd64,linux/arm64 --file "$DOCKERFILE" \
+              "${payload_args[@]}" \
               --build-arg "RELEASE_VERSION=$version" --build-arg "SOURCE_REVISION=$GITHUB_SHA" \
               --build-arg "SOURCE_DATE_EPOCH=$epoch" --build-arg BUILDKIT_MULTI_PLATFORM=1 \
               --annotation "index:org.opencontainers.image.version=$version" \
@@ -213,7 +249,9 @@ jobs:
           platform: ${{ matrix.os }}/${{ matrix.arch }}
           workflow: ${{ job.workflow_ref }}
   index-evidence:
-    needs: [build, smoke, platform-evidence]
+    # Index claims require the complete native smoke matrix. Per-platform
+    # SBOMs and their vulnerability evidence are independently required below.
+    needs: [build, smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -247,7 +285,8 @@ jobs:
           platform: index
           workflow: ${{ job.workflow_ref }}
   verify:
-    needs: [build, index-evidence]
+    if: ${{ !(inputs.coordinated-release && inputs.verify-in-finalizer) }}
+    needs: [build, platform-evidence, index-evidence]
     outputs:
       image: ${{ needs.build.outputs.image }}
       digest: ${{ needs.build.outputs.digest }}

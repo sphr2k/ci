@@ -26,6 +26,10 @@ on:
       coordinated-release:
         type: boolean
         default: false
+      verify-in-finalizer:
+        description: Return attested candidates only, for the pinned coordinated release finalizer
+        type: boolean
+        default: false
       version:
         type: string
         default: ''
@@ -40,6 +44,16 @@ on:
         value: ${{ jobs.verify.outputs.image }}
       digest:
         value: ${{ jobs.verify.outputs.digest }}
+      candidate-image:
+        value: >-
+          ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
+          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.publish.outputs.image || '' }}
+      candidate-digest:
+        value: >-
+          ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
+          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.publish.outputs.digest || '' }}
 permissions: {}
 env:
   CLI_QUALIFICATION: ${{ inputs.native-cli-smoke && 'native' || 'archives' }}
@@ -230,8 +244,10 @@ jobs:
           platform: ${{ matrix.os }}/${{ matrix.arch }}
           workflow: ${{ job.workflow_ref }}
   index-evidence:
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.platform-evidence.result == 'success' }}
-    needs: [publish, platform-evidence]
+    # Archive qualification is covered by publish's prerequisites; all platform
+    # evidence must still complete before any candidate or verified output.
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    needs: publish
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -265,8 +281,11 @@ jobs:
           platform: index
           workflow: ${{ job.workflow_ref }}
   verify:
-    if: ${{ !cancelled() && needs.publish.result == 'success' && needs.index-evidence.result == 'success' }}
-    needs: [publish, index-evidence]
+    if: >-
+      !cancelled() && !(inputs.coordinated-release && inputs.verify-in-finalizer) &&
+      needs.publish.result == 'success' && needs.platform-evidence.result == 'success' &&
+      needs.index-evidence.result == 'success'
+    needs: [publish, platform-evidence, index-evidence]
     outputs:
       image: ${{ needs.publish.outputs.image }}
       digest: ${{ needs.publish.outputs.digest }}

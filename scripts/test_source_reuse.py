@@ -62,7 +62,7 @@ class DiscoveryTest(unittest.TestCase):
                                     "head": {"sha": "e" * 40}}]).encode()
             if "actions/runs?" in target:
                 return json.dumps({"workflow_runs": [{"id": 123, "run_attempt": 1, "status": "completed",
-                    "conclusion": "success", "pull_requests": [{"number": 1}]}]}).encode()
+                    "conclusion": "success", "pull_requests": []}]}).encode()
             if target.endswith("/artifacts?per_page=100"):
                 return json.dumps({"artifacts": [{"name": "go-source-proof-1", "id": 55,
                     "expired": False, "size_in_bytes": len(zip_data.getvalue())}]}).encode()

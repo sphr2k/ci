@@ -66,3 +66,25 @@ protected-main publisher downloads the archive without checking out caller
 source, publishes an attested GHCR candidate, then assigns the version tag.
 Existing version tags must resolve to the same digest. The caller owns package
 visibility and consumers pin their provider version and lock-file checksums.
+
+### On-demand Kairos installation media
+
+`kairos-iso.yml` retains its existing default ISO/amd64 interface and artifact
+name. Its `format` (`iso` or `qcow2`), `architecture` (`amd64` or `arm64`) and
+`disk-size-mb` (12000–200000, default 16000) inputs select one artifact per call.
+Consumers can call it in a matrix to declare their desired combinations.
+Both architectures use native hosted runners. Provenance and standalone approval
+are verified before building; no cloud credentials or node configuration enter
+the media. Regular OCI update-image releases remain separate.
+
+`scripts/kairos-media.sh IMAGE@DIGEST FORMAT ARCH SIZE_MB NEW_OUTPUT_DIR` is the
+same builder for local experiments. Local callers must verify release evidence
+separately. Linux Docker with privileged loop-device access is needed for QCOW2;
+the host needs qemu-img, jq and OpenSSL (plus xorriso for ISO). QCOW2 uses UEFI
+and pre-populates active/passive state (`disk.boot_active=true`), retaining
+recovery and upgrade headroom. It emits `artifact.json`, `OCI_IMAGE` and
+`SHA256SUMS` alongside the disk. Failed output directories must not be reused.
+Artifacts expire after seven days; OCI upload/import belongs to the consumer.
+A successful media build is not a cloud-boot claim or an additional consumer
+image promotion gate. Disk size must accommodate the selected image and slots;
+AuroraBoot can reject insufficient space even within the input bounds.

@@ -1,24 +1,35 @@
-name: Generic Kairos ISO
+name: Generic Kairos installation media
 on:
   workflow_call:
     inputs:
       digest:
         type: string
         required: true
+      format:
+        type: string
+        default: "iso"
+      architecture:
+        type: string
+        default: "amd64"
+      disk-size-mb:
+        type: number
+        default: 16000
 permissions: {}
 jobs:
   iso:
     if: github.workflow_ref == 'sphr2k/incus-ops/.github/workflows/kairos-install-media.yml@refs/heads/main' && github.event_name == 'workflow_dispatch' && !github.event.repository.private
-    runs-on: ubuntu-24.04
+    runs-on: ${{ inputs.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     permissions:
       contents: read
       packages: read
       attestations: read
     env:
+      MEDIA_FORMAT: ${{ inputs.format }}
+      MEDIA_ARCH: ${{ inputs.architecture }}
+      DISK_SIZE: ${{ inputs.disk-size-mb }}
       IMAGE: ghcr.io/sphr2k/incus-ops/kairos
       DIGEST: ${{ inputs.digest }}
-      AURORABOOT: quay.io/kairos/auroraboot:v4.7.0@sha256:cba8ccbc0914e439945b1d370e609c4ce70d5f1c1533d34506581243f3824899
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -60,44 +71,13 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xorriso
+          sudo apt-get install -y --no-install-recommends xorriso qemu-utils jq openssl
 
-          docker pull --platform linux/amd64 "$IMAGE@$DIGEST"
-          docker tag "$IMAGE@$DIGEST" kairos-verified:local
-          output="$RUNNER_TEMP/kairos-iso"
-          mkdir -p "$output"
-          docker run --rm -v "$output:/output" -v /var/run/docker.sock:/var/run/docker.sock \
-            "$AURORABOOT" build-iso --override-name kairos-debian13-incus-amd64 \
-            --output /output oci:kairos-verified:local
-          images=("$output"/*.iso)
-          if [[ ${#images[@]} -ne 1 || ! -f "${images[0]}" ]]; then
-            echo 'Expected one ISO from AuroraBoot.' >&2
-            exit 1
-          fi
-          iso=${images[0]}
-          config_entry=$(xorriso -abort_on FAILURE -indev "$iso" -find / -wholename /config.yaml -exec echo --)
-          if [[ -n "$config_entry" ]]; then
-            # AuroraBoot creates an empty placeholder when no cloud-config is supplied.
-            config="$RUNNER_TEMP/iso-config.yaml"
-            xorriso -abort_on FAILURE -osirrox on -indev "$iso" -extract /config.yaml "$config" -end
-            if [[ -s "$config" ]]; then
-              echo 'Expected a generic ISO without embedded host configuration.' >&2
-              exit 1
-            fi
-          fi
-          boot_entries=$(xorriso -indev "$iso" -report_el_torito plain)
-          grep -Eq 'El Torito boot img.* BIOS ' <<< "$boot_entries"
-          grep -Eq 'El Torito boot img.* UEFI ' <<< "$boot_entries"
-          cd "$output"
-          printf '%s@%s\n' "$IMAGE" "$DIGEST" > OCI_IMAGE
-          sha256sum "${iso##*/}" OCI_IMAGE > SHA256SUMS
+          .ci/scripts/kairos-media.sh "$IMAGE@$DIGEST" "$MEDIA_FORMAT" "$MEDIA_ARCH" "$DISK_SIZE" "$RUNNER_TEMP/kairos-media"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: kairos-debian13-incus-amd64
-          path: |
-            ${{ runner.temp }}/kairos-iso/*.iso
-            ${{ runner.temp }}/kairos-iso/SHA256SUMS
-            ${{ runner.temp }}/kairos-iso/OCI_IMAGE
+          name: kairos-debian13-incus-${{ inputs.architecture }}${{ inputs.format == 'qcow2' && '-qcow2' || '' }}
+          path: ${{ runner.temp }}/kairos-media/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

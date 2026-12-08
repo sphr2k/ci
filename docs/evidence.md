@@ -60,10 +60,13 @@ CLI and runtime candidates while the source checks run. The platform signatures
 cover only the corresponding archive or runtime qualification, plus the
 platform provenance, SBOM and vulnerability assessment.
 
-Index signing requires the current run's attested Go source proof and verifies
-the matching platform test attestations before claiming both sets of checks.
-The finalizer still independently verifies the full evidence and exact digests
-before publishing. Standalone builders run their checks and sign as before.
+The preparation workflow attests its qualification receipt only after the
+exact archive or runtime smoke requirements pass. The receipt binds the index,
+platform subjects, qualification mode, source revision, run and attempt.
+Platform and index signing both require that authenticated receipt and the
+current run's attested Go source proof. They can then complete independently.
+The finalizer still verifies the full evidence and exact digests before
+publication. Standalone builders run their checks and sign as before.
 
 Coordinated platform scans may restore an already prepared Grype database
 from the repository's protected-main cache. The key includes the current

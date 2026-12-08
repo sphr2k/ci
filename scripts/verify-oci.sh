@@ -12,7 +12,9 @@ cd "$work"
 oras manifest fetch "$image@$root" > index.json
 # Inventory validation also rejects missing, duplicate or wrong platforms.
 python3 "$base/evidence.py" inventory "$kind" "$image" "$root" index.json >/dev/null
-gh attestation trusted-root > trusted_root.jsonl
+# The finalizer verifies CLI and runtime concurrently. GitHub CLI refreshes
+# its TUF cache here even if it is warm, so each verification owns its cache.
+XDG_CACHE_HOME="$work/gh-cache" gh attestation trusted-root > trusted_root.jsonl
 verify_subject() (
   local subject="$1" platform="$2" uri
   cd "$(mktemp -d "$work/subject.XXXXXXXX")"

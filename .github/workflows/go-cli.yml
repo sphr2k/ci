@@ -39,26 +39,42 @@ on:
       require-source-check-proof:
         type: boolean
         default: false
+      candidate-phase:
+        type: string
+        default: all
+      prepared-image:
+        type: string
+        default: ''
+      prepared-digest:
+        type: string
+        default: ''
     outputs:
       image:
         value: ${{ jobs.verify.outputs.image }}
       digest:
         value: ${{ jobs.verify.outputs.digest }}
+      index-signed:
+        value: ${{ inputs.candidate-phase == 'index' && jobs.index-evidence.result == 'success' }}
+      prepared-image:
+        value: ${{ inputs.candidate-phase == 'prepare' && jobs.platform-evidence.result == 'success' && jobs.publish.outputs.image || '' }}
+      prepared-digest:
+        value: ${{ inputs.candidate-phase == 'prepare' && jobs.platform-evidence.result == 'success' && jobs.publish.outputs.digest || '' }}
       candidate-image:
         value: >-
           ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
-          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          inputs.candidate-phase == 'all' && jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
           jobs.publish.outputs.image || '' }}
       candidate-digest:
         value: >-
           ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
-          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          inputs.candidate-phase == 'all' && jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
           jobs.publish.outputs.digest || '' }}
 permissions: {}
 env:
   CLI_QUALIFICATION: ${{ inputs.native-cli-smoke && 'native' || 'archives' }}
 jobs:
   check:
+    if: inputs.candidate-phase != 'prepare'
     permissions:
       contents: read
       attestations: read
@@ -68,6 +84,7 @@ jobs:
       proof: ${{ inputs.source-check-proof }}
       require-proof: ${{ inputs.coordinated-release && inputs.require-source-check-proof }}
   build:
+    if: inputs.candidate-phase == 'all' || (inputs.candidate-phase == 'prepare' && inputs.coordinated-release && inputs.verify-in-finalizer && inputs.version != '' && github.ref_protected && github.ref == 'refs/heads/main' && !github.event.repository.private)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -153,7 +170,8 @@ jobs:
         run: python3 .ci/scripts/cli-archives.py archives "$BINARY" --smoke "$PLATFORM" --version "$RELEASE_VERSION" --source-revision "$GITHUB_SHA"
   publish:
     if: >-
-      !cancelled() && needs.check.result == 'success' && needs.build.result == 'success' &&
+      !cancelled() && needs.build.result == 'success' &&
+      (needs.check.result == 'success' || (inputs.candidate-phase == 'prepare' && inputs.verify-in-finalizer && needs.check.result == 'skipped')) &&
       (needs.smoke.result == 'success' || (!inputs.native-cli-smoke && needs.smoke.result == 'skipped')) &&
       !github.event.repository.private &&
       ((inputs.coordinated-release && inputs.version != '' && github.ref_protected && github.ref == 'refs/heads/main') ||
@@ -246,8 +264,13 @@ jobs:
   index-evidence:
     # Archive qualification is covered by publish's prerequisites; all platform
     # evidence must still complete before any candidate or verified output.
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
-    needs: publish
+    if: >-
+      !cancelled() && needs.check.result == 'success' &&
+      ((inputs.candidate-phase == 'all' && needs.publish.result == 'success') ||
+       (inputs.candidate-phase == 'index' && inputs.coordinated-release && inputs.verify-in-finalizer &&
+        inputs.require-source-check-proof && inputs.version != '' && inputs.prepared-image != '' && inputs.prepared-digest != '' &&
+        github.ref_protected && github.ref == 'refs/heads/main' && !github.event.repository.private))
+    needs: [check, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -272,12 +295,22 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
+      - if: inputs.candidate-phase == 'index'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGE: ${{ inputs.prepared-image }}
+          ROOT: ${{ inputs.prepared-digest }}
+          WORKFLOW: ${{ job.workflow_ref }}
+          REVISION: ${{ job.workflow_sha }}
+        run: |
+          .ci/scripts/install-tools.sh gh
+          .ci/scripts/verify-oci.sh cli "$IMAGE" "$ROOT" "$WORKFLOW" "$REVISION" platform-tests
       - uses: ./.ci/actions/oci-evidence
         with:
           kind: cli
-          image: ${{ needs.publish.outputs.image }}
-          root: ${{ needs.publish.outputs.digest }}
-          subject: ${{ needs.publish.outputs.digest }}
+          image: ${{ inputs.candidate-phase == 'index' && inputs.prepared-image || needs.publish.outputs.image }}
+          root: ${{ inputs.candidate-phase == 'index' && inputs.prepared-digest || needs.publish.outputs.digest }}
+          subject: ${{ inputs.candidate-phase == 'index' && inputs.prepared-digest || needs.publish.outputs.digest }}
           platform: index
           workflow: ${{ job.workflow_ref }}
   verify:

@@ -52,3 +52,15 @@ untrusted run causes both source checks to execute again. Fork PRs and private
 repositories use the normal checks until they have an equivalent supported
 proof path. The online vulnerability check always executes on the current run.
 This source proof is separate from OCI artifact and release provenance.
+
+## Coordinated candidate preparation
+
+Protected-main releases that verify OCI evidence in the finalizer can prepare
+CLI and runtime candidates while the source checks run. The platform signatures
+cover only the corresponding archive or runtime qualification, plus the
+platform provenance, SBOM and vulnerability assessment.
+
+Index signing requires the current run's attested Go source proof and verifies
+the matching platform test attestations before claiming both sets of checks.
+The finalizer still independently verifies the full evidence and exact digests
+before publishing. Standalone builders run their checks and sign as before.

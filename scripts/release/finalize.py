@@ -234,27 +234,46 @@ def upload_missing(repo, release, directory):
     release_id = release["id"]
     files = {path.name: path for path in directory.iterdir()}
     present = {asset["name"]: asset for asset in release["assets"]}
-    require(set(present).issubset(files), "draft contains unexpected assets")
-    for name, path in sorted(files.items()):
-        asset = present.get(name)
-        if asset and asset["state"] == "starter" and asset["size"] == 0:
-            # GitHub may reserve a name for a failed upload. Only remove the
-            # empty transport placeholder from a verified, unpublished draft.
-            checked_number(str(asset["id"]))
-            command("gh", "api", "--method", "DELETE", f"repos/{repo}/releases/assets/{asset['id']}")
-            asset = None
-        if not asset:
-            base = release["upload_url"].split("{", 1)[0]
-            parsed = urlsplit(base)
-            require(parsed.scheme == "https" and parsed.netloc == "uploads.github.com" and
-                    parsed.path == f"/repos/{repo}/releases/{release_id}/assets" and not parsed.query and not parsed.fragment,
-                    "unexpected GitHub release upload endpoint")
-            media_type = "application/json" if name == "release.json" else (
-                "text/plain" if name == "checksums.txt" else "application/gzip")
-            asset = github(f"{base}?name={quote(name)}", "--method", "POST", "--header",
-                           f"Content-Type: {media_type}", "--input", str(path))
+    require(len(present) == len(release["assets"]) and set(present).issubset(files),
+            "draft contains duplicate or unexpected assets")
+
+    def verify_asset(name, path, asset):
         require(asset["state"] == "uploaded" and asset["digest"] == sha256(path) and
                 asset["size"] == path.stat().st_size, f"release asset conflict for {name}")
+
+    pending = []
+    for name, path in sorted(files.items()):
+        asset = present.get(name)
+        if asset is None:
+            pending.append((name, path, None))
+        elif asset["state"] == "starter" and asset["size"] == 0:
+            pending.append((name, path, checked_number(str(asset["id"]))))
+        else:
+            verify_asset(name, path, asset)
+    if not pending:
+        return
+
+    base = release["upload_url"].split("{", 1)[0]
+    parsed = urlsplit(base)
+    require(parsed.scheme == "https" and parsed.netloc == "uploads.github.com" and
+            parsed.path == f"/repos/{repo}/releases/{release_id}/assets" and not parsed.query and not parsed.fragment,
+            "unexpected GitHub release upload endpoint")
+
+    def upload_asset(name, path, starter_id):
+        if starter_id is not None:
+            # Remove only the empty transport placeholder for this asset.
+            command("gh", "api", "--method", "DELETE", f"repos/{repo}/releases/assets/{starter_id}")
+        media_type = "application/json" if name == "release.json" else (
+            "text/plain" if name == "checksums.txt" else "application/gzip")
+        asset = github(f"{base}?name={quote(name)}", "--method", "POST", "--header",
+                       f"Content-Type: {media_type}", "--input", str(path))
+        verify_asset(name, path, asset)
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        futures = [executor.submit(upload_asset, *asset) for asset in pending]
+        for future in futures:
+            future.result()
+    print(f"Uploaded and verified {len(pending)} draft assets", flush=True)
 
 
 def verify_published(repo, release, version, source, directory):

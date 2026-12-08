@@ -86,6 +86,37 @@ class ReleaseTest(unittest.TestCase):
             self.assertFalse(self.writes)
             self.assertFalse(Path(self.values["GITHUB_OUTPUT"]).exists())
 
+    def test_draft_uploads_overlap_and_preserve_verified_assets(self):
+        names = ("checksums.txt", "release.json", "operator_linux_amd64.tar.gz")
+        for name in names:
+            (self.artifacts / name).write_bytes(name.encode())
+
+        def metadata(name):
+            path = self.artifacts / name
+            return dict(name=name, state="uploaded", size=path.stat().st_size, digest=finalize.sha256(path))
+
+        release = {"id": 27, "upload_url": f"https://uploads.github.com/repos/{REPO}/releases/27/assets{{?name,label}}",
+                   "assets": [metadata(names[0]), dict(name=names[1], state="starter", size=0, id=31)]}
+        both_uploading = Barrier(2, timeout=2)
+
+        def upload(endpoint, *args):
+            name = Path(args[-1]).name
+            self.assertTrue(endpoint.endswith(f"?name={name}"))
+            both_uploading.wait()
+            return metadata(name)
+
+        with patch.object(finalize, "command") as command, patch.object(finalize, "github", side_effect=upload) as api:
+            finalize.upload_missing(REPO, release, self.artifacts)
+            self.assertEqual(api.call_count, 2)
+            command.assert_called_once_with("gh", "api", "--method", "DELETE", f"repos/{REPO}/releases/assets/31")
+
+        release["assets"][0]["digest"] = "sha256:" + "0" * 64
+        with patch.object(finalize, "command") as command, patch.object(finalize, "github") as api:
+            with self.assertRaisesRegex(ValueError, "asset conflict"):
+                finalize.upload_missing(REPO, release, self.artifacts)
+            command.assert_not_called()
+            api.assert_not_called()
+
     def test_published_release_verifies_every_local_asset_from_one_attestation(self):
         archive = self.artifacts / "operator.tar.gz"
         archive.write_bytes(b"fixture archive")

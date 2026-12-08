@@ -2,6 +2,9 @@ name: Docker Bake OCI
 on:
   workflow_call:
     inputs:
+      build-timeout-minutes:
+        type: number
+        default: 30
       bake-file:
         type: string
         default: docker-bake.hcl
@@ -35,7 +38,7 @@ permissions: {}
 jobs:
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: ${{ inputs.build-timeout-minutes }}
     permissions:
       contents: read
     steps:

@@ -16,9 +16,13 @@ fi
 jq -e --arg p "$platform" --arg d "$subject" '[.manifests[]|select((.platform.os+"/"+.platform.architecture)==$p and .digest==$d)]|length==1' evidence/index.json >/dev/null
 # Refresh the official database while Syft reads the immutable subject. The
 # scanner still validates the refreshed database and signs only a passing scan.
-grype db update &
-database_pid=$!
-trap 'kill "$database_pid" 2>/dev/null || true; wait "$database_pid" 2>/dev/null || true' EXIT
+if [[ "${PREPARED_GRYPE:-}" == true ]]; then
+  export GRYPE_DB_CACHE_DIR="${RUNNER_TEMP:?}/grype-protected"
+else
+  grype db update &
+  database_pid=$!
+  trap 'kill "$database_pid" 2>/dev/null || true; wait "$database_pid" 2>/dev/null || true' EXIT
+fi
 if [[ "$kind" == cli ]]; then
   oras manifest fetch "$image@$subject" > evidence/manifest.json
   read -r archive blob size < <(jq -er '
@@ -33,8 +37,10 @@ else
   syft scan "registry:$image@$subject" -o spdx-json=evidence/sbom.json
 fi
 jq -e '.spdxVersion=="SPDX-2.3" and (.packages|length)>0' evidence/sbom.json >/dev/null
-wait "$database_pid"
-trap - EXIT
+if [[ -n "${database_pid:-}" ]]; then
+  wait "$database_pid"
+  trap - EXIT
+fi
 # A failing refresh or scan cannot generate a passed assessment.
 GRYPE_DB_AUTO_UPDATE=false grype sbom:evidence/sbom.json --fail-on high -o json > evidence/grype.json
 python3 - <<'PY' > evidence/vulnerability.json

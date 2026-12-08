@@ -64,3 +64,12 @@ Index signing requires the current run's attested Go source proof and verifies
 the matching platform test attestations before claiming both sets of checks.
 The finalizer still independently verifies the full evidence and exact digests
 before publishing. Standalone builders run their checks and sign as before.
+
+Coordinated platform scans may restore an already prepared Grype database
+from the repository's protected-main cache. The key includes the current
+official archive checksum, pinned Grype version and runner platform. Only
+protected main prepares the cache. A restore must match the current archive
+identity and the recorded SHA-256 checksums of the hydrated database and its
+metadata. Missing or invalid cache entries use the normal fresh database
+download. The scanner still checks the database and applies the same
+vulnerability threshold to the exact platform SBOM.

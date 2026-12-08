@@ -86,6 +86,30 @@ class ReleaseTest(unittest.TestCase):
             self.assertFalse(self.writes)
             self.assertFalse(Path(self.values["GITHUB_OUTPUT"]).exists())
 
+    def test_published_release_verifies_every_local_asset_from_one_attestation(self):
+        archive = self.artifacts / "operator.tar.gz"
+        archive.write_bytes(b"fixture archive")
+        published = dict(draft=False, immutable=True, tag_name=VERSION, target_commitish=SOURCE)
+        content = {"predicate": {"repository": REPO, "tag": VERSION},
+                   "subject": [{"digest": {"sha1": SOURCE}}, {"name": archive.name,
+                                "digest": {"sha256": finalize.sha256(archive).removeprefix("sha256:")}}]}
+
+        def verify():
+            response = json.dumps({"verificationResult": {"statement": content}})
+            with patch.object(finalize, "command", return_value=response) as command:
+                finalize.verify_published(REPO, published, VERSION, SOURCE, self.artifacts)
+                command.assert_called_once_with("gh", "release", "verify", VERSION, "--repo", REPO,
+                                                "--format", "json")
+
+        verify()
+        archive.write_bytes(b"changed archive")
+        with self.assertRaisesRegex(ValueError, "asset names or digests"):
+            verify()
+        archive.write_bytes(b"fixture archive")
+        content["subject"][0]["digest"]["sha1"] = "0" * 40
+        with self.assertRaisesRegex(ValueError, "different source"):
+            verify()
+
     def test_artifact_readback_waits_for_both_families_and_rejects_a_failure(self):
         record = {
             "version": VERSION, "sourceRevision": SOURCE, "sourceRef": "refs/heads/main",

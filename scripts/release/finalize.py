@@ -261,26 +261,30 @@ def verify_published(repo, release, version, source, directory):
     require(release["draft"] is False and release["immutable"] is True and
             release["tag_name"] == version and release["target_commitish"] == source,
             "GitHub release is not published and immutable at the expected source")
-    def verify_asset(path):
-        # Concurrent GitHub CLI processes must not share TUF cache writes.
-        with tempfile.TemporaryDirectory() as cache:
-            command("gh", "release", "verify-asset", version, str(path), "--repo", repo,
-                    capture=False, env={**os.environ, "XDG_CACHE_HOME": cache})
-
-    files = sorted(directory.iterdir())
+    expected = sorted((path.name, sha256(path)) for path in directory.iterdir())
     for delay in (0, 3, 10):
         if delay:
             time.sleep(delay)
         try:
-            command("gh", "release", "verify", version, "--repo", repo, capture=False)
-            with ThreadPoolExecutor(max_workers=3) as executor:
-                futures = [executor.submit(verify_asset, path) for path in files]
-                for future in futures:
-                    future.result()
-            return
+            verified = json.loads(command("gh", "release", "verify", version, "--repo", repo, "--format", "json"))
         except subprocess.CalledProcessError:
             if delay == 10:
                 raise
+            continue
+        # The verified release statement binds the Git commit and every
+        # release asset. Match the exact subject names and local bytes.
+        statement = verified["verificationResult"]["statement"]
+        predicate = statement["predicate"]
+        require(predicate["repository"] == repo and predicate["tag"] == version,
+                "verified release attestation names a different repository or tag")
+        subjects = statement["subject"]
+        commits = [subject["digest"] for subject in subjects if not subject.get("name")]
+        require(commits == [{"sha1": source}], "verified release attestation names a different source")
+        assets = sorted((subject["name"], "sha256:" + subject["digest"]["sha256"])
+                        for subject in subjects if subject.get("name"))
+        require(assets == expected, "verified release asset names or digests differ from local files")
+        print(f"Verified the signed release source and {len(assets)} exact asset digests", flush=True)
+        return
 
 
 def finalize(args, directory):

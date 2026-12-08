@@ -51,13 +51,13 @@ on:
       runtime-digest:
         value: ${{ jobs.runtime.outputs.digest }}
       cli-candidate-image:
-        value: ${{ jobs.cli.outputs.candidate-image }}
+        value: ${{ (jobs.cli-index.outputs.index-signed == 'true' && jobs.cli-prepare.outputs.prepared-image) || jobs.cli.outputs.candidate-image }}
       cli-candidate-digest:
-        value: ${{ jobs.cli.outputs.candidate-digest }}
+        value: ${{ (jobs.cli-index.outputs.index-signed == 'true' && jobs.cli-prepare.outputs.prepared-digest) || jobs.cli.outputs.candidate-digest }}
       runtime-candidate-image:
-        value: ${{ jobs.runtime.outputs.candidate-image }}
+        value: ${{ (jobs.runtime-index.outputs.index-signed == 'true' && jobs.runtime-prepare.outputs.prepared-image) || jobs.runtime.outputs.candidate-image }}
       runtime-candidate-digest:
-        value: ${{ jobs.runtime.outputs.candidate-digest }}
+        value: ${{ (jobs.runtime-index.outputs.index-signed == 'true' && jobs.runtime-prepare.outputs.prepared-digest) || jobs.runtime.outputs.candidate-digest }}
 permissions: {}
 jobs:
   native-runtime:
@@ -245,7 +245,7 @@ jobs:
 
   cli:
     needs: source-proof
-    if: ${{ !cancelled() && needs.source-proof.result == 'success' }}
+    if: ${{ !cancelled() && needs.source-proof.result == 'success' && !(inputs.verify-in-finalizer && inputs.version != '') }}
     permissions:
       contents: write
       packages: write
@@ -268,6 +268,7 @@ jobs:
     needs: [source-proof, native-runtime]
     if: >-
       !cancelled() && needs.source-proof.result == 'success' &&
+      !(inputs.verify-in-finalizer && inputs.version != '') &&
       (inputs.native-runtime-script == '' || needs.native-runtime.result == 'success')
     permissions:
       contents: read
@@ -286,3 +287,97 @@ jobs:
       release-executables: ${{ inputs.release-executables }}
       source-check-proof: ${{ needs.source-proof.outputs.value }}
       require-source-check-proof: true
+
+  cli-prepare:
+    if: >-
+      !cancelled() && inputs.verify-in-finalizer && inputs.version != ''
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/go-cli.yml
+    with:
+      binary: ${{ inputs.binary }}
+      directory: ${{ inputs.directory }}
+      target: ${{ inputs.cli-target }}
+      native-cli-smoke: ${{ inputs.native-cli-smoke }}
+      darwin-pr-smoke: ${{ inputs.darwin-pr-smoke }}
+      coordinated-release: true
+      verify-in-finalizer: ${{ inputs.verify-in-finalizer }}
+      version: ${{ inputs.version }}
+      candidate-phase: prepare
+
+  cli-index:
+    needs: [source-proof, cli-prepare]
+    if: >-
+      !cancelled() && needs.source-proof.result == 'success' &&
+      needs.cli-prepare.result == 'success' && needs.cli-prepare.outputs.prepared-digest != ''
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/go-cli.yml
+    with:
+      binary: ${{ inputs.binary }}
+      directory: ${{ inputs.directory }}
+      target: ${{ inputs.cli-target }}
+      native-cli-smoke: ${{ inputs.native-cli-smoke }}
+      darwin-pr-smoke: ${{ inputs.darwin-pr-smoke }}
+      coordinated-release: true
+      verify-in-finalizer: ${{ inputs.verify-in-finalizer }}
+      version: ${{ inputs.version }}
+      source-check-proof: ${{ needs.source-proof.outputs.value }}
+      require-source-check-proof: true
+      candidate-phase: index
+      prepared-image: ${{ needs.cli-prepare.outputs.prepared-image }}
+      prepared-digest: ${{ needs.cli-prepare.outputs.prepared-digest }}
+
+  runtime-prepare:
+    needs: native-runtime
+    if: >-
+      !cancelled() && inputs.verify-in-finalizer && inputs.version != '' &&
+      (inputs.native-runtime-script == '' || needs.native-runtime.result == 'success')
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/go-oci.yml
+    with:
+      directory: ${{ inputs.directory }}
+      target: ${{ inputs.runtime-target }}
+      dockerfile: ${{ inputs.dockerfile }}
+      native-runtime-payload: ${{ inputs.native-runtime-script != '' }}
+      coordinated-release: true
+      verify-in-finalizer: ${{ inputs.verify-in-finalizer }}
+      version: ${{ inputs.version }}
+      release-executables: ${{ inputs.release-executables }}
+      candidate-phase: prepare
+
+  runtime-index:
+    needs: [source-proof, runtime-prepare]
+    if: >-
+      !cancelled() && needs.source-proof.result == 'success' &&
+      needs.runtime-prepare.result == 'success' && needs.runtime-prepare.outputs.prepared-digest != ''
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: ./.github/workflows/go-oci.yml
+    with:
+      directory: ${{ inputs.directory }}
+      target: ${{ inputs.runtime-target }}
+      dockerfile: ${{ inputs.dockerfile }}
+      native-runtime-payload: ${{ inputs.native-runtime-script != '' }}
+      coordinated-release: true
+      verify-in-finalizer: ${{ inputs.verify-in-finalizer }}
+      version: ${{ inputs.version }}
+      release-executables: ${{ inputs.release-executables }}
+      source-check-proof: ${{ needs.source-proof.outputs.value }}
+      require-source-check-proof: true
+      candidate-phase: index
+      prepared-image: ${{ needs.runtime-prepare.outputs.prepared-image }}
+      prepared-digest: ${{ needs.runtime-prepare.outputs.prepared-digest }}

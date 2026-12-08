@@ -19,9 +19,15 @@ inputs:
   workflow:
     required: true
     description: Actual job workflow ref
+  restore-grype:
+    description: Use the protected cache for the current official database
+    default: "false"
 runs:
   using: composite
   steps:
+    - id: grype
+      if: inputs.platform != 'index' && inputs.restore-grype == 'true'
+      uses: ./.ci/actions/grype-cache
     - id: prepare
       shell: bash
       env:
@@ -31,6 +37,7 @@ runs:
         SUBJECT: ${{ inputs.subject }}
         PLATFORM: ${{ inputs.platform }}
         WORKFLOW: ${{ inputs.workflow }}
+        PREPARED_GRYPE: ${{ steps.grype.outputs.verified }}
       run: '"$GITHUB_ACTION_PATH/../../scripts/prepare-evidence.sh" "$KIND" "$IMAGE" "$ROOT" "$SUBJECT" "$PLATFORM" "$WORKFLOW"'
     - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:

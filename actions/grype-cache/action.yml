@@ -1,0 +1,69 @@
+name: Grype database cache
+description: Restore or prepare the current official Grype database on protected main
+inputs:
+  populate:
+    description: Populate the cache on a miss
+    default: "false"
+outputs:
+  verified:
+    description: Whether the restored or populated database passed verification
+    value: ${{ steps.database.outputs.verified }}
+runs:
+  using: composite
+  steps:
+    - id: listing
+      if: github.ref == 'refs/heads/main' && github.ref_protected
+      shell: bash
+      run: |
+        set -euo pipefail
+        if ! listing=$(grype db list -o json) || ! checksum=$(jq -er '
+          [.[] | select(.status == "active") | .checksum] |
+          select(length == 1) | .[0] | select(test("^sha256:[a-f0-9]{64}$"))' <<< "$listing"); then
+          echo "Could not select the current Grype database. The scan will refresh normally."
+          exit 0
+        fi
+        version=$(grype version -o json | jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))')
+        printf 'checksum=%s\nkey=protected-grype-db-v1-%s-%s-%s-%s\n' \
+          "${checksum#sha256:}" "$RUNNER_OS" "$RUNNER_ARCH" "$version" "${checksum#sha256:}" >> "$GITHUB_OUTPUT"
+    - id: restore
+      if: steps.listing.outputs.key != ''
+      uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      with:
+        path: ${{ runner.temp }}/grype-protected
+        key: ${{ steps.listing.outputs.key }}
+    - id: database
+      if: steps.listing.outputs.key != ''
+      shell: bash
+      env:
+        GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-protected
+        CHECKSUM: ${{ steps.listing.outputs.checksum }}
+        CACHE_HIT: ${{ steps.restore.outputs.cache-hit }}
+        POPULATE: ${{ inputs.populate }}
+      run: |
+        set -euo pipefail
+        if [[ "$CACHE_HIT" != true && "$POPULATE" != true ]]; then
+          exit 0
+        fi
+        if [[ "$CACHE_HIT" != true ]]; then
+          grype db update
+        fi
+        cd "$GRYPE_DB_CACHE_DIR"
+        # The protected warm job validates the official archive on download.
+        # Bind the extracted bytes to that archive and reject drift or corruption.
+        if ! jq -e --arg suffix "?checksum=sha256%3A$CHECKSUM" '
+          .source | startswith("https://grype.anchore.io/databases/v6/") and endswith($suffix)
+        ' 6/import.json >/dev/null; then
+          echo "The database archive does not match the current listing. Refreshing independently."
+          exit 0
+        fi
+        if [[ "$CACHE_HIT" != true ]]; then
+          sha256sum 6/vulnerability.db 6/import.json > verified.sha256
+        fi
+        if [[ -s verified.sha256 ]] && sha256sum --strict -c verified.sha256; then
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+        fi
+    - if: inputs.populate == 'true' && steps.restore.outputs.cache-hit != 'true' && steps.database.outputs.verified == 'true'
+      uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      with:
+        path: ${{ runner.temp }}/grype-protected
+        key: ${{ steps.listing.outputs.key }}

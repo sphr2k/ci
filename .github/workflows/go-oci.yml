@@ -263,6 +263,7 @@ jobs:
           password: ${{ github.token }}
       - uses: ./.ci/actions/oci-evidence
         with:
+          restore-grype: ${{ inputs.candidate-phase == 'prepare' && 'true' || 'false' }}
           kind: image
           image: ${{ needs.build.outputs.image }}
           root: ${{ needs.build.outputs.digest }}

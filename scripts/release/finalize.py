@@ -261,13 +261,22 @@ def verify_published(repo, release, version, source, directory):
     require(release["draft"] is False and release["immutable"] is True and
             release["tag_name"] == version and release["target_commitish"] == source,
             "GitHub release is not published and immutable at the expected source")
+    def verify_asset(path):
+        # Concurrent GitHub CLI processes must not share TUF cache writes.
+        with tempfile.TemporaryDirectory() as cache:
+            command("gh", "release", "verify-asset", version, str(path), "--repo", repo,
+                    capture=False, env={**os.environ, "XDG_CACHE_HOME": cache})
+
+    files = sorted(directory.iterdir())
     for delay in (0, 3, 10):
         if delay:
             time.sleep(delay)
         try:
             command("gh", "release", "verify", version, "--repo", repo, capture=False)
-            for path in sorted(directory.iterdir()):
-                command("gh", "release", "verify-asset", version, str(path), "--repo", repo, capture=False)
+            with ThreadPoolExecutor(max_workers=3) as executor:
+                futures = [executor.submit(verify_asset, path) for path in files]
+                for future in futures:
+                    future.result()
             return
         except subprocess.CalledProcessError:
             if delay == 10:

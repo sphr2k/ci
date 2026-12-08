@@ -245,6 +245,7 @@ jobs:
 
   cli:
     needs: source-proof
+    if: ${{ !cancelled() && needs.source-proof.result == 'success' }}
     permissions:
       contents: write
       packages: write

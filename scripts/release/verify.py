@@ -50,6 +50,11 @@ def verify(repo, version, binary, signer_revisions, directory, installer_workflo
     path = directory / "release.json"
     finalize.command("gh", "release", "verify-asset", version, str(path), "--repo", repo)
     record = json.loads(path.read_text(encoding="utf-8"))
+    if signer_revisions is None:
+        signer_revisions = {record["artifacts"][kind]["signer"]["revision"] for kind in finalize.WORKFLOWS}
+        for revision in signer_revisions:
+            finalize.require(finalize.REVISION.fullmatch(revision), "invalid Shared CI signer revision")
+            finalize.require_main_ancestor("sphr2k/ci", revision)
     finalize.validate_record(record, repo, version, source, signer_revisions, binary)
     if installer_workflow:
         verify_installer(repo, installer_workflow, path, record)
@@ -64,19 +69,23 @@ def main():
     parser.add_argument("--repository", required=True, help="GitHub release repository in owner/name form")
     parser.add_argument("--version", required=True)
     parser.add_argument("--binary", required=True)
-    parser.add_argument("--signer-revision", action="append", required=True)
+    signers = parser.add_mutually_exclusive_group(required=True)
+    signers.add_argument("--signer-revision", action="append")
+    signers.add_argument("--protected-shared-ci-main", action="store_true",
+                         help="Require signers from protected main in sphr2k/ci")
     parser.add_argument("--installer-workflow", help="Require a passing installer attestation from this source workflow")
     args = parser.parse_args()
     finalize.require(re.fullmatch(r"[\w.-]+/[\w.-]+", args.repository) and
                      finalize.VERSION.fullmatch(args.version) and finalize.BINARY.fullmatch(args.binary) and
-                     all(finalize.REVISION.fullmatch(revision) for revision in args.signer_revision),
+                     all(finalize.REVISION.fullmatch(revision) for revision in (args.signer_revision or [])),
                      "invalid caller-supplied release policy")
     if args.installer_workflow:
         finalize.require(re.fullmatch(
             re.escape(args.repository) + r"/\.github/workflows/[\w.-]+\.ya?ml", args.installer_workflow,
         ), "installer workflow must belong to the release source repository")
     with tempfile.TemporaryDirectory() as work:
-        record = verify(args.repository, args.version, args.binary, set(args.signer_revision), Path(work),
+        policy = None if args.protected_shared_ci_main else set(args.signer_revision)
+        record = verify(args.repository, args.version, args.binary, policy, Path(work),
                         args.installer_workflow)
     print(json.dumps(record, separators=(",", ":")))
 

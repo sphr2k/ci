@@ -1,0 +1,65 @@
+name: Go artifact qualification
+description: Issue or verify a qualification receipt for an exact release candidate
+inputs:
+  kind:
+    description: CLI or runtime artifact kind
+    required: true
+  image:
+    description: OCI repository
+    required: true
+  digest:
+    description: OCI index digest
+    required: true
+  matrix:
+    description: Exact platform descriptor matrix
+    required: true
+  qualification:
+    description: Native smoke or CLI archive qualification
+    required: true
+  verify:
+    description: Verify the receipt instead of issuing it
+    default: "false"
+  workflow:
+    description: Actual reusable workflow ref
+    required: true
+  revision:
+    description: Actual reusable workflow revision
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        KIND: ${{ inputs.kind }}
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ inputs.digest }}
+        MATRIX: ${{ inputs.matrix }}
+        QUALIFICATION: ${{ inputs.qualification }}
+      run: '"$GITHUB_ACTION_PATH/../../scripts/qualification-receipt.sh" "$KIND" "$IMAGE" "$DIGEST" "$MATRIX" "$QUALIFICATION" > "$RUNNER_TEMP/qualification.json"'
+    - if: inputs.verify != 'true'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-path: ${{ runner.temp }}/qualification.json
+    - if: inputs.verify == 'true'
+      uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      with:
+        install: false
+        cache: false
+    - if: inputs.verify == 'true'
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        WORKFLOW: ${{ inputs.workflow }}
+        REVISION: ${{ inputs.revision }}
+      run: |
+        set -euo pipefail
+        "$GITHUB_ACTION_PATH/../../scripts/install-tools.sh" gh
+        for delay in 0 3 10; do
+          sleep "$delay"
+          if gh attestation verify "$RUNNER_TEMP/qualification.json" --repo "$GITHUB_REPOSITORY" \
+            --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" \
+            --signer-workflow "${WORKFLOW%@*}" --signer-digest "$REVISION" --deny-self-hosted-runners; then
+            exit 0
+          fi
+        done
+        exit 1

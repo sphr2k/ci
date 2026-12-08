@@ -51,13 +51,13 @@ on:
       runtime-digest:
         value: ${{ jobs.runtime.outputs.digest }}
       cli-candidate-image:
-        value: ${{ (jobs.cli-index.outputs.index-signed == 'true' && jobs.cli-prepare.outputs.prepared-image) || jobs.cli.outputs.candidate-image }}
+        value: ${{ (jobs.cli-evidence.outputs.evidence-signed == 'true' && jobs.cli-prepare.outputs.prepared-image) || jobs.cli.outputs.candidate-image }}
       cli-candidate-digest:
-        value: ${{ (jobs.cli-index.outputs.index-signed == 'true' && jobs.cli-prepare.outputs.prepared-digest) || jobs.cli.outputs.candidate-digest }}
+        value: ${{ (jobs.cli-evidence.outputs.evidence-signed == 'true' && jobs.cli-prepare.outputs.prepared-digest) || jobs.cli.outputs.candidate-digest }}
       runtime-candidate-image:
-        value: ${{ (jobs.runtime-index.outputs.index-signed == 'true' && jobs.runtime-prepare.outputs.prepared-image) || jobs.runtime.outputs.candidate-image }}
+        value: ${{ (jobs.runtime-evidence.outputs.evidence-signed == 'true' && jobs.runtime-prepare.outputs.prepared-image) || jobs.runtime.outputs.candidate-image }}
       runtime-candidate-digest:
-        value: ${{ (jobs.runtime-index.outputs.index-signed == 'true' && jobs.runtime-prepare.outputs.prepared-digest) || jobs.runtime.outputs.candidate-digest }}
+        value: ${{ (jobs.runtime-evidence.outputs.evidence-signed == 'true' && jobs.runtime-prepare.outputs.prepared-digest) || jobs.runtime.outputs.candidate-digest }}
 permissions: {}
 jobs:
   native-runtime:
@@ -308,7 +308,7 @@ jobs:
       version: ${{ inputs.version }}
       candidate-phase: prepare
 
-  cli-index:
+  cli-evidence:
     needs: [source-proof, cli-prepare]
     if: >-
       !cancelled() && needs.source-proof.result == 'success' &&
@@ -330,9 +330,10 @@ jobs:
       version: ${{ inputs.version }}
       source-check-proof: ${{ needs.source-proof.outputs.value }}
       require-source-check-proof: true
-      candidate-phase: index
+      candidate-phase: evidence
       prepared-image: ${{ needs.cli-prepare.outputs.prepared-image }}
       prepared-digest: ${{ needs.cli-prepare.outputs.prepared-digest }}
+      prepared-matrix: ${{ needs.cli-prepare.outputs.prepared-matrix }}
 
   runtime-prepare:
     needs: native-runtime
@@ -356,7 +357,7 @@ jobs:
       release-executables: ${{ inputs.release-executables }}
       candidate-phase: prepare
 
-  runtime-index:
+  runtime-evidence:
     needs: [source-proof, runtime-prepare]
     if: >-
       !cancelled() && needs.source-proof.result == 'success' &&
@@ -378,6 +379,7 @@ jobs:
       release-executables: ${{ inputs.release-executables }}
       source-check-proof: ${{ needs.source-proof.outputs.value }}
       require-source-check-proof: true
-      candidate-phase: index
+      candidate-phase: evidence
       prepared-image: ${{ needs.runtime-prepare.outputs.prepared-image }}
       prepared-digest: ${{ needs.runtime-prepare.outputs.prepared-digest }}
+      prepared-matrix: ${{ needs.runtime-prepare.outputs.prepared-matrix }}

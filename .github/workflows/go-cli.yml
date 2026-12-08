@@ -48,17 +48,22 @@ on:
       prepared-digest:
         type: string
         default: ''
+      prepared-matrix:
+        type: string
+        default: ''
     outputs:
       image:
         value: ${{ jobs.verify.outputs.image }}
       digest:
         value: ${{ jobs.verify.outputs.digest }}
-      index-signed:
-        value: ${{ inputs.candidate-phase == 'index' && jobs.index-evidence.result == 'success' }}
+      evidence-signed:
+        value: ${{ inputs.candidate-phase == 'evidence' && jobs.index-evidence.result == 'success' && jobs.platform-evidence.result == 'success' }}
+      prepared-matrix:
+        value: ${{ jobs.qualification.outputs.matrix }}
       prepared-image:
-        value: ${{ inputs.candidate-phase == 'prepare' && jobs.platform-evidence.result == 'success' && jobs.publish.outputs.image || '' }}
+        value: ${{ jobs.qualification.outputs.image }}
       prepared-digest:
-        value: ${{ inputs.candidate-phase == 'prepare' && jobs.platform-evidence.result == 'success' && jobs.publish.outputs.digest || '' }}
+        value: ${{ jobs.qualification.outputs.digest }}
       candidate-image:
         value: >-
           ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
@@ -223,12 +228,71 @@ jobs:
           if [[ -n "$RELEASE_VERSION" ]]; then mode=release; fi
           result=$(.ci/scripts/publish-cli.sh archives "$BINARY" "$image" "candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$mode" "$RELEASE_VERSION" "$GITHUB_SHA")
           printf 'image=%s\ndigest=%s\nmatrix=%s\n' "$image" "$(jq -er .digest <<< "$result")" "$(jq -ce .matrix <<< "$result")" >> "$GITHUB_OUTPUT"
-  platform-evidence:
-    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+  qualification:
     needs: [publish]
+    if: ${{ !cancelled() && inputs.candidate-phase == 'prepare' && needs.publish.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      attestations: write
+      id-token: write
+    outputs:
+      image: ${{ needs.publish.outputs.image }}
+      digest: ${{ needs.publish.outputs.digest }}
+      matrix: ${{ needs.publish.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: ./.ci/actions/go-qualification
+        with:
+          kind: cli
+          image: ${{ needs.publish.outputs.image }}
+          digest: ${{ needs.publish.outputs.digest }}
+          matrix: ${{ needs.publish.outputs.matrix }}
+          qualification: ${{ env.CLI_QUALIFICATION }}
+          workflow: ${{ job.workflow_ref }}
+          revision: ${{ job.workflow_sha }}
+  verify-qualification:
+    if: >-
+      inputs.candidate-phase == 'evidence' && inputs.coordinated-release && inputs.verify-in-finalizer &&
+      inputs.require-source-check-proof && inputs.version != '' &&
+      github.ref_protected && github.ref == 'refs/heads/main' && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: ./.ci/actions/go-qualification
+        with:
+          kind: cli
+          image: ${{ inputs.prepared-image }}
+          digest: ${{ inputs.prepared-digest }}
+          matrix: ${{ inputs.prepared-matrix }}
+          qualification: ${{ env.CLI_QUALIFICATION }}
+          verify: "true"
+          workflow: ${{ job.workflow_ref }}
+          revision: ${{ job.workflow_sha }}
+  platform-evidence:
+    if: >-
+      !cancelled() && needs.check.result == 'success' &&
+      ((inputs.candidate-phase == 'all' && needs.publish.result == 'success') ||
+       (inputs.candidate-phase == 'evidence' && needs.verify-qualification.result == 'success'))
+    needs: [check, verify-qualification, publish]
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.publish.outputs.matrix) }}
+      matrix: ${{ fromJSON(inputs.candidate-phase == 'evidence' && inputs.prepared-matrix || needs.publish.outputs.matrix) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -255,23 +319,19 @@ jobs:
           password: ${{ github.token }}
       - uses: ./.ci/actions/oci-evidence
         with:
-          restore-grype: ${{ inputs.candidate-phase == 'prepare' && 'true' || 'false' }}
+          restore-grype: ${{ inputs.candidate-phase == 'evidence' && 'true' || 'false' }}
           kind: cli
-          image: ${{ needs.publish.outputs.image }}
-          root: ${{ needs.publish.outputs.digest }}
+          image: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-image || needs.publish.outputs.image }}
+          root: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-digest || needs.publish.outputs.digest }}
           subject: ${{ matrix.digest }}
           platform: ${{ matrix.os }}/${{ matrix.arch }}
           workflow: ${{ job.workflow_ref }}
   index-evidence:
-    # Archive qualification is covered by publish's prerequisites; all platform
-    # evidence must still complete before any candidate or verified output.
     if: >-
       !cancelled() && needs.check.result == 'success' &&
       ((inputs.candidate-phase == 'all' && needs.publish.result == 'success') ||
-       (inputs.candidate-phase == 'index' && inputs.coordinated-release && inputs.verify-in-finalizer &&
-        inputs.require-source-check-proof && inputs.version != '' && inputs.prepared-image != '' && inputs.prepared-digest != '' &&
-        github.ref_protected && github.ref == 'refs/heads/main' && !github.event.repository.private))
-    needs: [check, publish]
+       (inputs.candidate-phase == 'evidence' && needs.verify-qualification.result == 'success'))
+    needs: [check, verify-qualification, publish]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -296,22 +356,12 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - if: inputs.candidate-phase == 'index'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          IMAGE: ${{ inputs.prepared-image }}
-          ROOT: ${{ inputs.prepared-digest }}
-          WORKFLOW: ${{ job.workflow_ref }}
-          REVISION: ${{ job.workflow_sha }}
-        run: |
-          .ci/scripts/install-tools.sh gh
-          .ci/scripts/verify-oci.sh cli "$IMAGE" "$ROOT" "$WORKFLOW" "$REVISION" platform-tests
       - uses: ./.ci/actions/oci-evidence
         with:
           kind: cli
-          image: ${{ inputs.candidate-phase == 'index' && inputs.prepared-image || needs.publish.outputs.image }}
-          root: ${{ inputs.candidate-phase == 'index' && inputs.prepared-digest || needs.publish.outputs.digest }}
-          subject: ${{ inputs.candidate-phase == 'index' && inputs.prepared-digest || needs.publish.outputs.digest }}
+          image: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-image || needs.publish.outputs.image }}
+          root: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-digest || needs.publish.outputs.digest }}
+          subject: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-digest || needs.publish.outputs.digest }}
           platform: index
           workflow: ${{ job.workflow_ref }}
   verify:

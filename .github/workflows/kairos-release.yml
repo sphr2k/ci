@@ -18,7 +18,7 @@ jobs:
       target: ${{ inputs.ingress && 'ingress' || 'image' }}
       image-name: ${{ inputs.ingress && 'kairos-ingress' || 'kairos' }}
       additional-cache-scope: ${{ inputs.ingress && 'kairos' || '' }}
-      platforms: linux/amd64
+      platforms: ${{ inputs.ingress && 'linux/amd64' || 'linux/amd64,linux/arm64' }}
       publish-on-dispatch: true
       smoke-entrypoint: ${{ inputs.ingress && '/usr/sbin/nft' || '/usr/bin/incus' }}
   provenance:

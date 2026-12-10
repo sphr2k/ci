@@ -37,6 +37,7 @@ class ReleaseVerificationTest(unittest.TestCase):
             (directory / "release.json").write_text(json.dumps(record))
             with (
                 patch.object(finalize, "github", return_value=release),
+                patch.object(verify.oci_record, "read", return_value=None),
                 patch.object(finalize, "ensure_git_tag"),
                 patch.object(finalize, "require_main_ancestor"),
                 patch.object(finalize, "command"),
@@ -62,6 +63,32 @@ class ReleaseVerificationTest(unittest.TestCase):
                 (directory / "release.json").write_text(json.dumps(record))
                 self.assertEqual(verify.verify(REPO, VERSION, "operator", {SHARED}, directory), record)
                 evidence.assert_called_once()
+
+    def test_record_prefers_oci_and_never_falls_back_on_invalid_signature(self):
+        release = {"draft": False, "prerelease": False, "immutable": True,
+                   "tag_name": VERSION, "target_commitish": SOURCE}
+        record = {"version": VERSION, "sourceRevision": SOURCE, "recordSigner": SHARED}
+        with (
+            tempfile.TemporaryDirectory() as work,
+            patch.object(finalize, "github", return_value=release),
+            patch.object(finalize, "ensure_git_tag"),
+            patch.object(finalize, "require_main_ancestor"),
+            patch.object(finalize, "command") as command,
+            patch.object(verify.oci_record, "read", return_value=json.dumps(record).encode()) as read,
+        ):
+            path = Path(work) / "release.json"
+            self.assertEqual(verify.load_release_record(REPO, VERSION, path, {SHARED}), (record, SOURCE))
+            self.assertEqual(json.loads(path.read_bytes()), record)
+            self.assertEqual(command.call_count, 1)
+            read.side_effect = ValueError("bad signature")
+            command.reset_mock()
+            with self.assertRaisesRegex(ValueError, "bad signature"):
+                verify.load_release_record(REPO, VERSION, path, {SHARED})
+            self.assertEqual(command.call_count, 1)
+            read.side_effect = None
+            read.return_value = None
+            with self.assertRaisesRegex(ValueError, "required OCI release record"):
+                verify.load_release_record(REPO, VERSION, path, {SHARED})
 
     def test_require_exact_installer_result_when_configured(self):
         record = {"version": VERSION, "sourceRevision": SOURCE, "artifacts": {"cli": {"digest": ROOTS["cli"]}}}

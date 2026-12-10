@@ -1,0 +1,121 @@
+"""Publish and resolve the coordinated release record as a signed OCI artifact."""
+
+import hashlib
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+ARTIFACT_TYPE = "application/vnd.sphr2k.release.v1+json"
+MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
+TITLE = "release.json"
+SIGNER = "sphr2k/ci/.github/workflows/release-finalize.yml"
+ISSUER = "https://token.actions.githubusercontent.com"
+MAX_RECORD = 256 * 1024
+
+
+def repository(repo):
+    return f"ghcr.io/{repo.lower()}-release"
+
+
+def digest_of(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def resolve(image, tag):
+    from finalize import DIGEST, require
+    ref = f"{image}:{tag}"
+    result = subprocess.run(["oras", "resolve", ref], check=False, capture_output=True, encoding="utf-8")
+    if result.returncode:
+        if result.stderr.strip() == f"Error response from registry: failed to resolve digest: {ref}: not found":
+            return None
+        raise RuntimeError(f"cannot resolve OCI release record: {result.stderr.strip()}")
+    digest = result.stdout.strip()
+    require(DIGEST.fullmatch(digest), "invalid OCI release record digest")
+    return digest
+
+
+def signature(image, digest, repo, source, signer_revision):
+    from finalize import command
+    command("cosign", "verify", "--certificate-oidc-issuer", ISSUER,
+            "--certificate-identity", f"https://github.com/{SIGNER}@{signer_revision}",
+            "--certificate-github-workflow-repository", repo,
+            "--certificate-github-workflow-ref", "refs/heads/main",
+            "--certificate-github-workflow-sha", source, f"{image}@{digest}")
+
+
+def payload(image, digest):
+    from finalize import DIGEST, require
+    # Hash raw bytes to keep the resolved manifest and fetched layer bound.
+    raw = subprocess.check_output(["oras", "manifest", "fetch", f"{image}@{digest}"])
+    require(digest_of(raw) == digest, "release record manifest digest mismatch")
+    manifest = json.loads(raw)
+    layers = manifest.get("layers", [])
+    require(manifest.get("schemaVersion") == 2 and manifest.get("mediaType") == MANIFEST_TYPE and
+            manifest.get("artifactType") == ARTIFACT_TYPE and len(layers) == 1,
+            "unexpected OCI release record manifest")
+    layer = layers[0]
+    require(layer.get("mediaType") == "application/json" and
+            layer.get("annotations", {}).get("org.opencontainers.image.title") == TITLE and
+            DIGEST.fullmatch(layer.get("digest", "")) and type(layer.get("size")) is int and
+            0 < layer["size"] <= MAX_RECORD, "unexpected OCI release record layer")
+    data = subprocess.check_output(["oras", "blob", "fetch", "--output", "-", f"{image}@{layer['digest']}"])
+    require(len(data) == layer["size"] and digest_of(data) == layer["digest"], "release record layer digest mismatch")
+    return data
+
+
+def read(repo, version, source, trusted_revisions=None):
+    from finalize import REVISION, require, require_main_ancestor
+    image = repository(repo)
+    digest = resolve(image, version)
+    if digest is None:
+        return None
+    # Parse only bounded bytes to find the signer; they are not trusted until
+    # the signature and the independent signer policy both succeed.
+    data = payload(image, digest)
+    record = json.loads(data)
+    require(record.get("version") == version and record.get("sourceRevision") == source and
+            record.get("sourceRef") == "refs/heads/main", "OCI release record identity mismatch")
+    signer = record.get("recordSigner", "")
+    require(isinstance(signer, str) and REVISION.fullmatch(signer), "invalid OCI record signer revision")
+    if trusted_revisions is None:
+        require_main_ancestor("sphr2k/ci", signer)
+    else:
+        require(signer in trusted_revisions, "untrusted OCI record signer revision")
+    signature(image, digest, repo, source, signer)
+    return data
+
+
+def publish(repo, version, source, signer, path):
+    from finalize import command, require, set_alias
+    image = repository(repo)
+    expected = path.read_bytes()
+    require(0 < len(expected) <= MAX_RECORD, "release record is too large")
+    # Generate deterministic manifest bytes before touching the registry. A
+    # retry can finish an already signed stage, but never move a release tag.
+    with tempfile.TemporaryDirectory() as work:
+        root = Path(work)
+        (root / TITLE).write_bytes(expected)
+        layout = root / "layout"
+        exported = root / "manifest.json"
+        subprocess.run(["oras", "push", "--oci-layout", "--artifact-type", ARTIFACT_TYPE,
+                        "--annotation", "org.opencontainers.image.created=1970-01-01T00:00:00Z",
+                        "--export-manifest", str(exported), f"{layout}:record", f"{TITLE}:application/json"],
+                       cwd=root, check=True, stdout=subprocess.DEVNULL)
+        digest = digest_of(exported.read_bytes())
+        current = resolve(image, version)
+        if current is None:
+            stage = "record-" + digest.removeprefix("sha256:")
+            existing = resolve(image, stage)
+            if existing is None:
+                command("oras", "cp", "--from-oci-layout", f"{layout}:record", f"{image}:{stage}", capture=False)
+            require(resolve(image, stage) == digest, "staged OCI release record changed")
+            try:
+                signature(image, digest, repo, source, signer)
+            except subprocess.CalledProcessError:
+                command("cosign", "sign", "--yes", f"{image}@{digest}", capture=False)
+                signature(image, digest, repo, source, signer)
+            set_alias({"repository": image, "digest": digest}, version)
+        else:
+            require(current == digest, "immutable OCI release record tag conflict")
+        require(read(repo, version, source, {signer}) == expected, "published OCI release record changed")

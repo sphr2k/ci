@@ -68,6 +68,22 @@ current run's attested Go source proof. They can then complete independently.
 The finalizer still verifies the full evidence and exact digests before
 publication. Standalone builders run their checks and sign as before.
 
+The coordinated finalizer defaults to publishing verified CLI archives on
+GitHub Releases as well as OCI. Products whose consumers install from OCI can
+opt in to `oci-only`. The finalizer still downloads and checks every CLI
+archive and its evidence, but publishes only the immutable, attested
+`release.json` on GitHub. Its `cliDistribution` field is `oci-only` and the
+`archives` field is omitted. Legacy release records still verify unchanged;
+a reserved release keeps its selected distribution on retry. A separate `oci-record`
+opt-in publishes the same record as a single JSON layer in the signed
+`ghcr.io/<owner>/<product>-release:<version>` artifact. Both product OCI tags
+are checked before the record tag is established. The verifier resolves the
+record tag once, checks the exact manifest and layer digests, and binds its
+Cosign signature to the protected source and reviewed finalizer revision.
+Invalid OCI evidence is fatal; only old releases with no OCI record and no
+record signer marker can use the attested GitHub asset. Keep the GitHub asset
+until consumers have migrated and the OCI release has passed live readback.
+
 Coordinated platform scans may restore an already prepared Grype database
 from the repository's protected-main cache. The key includes the current
 official archive checksum, pinned Grype version and runner platform. Only

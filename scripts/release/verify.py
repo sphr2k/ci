@@ -45,16 +45,19 @@ def load_release_record(repo, version, path, signer_revisions=None):
     finalize.ensure_git_tag(repo, version, source)
     finalize.require_main_ancestor(repo, source)
     finalize.command("gh", "release", "verify", version, "--repo", repo)
-    data = oci_record.read(repo, version, source, signer_revisions)
-    if data is None:
-        finalize.command(
-            "gh", "release", "download", version, "--repo", repo,
-            "--pattern", "release.json", "--dir", str(path.parent),
-        )
-        finalize.command("gh", "release", "verify-asset", version, str(path), "--repo", repo)
-        record = json.loads(path.read_text(encoding="utf-8"))
-        finalize.require("recordSigner" not in record, "required OCI release record is missing")
-    else:
+    # GHCR can return access denied for a repository that does not exist.
+    # Select the format using signed release evidence, never that error.
+    finalize.command(
+        "gh", "release", "download", version, "--repo", repo,
+        "--pattern", "release.json", "--dir", str(path.parent),
+    )
+    finalize.command("gh", "release", "verify-asset", version, str(path), "--repo", repo)
+    expected = path.read_bytes()
+    record = json.loads(expected)
+    if "recordSigner" in record:
+        data = oci_record.read(repo, version, source, signer_revisions)
+        finalize.require(data is not None, "required OCI release record is missing")
+        finalize.require(data == expected, "OCI release record differs from the attested GitHub copy")
         path.write_bytes(data)
         record = json.loads(data)
     return record, source

@@ -1,0 +1,35 @@
+name: Announce published SemVer release
+on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+permissions: {}
+jobs:
+  announce:
+    if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    # Announcements are informational. They never fail or roll back a release.
+    continue-on-error: true
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh gh
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: python3 .ci/scripts/release/announce.py --version "$VERSION"

@@ -24,6 +24,8 @@ Copier template selected by language, with immutable template revision and expli
 
 See [evidence contract](evidence.md). Treat source, input parameters, artifacts and attestations as potentially attacker-controlled until validated. Verify GitHub source repository, commit, protected publication ref, signer repo/workflow and reviewed signer revision, hosted runner and issuer. Scope credentials and avoid arbitrary shell injection. GitHub documents reusable workflows as a route to SLSA Build L3; evaluate isolation and provenance completeness before claiming L3. Public Sigstore transparency metadata is public. Private repos require a separately reviewed supported attestation strategy.
 
+After a release is published, callers may run `release-announce.yml` with the published version. It comments `Released in vX.Y.Z` on every pull request merged in the range since the previous published release and one comment per release on each same-repository issue those pull requests close or reference (`Refs #N`). It uses no labels or milestones, because issue closure remains the acceptance signal. Comments carry a hidden version marker, so reruns do not duplicate them. The job is informational and runs with `continue-on-error`. It needs only `issues: write` and `pull-requests: write` and never touches release state.
+
 Reference implementation is experimental. Stable promotion and full contract conformance are gated by issues and end-to-end positive/negative acceptance, not by existence of YAML.
 
 

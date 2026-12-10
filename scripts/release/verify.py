@@ -44,7 +44,17 @@ def load_release_record(repo, version, path, signer_revisions=None):
     )
     finalize.ensure_git_tag(repo, version, source)
     finalize.require_main_ancestor(repo, source)
-    finalize.command("gh", "release", "verify", version, "--repo", repo)
+    verified = json.loads(finalize.command("gh", "release", "verify", version, "--repo", repo, "--format", "json"))
+    assets = finalize.attested_assets(verified, repo, version, source)
+    if not assets:
+        data = oci_record.read(repo, version, source, signer_revisions)
+        finalize.require(data is not None, "required OCI release record is missing")
+        record = json.loads(data)
+        finalize.require(record.get("recordDistribution") == "oci-only", "expected registry-only release record")
+        path.write_bytes(data)
+        return record, source
+    finalize.require(sum(name == "release.json" for name, _ in assets) == 1,
+                     "missing or duplicate attested GitHub release record")
     # GHCR can return access denied for a repository that does not exist.
     # Select the format using signed release evidence, never that error.
     finalize.command(
@@ -54,6 +64,7 @@ def load_release_record(repo, version, path, signer_revisions=None):
     finalize.command("gh", "release", "verify-asset", version, str(path), "--repo", repo)
     expected = path.read_bytes()
     record = json.loads(expected)
+    finalize.require("recordDistribution" not in record, "unexpected GitHub copy of registry-only record")
     if "recordSigner" in record:
         data = oci_record.read(repo, version, source, signer_revisions)
         finalize.require(data is not None, "required OCI release record is missing")

@@ -11,6 +11,15 @@ from test_finalize import ARCHIVES, CHILDREN, REPO, ROOTS, SHARED, SOURCE, VERSI
 import verify
 
 
+def release_attestation(*names):
+    return json.dumps({"verificationResult": {"statement": {
+        "predicate": {"repository": REPO, "tag": VERSION},
+        "subject": [{"digest": {"sha1": SOURCE}}] + [
+            {"name": name, "digest": {"sha256": "a" * 64}} for name in names
+        ],
+    }}})
+
+
 class ReleaseVerificationTest(unittest.TestCase):
     def test_require_immutable_release_and_trusted_signer(self):
         record = {
@@ -40,7 +49,7 @@ class ReleaseVerificationTest(unittest.TestCase):
                 patch.object(verify.oci_record, "read", return_value=None),
                 patch.object(finalize, "ensure_git_tag"),
                 patch.object(finalize, "require_main_ancestor"),
-                patch.object(finalize, "command"),
+                patch.object(finalize, "command", return_value=release_attestation("release.json")),
                 patch.object(finalize, "alias_exists", return_value=True),
                 patch.object(finalize, "verify_artifacts") as evidence,
             ):
@@ -73,7 +82,7 @@ class ReleaseVerificationTest(unittest.TestCase):
             patch.object(finalize, "github", return_value=release),
             patch.object(finalize, "ensure_git_tag"),
             patch.object(finalize, "require_main_ancestor"),
-            patch.object(finalize, "command") as command,
+            patch.object(finalize, "command", return_value=release_attestation("release.json")) as command,
             patch.object(verify.oci_record, "read", return_value=json.dumps(record).encode()) as read,
         ):
             path = Path(work) / "release.json"
@@ -95,6 +104,33 @@ class ReleaseVerificationTest(unittest.TestCase):
             read.reset_mock()
             self.assertEqual(verify.load_release_record(REPO, VERSION, path, {SHARED}), (record, SOURCE))
             read.assert_not_called()
+
+    def test_asset_free_release_reads_only_verified_oci_bytes(self):
+        release = {"draft": False, "prerelease": False, "immutable": True,
+                   "tag_name": VERSION, "target_commitish": SOURCE}
+        record = {"version": VERSION, "sourceRevision": SOURCE, "recordSigner": SHARED,
+                  "recordDistribution": "oci-only"}
+        data = (json.dumps(record, indent=2) + "\n").encode()
+        with (
+            tempfile.TemporaryDirectory() as work,
+            patch.object(finalize, "github", return_value=release),
+            patch.object(finalize, "ensure_git_tag"),
+            patch.object(finalize, "require_main_ancestor"),
+            patch.object(finalize, "command", return_value=release_attestation()) as command,
+            patch.object(verify.oci_record, "read", return_value=data) as read,
+        ):
+            path = Path(work) / "release.json"
+            self.assertEqual(verify.load_release_record(REPO, VERSION, path, {SHARED}), (record, SOURCE))
+            self.assertEqual(path.read_bytes(), data)
+            command.assert_called_once_with("gh", "release", "verify", VERSION, "--repo", REPO, "--format", "json")
+            read.assert_called_once_with(REPO, VERSION, SOURCE, {SHARED})
+            read.return_value = None
+            with self.assertRaisesRegex(ValueError, "required OCI release record"):
+                verify.load_release_record(REPO, VERSION, path, {SHARED})
+            read.return_value = data
+            command.return_value = release_attestation("unexpected.tar.gz")
+            with self.assertRaisesRegex(ValueError, "missing or duplicate attested"):
+                verify.load_release_record(REPO, VERSION, path, {SHARED})
 
     def test_require_exact_installer_result_when_configured(self):
         record = {"version": VERSION, "sourceRevision": SOURCE, "artifacts": {"cli": {"digest": ROOTS["cli"]}}}

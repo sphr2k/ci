@@ -86,6 +86,12 @@ access to a package that does not exist. Marked records require signed OCI
 content matching the exact attested copy. Keep the GitHub asset
 until consumers have migrated and the OCI release has passed live readback.
 
+After migration, `registry-only-record` publishes no GitHub assets and removes
+the draft reservation record from the published changelog. GitHub still
+attests the repository, tag and Git source; the absence of asset subjects in
+that verified attestation requires the signed OCI record. No download error
+can select the OCI or historical release path.
+
 Coordinated platform scans may restore an already prepared Grype database
 from the repository's protected-main cache. The key includes the current
 official archive checksum, pinned Grype version and runner platform. Only

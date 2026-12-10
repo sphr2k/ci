@@ -80,8 +80,10 @@ opt-in publishes the same record as a single JSON layer in the signed
 are checked before the record tag is established. The verifier resolves the
 record tag once, checks the exact manifest and layer digests, and binds its
 Cosign signature to the protected source and reviewed finalizer revision.
-Invalid OCI evidence is fatal; only old releases with no OCI record and no
-record signer marker can use the attested GitHub asset. Keep the GitHub asset
+During dual publication, select the format from the attested GitHub copy.
+Old records without an OCI signer marker do not query GHCR; GHCR may deny
+access to a package that does not exist. Marked records require signed OCI
+content matching the exact attested copy. Keep the GitHub asset
 until consumers have migrated and the OCI release has passed live readback.
 
 Coordinated platform scans may restore an already prepared Grype database

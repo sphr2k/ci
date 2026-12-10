@@ -77,18 +77,24 @@ class ReleaseVerificationTest(unittest.TestCase):
             patch.object(verify.oci_record, "read", return_value=json.dumps(record).encode()) as read,
         ):
             path = Path(work) / "release.json"
+            path.write_bytes(json.dumps(record).encode())
             self.assertEqual(verify.load_release_record(REPO, VERSION, path, {SHARED}), (record, SOURCE))
             self.assertEqual(json.loads(path.read_bytes()), record)
-            self.assertEqual(command.call_count, 1)
+            self.assertEqual(command.call_count, 3)
             read.side_effect = ValueError("bad signature")
             command.reset_mock()
             with self.assertRaisesRegex(ValueError, "bad signature"):
                 verify.load_release_record(REPO, VERSION, path, {SHARED})
-            self.assertEqual(command.call_count, 1)
+            self.assertEqual(command.call_count, 3)
             read.side_effect = None
             read.return_value = None
             with self.assertRaisesRegex(ValueError, "required OCI release record"):
                 verify.load_release_record(REPO, VERSION, path, {SHARED})
+            record.pop("recordSigner")
+            path.write_bytes(json.dumps(record).encode())
+            read.reset_mock()
+            self.assertEqual(verify.load_release_record(REPO, VERSION, path, {SHARED}), (record, SOURCE))
+            read.assert_not_called()
 
     def test_require_exact_installer_result_when_configured(self):
         record = {"version": VERSION, "sourceRevision": SOURCE, "artifacts": {"cli": {"digest": ROOTS["cli"]}}}

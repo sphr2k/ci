@@ -37,7 +37,7 @@ class ReleaseTest(unittest.TestCase):
         self.artifacts.mkdir()
         self.args = argparse.Namespace(version=VERSION, binary="operator", shared_revision=SHARED,
                                        release_id="", previous_version="", breaking="false", notes="", cli_qualification="archives",
-                                       oci_only=False, oci_record=False,
+                                       oci_only=False, oci_record=False, registry_only_record=False,
                                        cli_image=finalize.artifact_repository(REPO, "cli"), cli_digest=ROOTS["cli"],
                                        runtime_image=finalize.artifact_repository(REPO, "runtime"), runtime_digest=ROOTS["runtime"])
 
@@ -51,6 +51,7 @@ class ReleaseTest(unittest.TestCase):
         else:
             self.assertEqual(endpoint, f"repos/{REPO}/releases/27")
             self.assertEqual(operation, "PATCH")
+            self.release.update(value)
             self.release.update(draft=False, immutable=True)
             self.writes.append("published")
         return self.release
@@ -223,6 +224,25 @@ class ReleaseTest(unittest.TestCase):
         ):
             self.execute()
         self.assertEqual(self.writes[-3:], ["oci-record", "published", "verified"])
+
+    def test_registry_only_publication_leaves_no_github_assets_or_draft_record(self):
+        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
+        staged = []
+
+        def publish(repo, version, source, signer, path):
+            self.assertTrue(self.release["draft"])
+            self.assertIn(finalize.RECORD_MARKER, self.release["body"])
+            staged.append(path.read_bytes())
+
+        with (
+            patch.object(finalize.oci_record, "publish", side_effect=publish),
+            patch.object(finalize.oci_record, "read", side_effect=lambda *args: staged[-1]),
+        ):
+            self.execute()
+        self.assertEqual(list(self.artifacts.iterdir()), [])
+        self.assertNotIn(finalize.RECORD_MARKER, self.release["body"])
+        self.assertIn(f"{finalize.oci_record.repository(REPO)}:{VERSION}", self.release["body"])
+        self.assertEqual(json.loads(staged[0])["recordDistribution"], "oci-only")
 
     def test_unknown_registry_error_never_means_missing_tag(self):
         artifact = {"repository": finalize.artifact_repository(REPO, "cli"), "digest": ROOTS["cli"]}

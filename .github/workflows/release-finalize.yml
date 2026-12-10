@@ -2,6 +2,10 @@ name: Finalize verified SemVer release
 on:
   workflow_call:
     inputs:
+      registry-only-record:
+        description: Omit all GitHub release assets when publishing the OCI record
+        type: boolean
+        default: false
       oci-record:
         description: Publish a signed coordinated release record to OCI in addition to release.json
         type: boolean
@@ -89,6 +93,7 @@ jobs:
           PREVIOUS_VERSION: ${{ inputs.previous-version }}
           BREAKING: ${{ inputs.breaking }}
           NOTES: ${{ inputs.notes }}
+          REGISTRY_ONLY_RECORD: ${{ inputs.registry-only-record }}
           OCI_RECORD: ${{ inputs.oci-record }}
           OCI_ONLY: ${{ inputs.oci-only }}
           CLI_QUALIFICATION: ${{ inputs.native-cli-smoke && 'native' || 'archives' }}
@@ -98,6 +103,7 @@ jobs:
           RUNTIME_DIGEST: ${{ inputs.runtime-digest }}
         run: |
           args=()
+          if [[ "$REGISTRY_ONLY_RECORD" == true ]]; then args+=(--registry-only-record); fi
           if [[ "$OCI_RECORD" == true ]]; then args+=(--oci-record); fi
           if [[ "$OCI_ONLY" == true ]]; then args+=(--oci-only); fi
           python3 .ci/scripts/release/finalize.py --shared-revision "$SHARED_REVISION" --version "$VERSION" \

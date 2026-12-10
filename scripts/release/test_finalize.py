@@ -37,7 +37,7 @@ class ReleaseTest(unittest.TestCase):
         self.artifacts.mkdir()
         self.args = argparse.Namespace(version=VERSION, binary="operator", shared_revision=SHARED,
                                        release_id="", previous_version="", breaking="false", notes="", cli_qualification="archives",
-                                       oci_only=False,
+                                       oci_only=False, oci_record=False,
                                        cli_image=finalize.artifact_repository(REPO, "cli"), cli_digest=ROOTS["cli"],
                                        runtime_image=finalize.artifact_repository(REPO, "runtime"), runtime_digest=ROOTS["runtime"])
 
@@ -208,6 +208,21 @@ class ReleaseTest(unittest.TestCase):
         record["archives"] = ARCHIVES
         with self.assertRaisesRegex(ValueError, "must not list"):
             finalize.validate_record(record, REPO, VERSION, SOURCE, {SHARED}, "operator")
+
+    def test_oci_record_is_published_before_github_release(self):
+        self.args.oci_only = self.args.oci_record = True
+        def publish(repo, version, source, signer, path):
+            self.assertEqual((repo, version, source, signer), (REPO, VERSION, SOURCE, SHARED))
+            self.assertTrue(self.release["draft"])
+            self.assertEqual(self.writes[-2:], [ROOTS["cli"], ROOTS["runtime"]])
+            self.writes.append("oci-record")
+            self.assertEqual(json.loads(path.read_bytes())["recordSigner"], SHARED)
+        with (
+            patch.object(finalize.oci_record, "publish", side_effect=publish),
+            patch.object(finalize.oci_record, "read", side_effect=lambda *args: (self.artifacts / "release.json").read_bytes()),
+        ):
+            self.execute()
+        self.assertEqual(self.writes[-3:], ["oci-record", "published", "verified"])
 
     def test_unknown_registry_error_never_means_missing_tag(self):
         artifact = {"repository": finalize.artifact_repository(REPO, "cli"), "digest": ROOTS["cli"]}

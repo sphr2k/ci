@@ -9,6 +9,7 @@ import sys
 import tempfile
 
 import finalize
+import oci_record
 
 
 INSTALLER_PREDICATE = "https://sphr2k.github.io/ci/installer-result/v1"
@@ -31,7 +32,8 @@ def verify_installer(repo, workflow, path, record):
     ), "missing matching installer qualification")
 
 
-def verify(repo, version, binary, signer_revisions, directory, installer_workflow=None):
+def load_release_record(repo, version, path, signer_revisions=None):
+    """Return the authenticated record and protected source without loading binaries."""
     release = finalize.github(f"repos/{repo}/releases/tags/{version}")
     source = release["target_commitish"]
     finalize.require(
@@ -43,19 +45,34 @@ def verify(repo, version, binary, signer_revisions, directory, installer_workflo
     finalize.ensure_git_tag(repo, version, source)
     finalize.require_main_ancestor(repo, source)
     finalize.command("gh", "release", "verify", version, "--repo", repo)
-    finalize.command(
-        "gh", "release", "download", version, "--repo", repo,
-        "--pattern", "release.json", "--dir", str(directory),
-    )
-    path = directory / "release.json"
-    finalize.command("gh", "release", "verify-asset", version, str(path), "--repo", repo)
-    record = json.loads(path.read_text(encoding="utf-8"))
+    data = oci_record.read(repo, version, source, signer_revisions)
+    if data is None:
+        finalize.command(
+            "gh", "release", "download", version, "--repo", repo,
+            "--pattern", "release.json", "--dir", str(path.parent),
+        )
+        finalize.command("gh", "release", "verify-asset", version, str(path), "--repo", repo)
+        record = json.loads(path.read_text(encoding="utf-8"))
+        finalize.require("recordSigner" not in record, "required OCI release record is missing")
+    else:
+        path.write_bytes(data)
+        record = json.loads(data)
+    return record, source
+
+
+def validate_record(repo, version, binary, signer_revisions, record, source):
     if signer_revisions is None:
         signer_revisions = {record["artifacts"][kind]["signer"]["revision"] for kind in finalize.WORKFLOWS}
         for revision in signer_revisions:
             finalize.require(finalize.REVISION.fullmatch(revision), "invalid Shared CI signer revision")
             finalize.require_main_ancestor("sphr2k/ci", revision)
     finalize.validate_record(record, repo, version, source, signer_revisions, binary)
+
+
+def verify(repo, version, binary, signer_revisions, directory, installer_workflow=None):
+    path = directory / "release.json"
+    record, source = load_release_record(repo, version, path, signer_revisions)
+    validate_record(repo, version, binary, signer_revisions, record, source)
     if installer_workflow:
         verify_installer(repo, installer_workflow, path, record)
     for artifact in record["artifacts"].values():
@@ -73,20 +90,30 @@ def main():
     signers.add_argument("--signer-revision", action="append")
     signers.add_argument("--protected-shared-ci-main", action="store_true",
                          help="Require signers from protected main in sphr2k/ci")
+    parser.add_argument("--record-only", action="store_true", help="read authenticated release metadata without verifying the binary indices")
+    parser.add_argument("--record-output", type=Path, help="write the exact authenticated JSON bytes")
     parser.add_argument("--installer-workflow", help="Require a passing installer attestation from this source workflow")
     args = parser.parse_args()
     finalize.require(re.fullmatch(r"[\w.-]+/[\w.-]+", args.repository) and
                      finalize.VERSION.fullmatch(args.version) and finalize.BINARY.fullmatch(args.binary) and
                      all(finalize.REVISION.fullmatch(revision) for revision in (args.signer_revision or [])),
                      "invalid caller-supplied release policy")
+    finalize.require(not (args.record_only and args.installer_workflow),
+                     "record-only does not check installer qualification")
     if args.installer_workflow:
         finalize.require(re.fullmatch(
             re.escape(args.repository) + r"/\.github/workflows/[\w.-]+\.ya?ml", args.installer_workflow,
         ), "installer workflow must belong to the release source repository")
     with tempfile.TemporaryDirectory() as work:
         policy = None if args.protected_shared_ci_main else set(args.signer_revision)
-        record = verify(args.repository, args.version, args.binary, policy, Path(work),
-                        args.installer_workflow)
+        if args.record_only:
+            record, source = load_release_record(args.repository, args.version, Path(work) / "release.json", policy)
+            validate_record(args.repository, args.version, args.binary, policy, record, source)
+        else:
+            record = verify(args.repository, args.version, args.binary, policy, Path(work), args.installer_workflow)
+        if args.record_output:
+            with args.record_output.open("xb") as output:
+                output.write((Path(work) / "release.json").read_bytes())
     print(json.dumps(record, separators=(",", ":")))
 
 

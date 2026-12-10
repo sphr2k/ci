@@ -329,11 +329,21 @@ def finalize(args, directory):
             REVISION.fullmatch(args.shared_revision) and os.environ["GITHUB_REF"] == "refs/heads/main" and
             os.environ["GITHUB_REF_PROTECTED"] == "true", "invalid release publication context")
     release = None
+    recovered_record = None
     if args.release_id:
         release = request_release(repo, args.release_id)
         require(release["tag_name"] == version and not release["prerelease"], "unexpected release reservation")
-        record = draft_record(release)
         source = release["target_commitish"]
+        require(isinstance(source, str) and REVISION.fullmatch(source), "invalid reserved release source")
+        if release["draft"] or RECORD_MARKER in (release.get("body") or ""):
+            record = draft_record(release)
+        else:
+            require(release["immutable"] is True and release["assets"] == [],
+                    "published reservation without a record must be immutable and asset-free")
+            recovered_record = oci_record.read(repo, version, source, {args.shared_revision})
+            require(recovered_record is not None, "published reservation has no signed OCI record")
+            record = json.loads(recovered_record)
+            require(record.get("recordDistribution") == "oci-only", "expected registry-only reservation")
         validate_record(record, repo, version, source, {args.shared_revision}, binary)
     else:
         source = current_source
@@ -375,7 +385,7 @@ def finalize(args, directory):
             alias_exists(artifact, version)
         verify_artifacts(repo, record, cli_archives=archive_directory)
     require_main_ancestor(repo, source, require_tip=release is None)
-    expected_record = record_text(record).encode("utf-8")
+    expected_record = recovered_record if recovered_record is not None else record_text(record).encode("utf-8")
     if not registry_only:
         (directory / "release.json").write_bytes(expected_record)
     if not release:

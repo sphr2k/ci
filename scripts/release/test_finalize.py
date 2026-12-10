@@ -46,7 +46,7 @@ class ReleaseTest(unittest.TestCase):
         if operation == "POST":
             self.assertEqual(endpoint, f"repos/{REPO}/releases")
             self.assertIsNone(self.release)
-            self.release = {**value, "id": 27}
+            self.release = {**value, "id": 27, "assets": []}
             self.writes.append("draft")
         else:
             self.assertEqual(endpoint, f"repos/{REPO}/releases/27")
@@ -243,6 +243,34 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn(finalize.RECORD_MARKER, self.release["body"])
         self.assertIn(f"{finalize.oci_record.repository(REPO)}:{VERSION}", self.release["body"])
         self.assertEqual(json.loads(staged[0])["recordDistribution"], "oci-only")
+
+    def test_registry_only_readback_failure_resumes_published_reservation(self):
+        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
+        staged = []
+
+        def publish(repo, version, source, signer, path):
+            staged.append(path.read_bytes())
+
+        with (
+            patch.object(finalize.oci_record, "publish", side_effect=publish) as publisher,
+            patch.object(finalize.oci_record, "read", return_value=None) as read,
+        ):
+            with self.assertRaisesRegex(ValueError, "OCI record differs"):
+                self.execute()
+            self.assertFalse(self.release["draft"])
+            self.assertNotIn(finalize.RECORD_MARKER, self.release["body"])
+            self.assertFalse(Path(self.values["GITHUB_OUTPUT"]).exists())
+            self.args.release_id = "27"
+            self.args.registry_only_record = False
+            with self.assertRaisesRegex(ValueError, "no signed OCI record"):
+                self.execute()
+            read.return_value = staged[0]
+            self.execute()
+            self.assertEqual(publisher.call_count, 1)
+            self.assertEqual(self.writes.count("published"), 1)
+            self.assertEqual(list(self.artifacts.iterdir()), [])
+            self.assertEqual(Path(self.values["GITHUB_OUTPUT"]).read_text(),
+                             f"version={VERSION}\nsource-revision={SOURCE}\n")
 
     def test_unknown_registry_error_never_means_missing_tag(self):
         artifact = {"repository": finalize.artifact_repository(REPO, "cli"), "digest": ROOTS["cli"]}

@@ -128,6 +128,11 @@ def validate_record(record, repo, version, source, signer_revisions, binary):
                 tuple(sorted(artifact["platforms"])) == PLATFORMS[kind] and
                 all(DIGEST.fullmatch(child) for child in artifact["platforms"].values()),
                 f"invalid or untrusted {kind} descriptor")
+    distribution = record.get("cliDistribution", "github-and-oci")
+    require(distribution in ("github-and-oci", "oci-only"), "unknown CLI distribution")
+    if distribution == "oci-only":
+        require("archives" not in record, "OCI-only release must not list GitHub binary archives")
+        return
     expected = {f"{binary}_{platform.replace('/', '_')}.tar.gz" for platform in PLATFORMS["cli"]}
     require(set(record["archives"]) == expected and
             all(DIGEST.fullmatch(value) for value in record["archives"].values()),
@@ -336,15 +341,22 @@ def finalize(args, directory):
         }
     require(REVISION.fullmatch(source), "invalid release source commit")
     require_main_ancestor(repo, source)
-    archives = fetch_archives(record, binary, directory)
-    if release:
-        require(archives == record["archives"], "verified OCI no longer matches the reserved archives")
-    else:
-        record["archives"] = archives
-    validate_record(record, repo, version, source, {args.shared_revision}, binary)
-    for artifact in record["artifacts"].values():
-        alias_exists(artifact, version)
-    verify_artifacts(repo, record, cli_archives=directory)
+    # The reservation, not the current caller's inputs, chooses the retry format.
+    if release is None and args.oci_only:
+        record["cliDistribution"] = "oci-only"
+    oci_only = record.get("cliDistribution") == "oci-only"
+    with tempfile.TemporaryDirectory() as work:
+        archive_directory = Path(work) if oci_only else directory
+        archives = fetch_archives(record, binary, archive_directory)
+        if not oci_only:
+            if release:
+                require(archives == record["archives"], "verified OCI no longer matches the reserved archives")
+            else:
+                record["archives"] = archives
+        validate_record(record, repo, version, source, {args.shared_revision}, binary)
+        for artifact in record["artifacts"].values():
+            alias_exists(artifact, version)
+        verify_artifacts(repo, record, cli_archives=archive_directory)
     require_main_ancestor(repo, source, require_tip=release is None)
     (directory / "release.json").write_text(record_text(record), encoding="utf-8")
     if not release:
@@ -383,6 +395,7 @@ def main():
     for name in ("release-id", "previous-version", "cli-image", "cli-digest", "runtime-image", "runtime-digest", "notes"):
         parser.add_argument(f"--{name}", default="")
     parser.add_argument("--cli-qualification", choices=("native", "archives"), default="native")
+    parser.add_argument("--oci-only", action="store_true", help="publish no GitHub CLI archives")
     parser.add_argument("--breaking", choices=("true", "false"), default="false")
     with tempfile.TemporaryDirectory() as workdir:
         finalize(parser.parse_args(), Path(workdir))

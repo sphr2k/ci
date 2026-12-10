@@ -2,6 +2,10 @@ name: Finalize verified SemVer release
 on:
   workflow_call:
     inputs:
+      oci-only:
+        description: Publish only release.json on GitHub; keep CLI payloads in OCI
+        type: boolean
+        default: false
       native-cli-smoke:
         type: boolean
         default: true
@@ -80,13 +84,16 @@ jobs:
           PREVIOUS_VERSION: ${{ inputs.previous-version }}
           BREAKING: ${{ inputs.breaking }}
           NOTES: ${{ inputs.notes }}
+          OCI_ONLY: ${{ inputs.oci-only }}
           CLI_QUALIFICATION: ${{ inputs.native-cli-smoke && 'native' || 'archives' }}
           CLI_IMAGE: ${{ inputs.cli-image }}
           CLI_DIGEST: ${{ inputs.cli-digest }}
           RUNTIME_IMAGE: ${{ inputs.runtime-image }}
           RUNTIME_DIGEST: ${{ inputs.runtime-digest }}
         run: |
+          args=()
+          if [[ "$OCI_ONLY" == true ]]; then args+=(--oci-only); fi
           python3 .ci/scripts/release/finalize.py --shared-revision "$SHARED_REVISION" --version "$VERSION" \
             --binary "$BINARY" --release-id "$RELEASE_ID" --previous-version "$PREVIOUS_VERSION" \
             --breaking "${BREAKING:-false}" --notes "$NOTES" --cli-image "$CLI_IMAGE" --cli-digest "$CLI_DIGEST" \
-            --cli-qualification "$CLI_QUALIFICATION" --runtime-image "$RUNTIME_IMAGE" --runtime-digest "$RUNTIME_DIGEST"
+            --cli-qualification "$CLI_QUALIFICATION" --runtime-image "$RUNTIME_IMAGE" --runtime-digest "$RUNTIME_DIGEST" "${args[@]}"

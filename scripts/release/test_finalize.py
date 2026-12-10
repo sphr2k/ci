@@ -37,6 +37,7 @@ class ReleaseTest(unittest.TestCase):
         self.artifacts.mkdir()
         self.args = argparse.Namespace(version=VERSION, binary="operator", shared_revision=SHARED,
                                        release_id="", previous_version="", breaking="false", notes="", cli_qualification="archives",
+                                       oci_only=False,
                                        cli_image=finalize.artifact_repository(REPO, "cli"), cli_digest=ROOTS["cli"],
                                        runtime_image=finalize.artifact_repository(REPO, "runtime"), runtime_digest=ROOTS["runtime"])
 
@@ -60,6 +61,11 @@ class ReleaseTest(unittest.TestCase):
             raise RuntimeError("synthetic registry error after CLI alias")
         self.writes.append(artifact["digest"])
 
+    def fetch(self, record, binary, directory):
+        for name in (*ARCHIVES, "checksums.txt"):
+            (directory / name).write_text("synthetic")
+        return ARCHIVES
+
     def execute(self, failed_evidence=False, conflict=False):
         with (
             patch.dict(finalize.os.environ, self.values),
@@ -67,7 +73,7 @@ class ReleaseTest(unittest.TestCase):
             patch.object(finalize, "load_index", side_effect=lambda *args: CHILDREN[args[2]]),
             patch.object(finalize, "request_release", side_effect=lambda *args: self.release),
             patch.object(finalize, "require_main_ancestor"),
-            patch.object(finalize, "fetch_archives", return_value=ARCHIVES),
+            patch.object(finalize, "fetch_archives", side_effect=self.fetch),
             patch.object(finalize, "alias_exists", side_effect=ValueError("alias conflict") if conflict else None,
                          return_value=True),
             patch.object(finalize, "verify_artifacts", side_effect=ValueError("missing evidence") if failed_evidence else None),
@@ -184,6 +190,24 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.writes.count("draft"), 1)
         self.assertEqual(Path(self.values["GITHUB_OUTPUT"]).read_text(),
                          f"version={VERSION}\nsource-revision={SOURCE}\n")
+
+    def test_oci_only_publication_retains_verification_and_resumes_reserved_format(self):
+        self.args.oci_only = True
+        self.fail_alias = True
+        with self.assertRaisesRegex(RuntimeError, "synthetic registry error"):
+            self.execute()
+        self.assertEqual({p.name for p in self.artifacts.iterdir()}, {"release.json"})
+        self.args.release_id = "27"
+        self.args.oci_only = False
+        self.fail_alias = False
+        self.execute()
+        self.assertEqual({p.name for p in self.artifacts.iterdir()}, {"release.json"})
+        record = json.loads((self.artifacts / "release.json").read_text())
+        self.assertEqual(record["cliDistribution"], "oci-only")
+        self.assertNotIn("archives", record)
+        record["archives"] = ARCHIVES
+        with self.assertRaisesRegex(ValueError, "must not list"):
+            finalize.validate_record(record, REPO, VERSION, SOURCE, {SHARED}, "operator")
 
     def test_unknown_registry_error_never_means_missing_tag(self):
         artifact = {"repository": finalize.artifact_repository(REPO, "cli"), "digest": ROOTS["cli"]}

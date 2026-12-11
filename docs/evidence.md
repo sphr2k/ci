@@ -22,6 +22,14 @@ The reference workflow is not a production release contract implementation until
 
 OCI verification reads Sigstore v0.3 bundles once per immutable subject through registry referrer discovery. It checks the raw manifest and bundle-layer digests and verifies each required predicate with GitHub CLI against the same manifest and one fresh set of Sigstore trust roots. The finalizer checks GitHub's CLI archive provenance against the same digest-verified bytes it will upload as release assets.
 
+## Sigstore instance fallback
+
+Signing uses public Sigstore (Fulcio, Rekor) first. Public Rekor can fail for hours, so after three failed attempts the last attempt signs with GitHub's Sigstore instance: Fulcio at `fulcio.githubapp.com` and an RFC 3161 timestamp authority at `timestamp.githubapp.com`, without a transparency log. GitHub attestations use the `private-signing: true` input of the pinned `actions/attest` (undocumented; the runner warns about an unexpected input). Cosign signatures use `scripts/cosign-keyless.sh` with `scripts/sigstore/github-signing-config.json` and GitHub's trusted root from `gh attestation trusted-root`; it emits a workflow warning when it falls back.
+
+Verification accepts either instance with the same identity policy. `gh attestation verify` selects the policy from the certificate issuer: public bundles need a Rekor entry, GitHub bundles need a signed timestamp from GitHub's timestamp authority. `scripts/cosign-keyless.sh verify` tries public Sigstore first and then GitHub's trusted root with `--use-signed-timestamps --insecure-ignore-tlog=true --insecure-ignore-sct=true`; GitHub's trusted root has no transparency or CT log. Evidence signed by GitHub's instance has no public log entry. Nobody outside GitHub can monitor it or prove when it existed independently of GitHub's timestamp authority.
+
+Kairos release and approval attestations stay public-only: Kairos hosts verify them with `cosign verify-attestation` and the public trusted root. Other verifiers that call Cosign directly need GitHub's trusted root before they accept fallback signatures.
+
 ## Kairos deployment approval v1
 
 The Kairos build attests the exact published Bake candidate digest with GitHub build provenance. An owner-dispatched approval workflow verifies that provenance, then attaches a separate in-toto attestation to the same digest. The predicate type is `https://github.com/sphr2k/ci/blob/main/docs/evidence.md#kairos-deployment-approval-v1`. Its `channel` is `standalone`, `approvalRun` is the approving GitHub Actions run URL, and `sequence` is that workflow's run number. The workflow leaves candidate tags in place.

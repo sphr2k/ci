@@ -311,7 +311,7 @@ jobs:
         with:
           install: false
           cache: false
-      - run: .ci/scripts/install-tools.sh oras syft grype cosign
+      - run: .ci/scripts/install-tools.sh oras syft grype cosign gh
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
@@ -350,7 +350,7 @@ jobs:
         with:
           install: false
           cache: false
-      - run: .ci/scripts/install-tools.sh oras cosign
+      - run: .ci/scripts/install-tools.sh oras cosign gh
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io

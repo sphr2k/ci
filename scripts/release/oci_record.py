@@ -12,6 +12,8 @@ TITLE = "release.json"
 SIGNER = "sphr2k/ci/.github/workflows/release-finalize.yml"
 ISSUER = "https://token.actions.githubusercontent.com"
 MAX_RECORD = 256 * 1024
+# Public Sigstore first, GitHub's Sigstore instance as the outage fallback.
+KEYLESS = Path(__file__).resolve().parent.parent / "cosign-keyless.sh"
 
 
 def repository(repo):
@@ -37,11 +39,11 @@ def resolve(image, tag):
 
 def signature(image, digest, repo, source, signer_revision):
     from finalize import command
-    command("cosign", "verify", "--certificate-oidc-issuer", ISSUER,
+    command(str(KEYLESS), "verify", f"{image}@{digest}", "--certificate-oidc-issuer", ISSUER,
             "--certificate-identity", f"https://github.com/{SIGNER}@{signer_revision}",
             "--certificate-github-workflow-repository", repo,
             "--certificate-github-workflow-ref", "refs/heads/main",
-            "--certificate-github-workflow-sha", source, f"{image}@{digest}")
+            "--certificate-github-workflow-sha", source)
 
 
 def payload(image, digest):
@@ -113,7 +115,7 @@ def publish(repo, version, source, signer, path):
             try:
                 signature(image, digest, repo, source, signer)
             except subprocess.CalledProcessError:
-                command("cosign", "sign", "--yes", f"{image}@{digest}", capture=False)
+                command(str(KEYLESS), "sign", f"{image}@{digest}", capture=False)
                 signature(image, digest, repo, source, signer)
             set_alias({"repository": image, "digest": digest}, version)
         else:

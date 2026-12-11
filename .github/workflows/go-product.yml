@@ -206,7 +206,7 @@ jobs:
           value="$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$DIRECTORY"
           printf '%s\n' "$value" > "$RUNNER_TEMP/go-source-check.txt"
           printf 'value=%s\n' "$value" >> "$GITHUB_OUTPUT"
-      - # The transparency log fails intermittently; retry before failing the job.
+      - # Public Rekor fails intermittently; retry, then fall back to GitHub's Sigstore instance.
         id: attest-1-1
         if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private && inputs.version != ''
         continue-on-error: true
@@ -229,6 +229,8 @@ jobs:
         if: (github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private && inputs.version != '') && steps.attest-1-3.outcome == 'failure'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
+          # Last attempt: GitHub's Sigstore instance (no Rekor), see docs/evidence.md.
+          private-signing: true
           subject-path: ${{ runner.temp }}/go-source-check.txt
       - if: inputs.reuse-source-checks && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -252,7 +254,7 @@ jobs:
               commit=os.environ['GITHUB_SHA'], run=os.environ['GITHUB_RUN_ID'], attempt=os.environ['GITHUB_RUN_ATTEMPT'])
           Path(os.environ['RUNNER_TEMP'], 'source-proof.json').write_text(json.dumps(proof, sort_keys=True) + '\n')
           PYPROOF
-      - # The transparency log fails intermittently; retry before failing the job.
+      - # Public Rekor fails intermittently; retry, then fall back to GitHub's Sigstore instance.
         id: attest-2-1
         if: inputs.reuse-source-checks && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
         continue-on-error: true
@@ -275,6 +277,8 @@ jobs:
         if: (inputs.reuse-source-checks && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner) && steps.attest-2-3.outcome == 'failure'
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:
+          # Last attempt: GitHub's Sigstore instance (no Rekor), see docs/evidence.md.
+          private-signing: true
           subject-path: ${{ runner.temp }}/source-proof.json
       - if: inputs.reuse-source-checks && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

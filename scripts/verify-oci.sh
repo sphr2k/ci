@@ -18,7 +18,7 @@ verify_subject() (
   cd "$(mktemp -d "$work/subject.XXXXXXXX")"
   # Cosign writes TUF metadata. Concurrent subjects must not share that store.
   export TUF_ROOT="$PWD/tuf"
-  cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "https://github.com/$workflow" "$image@$subject" >/dev/null
+  SIGSTORE_TRUSTED_ROOTS="$work/trusted_root.jsonl" "$base/cosign-keyless.sh" verify "$image@$subject" --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "https://github.com/$workflow" >/dev/null
   if [[ "$platform" == index ]]; then
     cp "$work/index.json" manifest.json
   else

@@ -39,7 +39,7 @@ runs:
         WORKFLOW: ${{ inputs.workflow }}
         PREPARED_GRYPE: ${{ steps.grype.outputs.verified }}
       run: '"$GITHUB_ACTION_PATH/../../scripts/prepare-evidence.sh" "$KIND" "$IMAGE" "$ROOT" "$SUBJECT" "$PLATFORM" "$WORKFLOW"'
-    - # The transparency log fails intermittently; retry before failing the job.
+    - # Public Rekor fails intermittently; retry, then fall back to GitHub's Sigstore instance.
       id: attest-1-1
       continue-on-error: true
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
@@ -70,11 +70,13 @@ runs:
       if: steps.attest-1-3.outcome == 'failure'
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
+        # Last attempt: GitHub's Sigstore instance (no Rekor), see docs/evidence.md.
+        private-signing: true
         subject-name: ${{ inputs.image }}
         subject-digest: ${{ inputs.subject }}
         push-to-registry: true
         create-storage-record: false
-    - # The transparency log fails intermittently; retry before failing the job.
+    - # Public Rekor fails intermittently; retry, then fall back to GitHub's Sigstore instance.
       id: attest-2-1
       continue-on-error: true
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
@@ -108,12 +110,14 @@ runs:
       if: steps.attest-2-3.outcome == 'failure'
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
+        # Last attempt: GitHub's Sigstore instance (no Rekor), see docs/evidence.md.
+        private-signing: true
         subject-name: ${{ inputs.image }}
         subject-digest: ${{ inputs.subject }}
         sbom-path: evidence/sbom.json
         push-to-registry: true
         create-storage-record: false
-    - # The transparency log fails intermittently; retry before failing the job.
+    - # Public Rekor fails intermittently; retry, then fall back to GitHub's Sigstore instance.
       id: attest-3-1
       continue-on-error: true
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
@@ -150,13 +154,15 @@ runs:
       if: steps.attest-3-3.outcome == 'failure'
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
+        # Last attempt: GitHub's Sigstore instance (no Rekor), see docs/evidence.md.
+        private-signing: true
         subject-name: ${{ inputs.image }}
         subject-digest: ${{ inputs.subject }}
         predicate-type: https://in-toto.io/attestation/test-result/v0.1
         predicate-path: evidence/test.json
         push-to-registry: true
         create-storage-record: false
-    - # The transparency log fails intermittently; retry before failing the job.
+    - # Public Rekor fails intermittently; retry, then fall back to GitHub's Sigstore instance.
       id: attest-4-1
       if: inputs.platform != 'index'
       continue-on-error: true
@@ -194,13 +200,15 @@ runs:
       if: (inputs.platform != 'index') && steps.attest-4-3.outcome == 'failure'
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
+        # Last attempt: GitHub's Sigstore instance (no Rekor), see docs/evidence.md.
+        private-signing: true
         subject-name: ${{ inputs.image }}
         subject-digest: ${{ inputs.subject }}
         predicate-type: https://sphr2k.github.io/ci/vulnerability-result/v1
         predicate-path: evidence/vulnerability.json
         push-to-registry: true
         create-storage-record: false
-    - # The transparency log fails intermittently; retry before failing the job.
+    - # Public Rekor fails intermittently; retry, then fall back to GitHub's Sigstore instance.
       id: attest-5-1
       if: inputs.kind == 'cli' && inputs.platform != 'index'
       continue-on-error: true
@@ -223,16 +231,13 @@ runs:
       if: (inputs.kind == 'cli' && inputs.platform != 'index') && steps.attest-5-3.outcome == 'failure'
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
+        # Last attempt: GitHub's Sigstore instance (no Rekor), see docs/evidence.md.
+        private-signing: true
         subject-path: ${{ steps.prepare.outputs.archive }}
     - shell: bash
       env:
         IMAGE: ${{ inputs.image }}
         SUBJECT: ${{ inputs.subject }}
-      run: |
-        # The transparency log fails intermittently; retry before failing the job.
-        for attempt in 1 2 3 4; do
-          cosign sign --yes "$IMAGE@$SUBJECT" && exit 0
-          sleep $((attempt * 15))
-        done
-        exit 1
+      # Public Rekor fails intermittently; the script retries, then falls back to GitHub's Sigstore instance.
+      run: '"$GITHUB_ACTION_PATH/../../scripts/cosign-keyless.sh" sign "$IMAGE@$SUBJECT"'
 

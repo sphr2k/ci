@@ -39,20 +39,84 @@ runs:
         WORKFLOW: ${{ inputs.workflow }}
         PREPARED_GRYPE: ${{ steps.grype.outputs.verified }}
       run: '"$GITHUB_ACTION_PATH/../../scripts/prepare-evidence.sh" "$KIND" "$IMAGE" "$ROOT" "$SUBJECT" "$PLATFORM" "$WORKFLOW"'
-    - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+    - # The transparency log fails intermittently; retry before failing the job.
+      id: attest-1-1
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
         subject-name: ${{ inputs.image }}
         subject-digest: ${{ inputs.subject }}
         push-to-registry: true
         create-storage-record: false
-    - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+    - id: attest-1-2
+      if: steps.attest-1-1.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        push-to-registry: true
+        create-storage-record: false
+    - id: attest-1-3
+      if: steps.attest-1-2.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        push-to-registry: true
+        create-storage-record: false
+    - id: attest-1-4
+      if: steps.attest-1-3.outcome == 'failure'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        push-to-registry: true
+        create-storage-record: false
+    - # The transparency log fails intermittently; retry before failing the job.
+      id: attest-2-1
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
         subject-name: ${{ inputs.image }}
         subject-digest: ${{ inputs.subject }}
         sbom-path: evidence/sbom.json
         push-to-registry: true
         create-storage-record: false
-    - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+    - id: attest-2-2
+      if: steps.attest-2-1.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        sbom-path: evidence/sbom.json
+        push-to-registry: true
+        create-storage-record: false
+    - id: attest-2-3
+      if: steps.attest-2-2.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        sbom-path: evidence/sbom.json
+        push-to-registry: true
+        create-storage-record: false
+    - id: attest-2-4
+      if: steps.attest-2-3.outcome == 'failure'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        sbom-path: evidence/sbom.json
+        push-to-registry: true
+        create-storage-record: false
+    - # The transparency log fails intermittently; retry before failing the job.
+      id: attest-3-1
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
         subject-name: ${{ inputs.image }}
         subject-digest: ${{ inputs.subject }}
@@ -60,7 +124,42 @@ runs:
         predicate-path: evidence/test.json
         push-to-registry: true
         create-storage-record: false
-    - if: inputs.platform != 'index'
+    - id: attest-3-2
+      if: steps.attest-3-1.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        predicate-type: https://in-toto.io/attestation/test-result/v0.1
+        predicate-path: evidence/test.json
+        push-to-registry: true
+        create-storage-record: false
+    - id: attest-3-3
+      if: steps.attest-3-2.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        predicate-type: https://in-toto.io/attestation/test-result/v0.1
+        predicate-path: evidence/test.json
+        push-to-registry: true
+        create-storage-record: false
+    - id: attest-3-4
+      if: steps.attest-3-3.outcome == 'failure'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        predicate-type: https://in-toto.io/attestation/test-result/v0.1
+        predicate-path: evidence/test.json
+        push-to-registry: true
+        create-storage-record: false
+    - # The transparency log fails intermittently; retry before failing the job.
+      id: attest-4-1
+      if: inputs.platform != 'index'
+      continue-on-error: true
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
         subject-name: ${{ inputs.image }}
@@ -69,7 +168,59 @@ runs:
         predicate-path: evidence/vulnerability.json
         push-to-registry: true
         create-storage-record: false
-    - if: inputs.kind == 'cli' && inputs.platform != 'index'
+    - id: attest-4-2
+      if: (inputs.platform != 'index') && steps.attest-4-1.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        predicate-type: https://sphr2k.github.io/ci/vulnerability-result/v1
+        predicate-path: evidence/vulnerability.json
+        push-to-registry: true
+        create-storage-record: false
+    - id: attest-4-3
+      if: (inputs.platform != 'index') && steps.attest-4-2.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        predicate-type: https://sphr2k.github.io/ci/vulnerability-result/v1
+        predicate-path: evidence/vulnerability.json
+        push-to-registry: true
+        create-storage-record: false
+    - id: attest-4-4
+      if: (inputs.platform != 'index') && steps.attest-4-3.outcome == 'failure'
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.subject }}
+        predicate-type: https://sphr2k.github.io/ci/vulnerability-result/v1
+        predicate-path: evidence/vulnerability.json
+        push-to-registry: true
+        create-storage-record: false
+    - # The transparency log fails intermittently; retry before failing the job.
+      id: attest-5-1
+      if: inputs.kind == 'cli' && inputs.platform != 'index'
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-path: ${{ steps.prepare.outputs.archive }}
+    - id: attest-5-2
+      if: (inputs.kind == 'cli' && inputs.platform != 'index') && steps.attest-5-1.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-path: ${{ steps.prepare.outputs.archive }}
+    - id: attest-5-3
+      if: (inputs.kind == 'cli' && inputs.platform != 'index') && steps.attest-5-2.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
+      with:
+        subject-path: ${{ steps.prepare.outputs.archive }}
+    - id: attest-5-4
+      if: (inputs.kind == 'cli' && inputs.platform != 'index') && steps.attest-5-3.outcome == 'failure'
       uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
       with:
         subject-path: ${{ steps.prepare.outputs.archive }}
@@ -77,5 +228,11 @@ runs:
       env:
         IMAGE: ${{ inputs.image }}
         SUBJECT: ${{ inputs.subject }}
-      run: cosign sign --yes "$IMAGE@$SUBJECT"
+      run: |
+        # The transparency log fails intermittently; retry before failing the job.
+        for attempt in 1 2 3 4; do
+          cosign sign --yes "$IMAGE@$SUBJECT" && exit 0
+          sleep $((attempt * 15))
+        done
+        exit 1
 

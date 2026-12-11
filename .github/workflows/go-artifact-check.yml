@@ -36,10 +36,16 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
-          [[ "$SOURCE_PROOF" == "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$DIRECTORY" ]] || {
-            echo 'Missing or mismatched Go source check proof.' >&2
+          if [[ "$SOURCE_PROOF" != "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$DIRECTORY" ]]; then
+            # Evidence is bound to one run attempt, so jobs kept from an earlier attempt cannot be combined.
+            IFS=: read -r run attempt commit _ <<< "$SOURCE_PROOF"
+            if [[ "$run" == "$GITHUB_RUN_ID" && "$commit" == "$GITHUB_SHA" && "$attempt" =~ ^[0-9]+$ && "$attempt" -lt "$GITHUB_RUN_ATTEMPT" ]]; then
+              echo "::error title=Partial re-run::The source proof is from attempt $attempt, this is attempt $GITHUB_RUN_ATTEMPT. Evidence is bound to one attempt: use \"Re-run all jobs\"."
+            else
+              echo 'Missing or mismatched Go source check proof.' >&2
+            fi
             exit 1
-          }
+          fi
           printf '%s\n' "$SOURCE_PROOF" > "$RUNNER_TEMP/go-source-check.txt"
       - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

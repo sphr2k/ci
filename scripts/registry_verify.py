@@ -15,6 +15,21 @@ PROVENANCE = "https://slsa.dev/provenance/v1"
 FILE_TYPE = "application/vnd.sphr2k.ci.file.v1"
 
 
+def verify_all(args, work, predicates):
+    """Read one subject snapshot. Each predicate still requires its own gh verification."""
+    for value in (args.source, args.revision):
+        if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{40}", value):
+            raise ValueError("expected immutable source and signer revisions")
+    for value in (args.run, args.attempt):
+        if not isinstance(value, str) or not re.fullmatch("[1-9][0-9]*", value):
+            raise ValueError("invalid invocation")
+    if not predicates or len(set(predicates)) != len(predicates):
+        raise ValueError("expected distinct predicate types")
+    if args.file or getattr(args, "installer_qualification", False):
+        raise ValueError("component snapshot verification requires an OCI subject")
+    return verify(SimpleNamespace(**{**vars(args), "predicates": predicates}), work)
+
+
 def file_target(repo, path):
     with path.open("rb") as stream:
         hasher = hashlib.sha256()
@@ -37,27 +52,6 @@ def file_subject(repo, path):
 
 
 def verify(args, work):
-    return verify_predicate(args, verification_command(args, work))
-
-
-def verify_all(args, work, predicates):
-    """Read one subject snapshot. Each predicate still requires its own gh verification."""
-    for value in (args.source, args.revision):
-        if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{40}", value):
-            raise ValueError("expected immutable source and signer revisions")
-    for value in (args.run, args.attempt):
-        if not isinstance(value, str) or not re.fullmatch("[1-9][0-9]*", value):
-            raise ValueError("invalid invocation")
-    if not predicates or len(set(predicates)) != len(predicates):
-        raise ValueError("expected distinct predicate types")
-    if args.file or getattr(args, "legacy_receipt", False) or getattr(args, "installer_qualification", False):
-        raise ValueError("component snapshot verification requires an OCI subject")
-    command = verification_command(args, work)
-    return {kind: verify_predicate(SimpleNamespace(**{**vars(args), "predicate": kind}), command.copy())
-            for kind in predicates}
-
-
-def verification_command(args, work):
     if getattr(args, "legacy_receipt", False):
         # Only same-revision workflow callers select the historical receipt store.
         if not args.file or args.predicate != PROVENANCE:
@@ -74,12 +68,17 @@ def verification_command(args, work):
         bundle = work / "evidence.jsonl"
         bundle.write_text("".join(json.dumps(b) + "\n" for b in oci.bundles(image, digest)))
         cmd = ["gh", "attestation", "verify", str(path), "--bundle", str(bundle)]
-    return cmd
+    cmd.extend([
+           "--repo", args.repo, "--source-ref", args.ref,
+    ])
+    if getattr(args, "predicates", None):
+        return {kind: verify_predicate(SimpleNamespace(**{**vars(args), "predicate": kind}), cmd.copy())
+                for kind in args.predicates}
+    return verify_predicate(args, cmd)
 
 
 def verify_predicate(args, cmd):
     cmd.extend([
-           "--repo", args.repo, "--source-ref", args.ref,
            "--signer-workflow", args.workflow, "--deny-self-hosted-runners",
            "--cert-oidc-issuer", "https://token.actions.githubusercontent.com",
            "--predicate-type", args.predicate, "--format", "json"])

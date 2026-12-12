@@ -194,7 +194,7 @@ class GenericOCIComponentTest(unittest.TestCase):
         uri = f"https://github.com/{REPO}/actions/runs/99/attempts/1"
         image, digest = self.artifact["repository"], self.artifact["digest"]
 
-        def output(command):
+        def output(command, *, timeout=None):
             if command[0] == "oras":
                 self.assertEqual(command[-1], f"{image}@{digest}")
                 return self.raw

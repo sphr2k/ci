@@ -3,7 +3,7 @@ lua = "5.1.5"
 stylua = "2.6.0"
 lua-language-server = "3.19.2"
 oras = "1.3.4"
-cosign = "3.1.3"
+gh = "2.106.1"
 shellcheck = "0.11.0"
 actionlint = "1.7.12"
 
@@ -20,5 +20,5 @@ run = "lua tests/run.lua"
 run = ["mise run plugin-lint", "mise run plugin-test"]
 
 [tasks.plugin-integration]
-description = "Real OCI index, Cosign/Rekor and mise installation (Docker required)"
+description = "Real OCI index, registry attestations and mise installation"
 run = "bash tests/integration.sh"

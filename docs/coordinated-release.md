@@ -92,3 +92,5 @@ workflow with `--installer-workflow OWNER/REPO/.github/workflows/NAME.yml`.
 The matching in-toto attestation uses the immutable `release.json` asset as
 its subject and records the passed installation, version, source commit and
 CLI digest. An unavailable or mismatched attestation blocks qualification.
+
+Services that publish by source commit can use the [continuous profile](continuous-release.md) of the same OCI release record.

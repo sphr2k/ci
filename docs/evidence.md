@@ -128,3 +128,7 @@ required gate. Optional source-check reuse must run the full checks on a miss.
 
 These readers precede publisher activation. The historical workflow pins remain
 the rollback path while consumers are upgraded.
+
+The [continuous OCI release profile](continuous-release.md) uses the same OCI
+release envelope and binds each component's original build evidence and current
+release qualification to immutable subjects.

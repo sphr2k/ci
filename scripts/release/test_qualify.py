@@ -38,6 +38,8 @@ class Qualification(unittest.TestCase):
         self.resolve = patch.object(oci_record, "resolve", return_value=RECORD).start()
         self.ancestor = patch.object(continuous, "is_ancestor", return_value=True).start()
         self.build = patch.object(continuous, "verify_oci_artifact").start()
+        self.build.return_value = ({"manifest": True}, b"verified inventory")
+        self.assess = patch.object(qualify, "assess_inventory").start()
         self.blobs = patch.object(qualify, "verify_blobs").start()
         self.sign = patch.object(continuous, "sign_result").start()
         self.verify = patch.object(continuous, "verify_test").start()
@@ -50,6 +52,8 @@ class Qualification(unittest.TestCase):
         self.assertEqual(self.tip.call_count, 2)
         self.assertEqual(self.blobs.call_count, 2)
         self.assertEqual(self.verify.call_count, 2)
+        self.assertEqual(self.assess.call_count, 2)
+        self.assess.assert_called_with(b"verified inventory")
         self.previous.assert_called_once_with(REPO, RECORD, self.policy, predecessor=True)
         for call, name in zip(self.sign.call_args_list, ("web", "worker"), strict=True):
             image, digest, signer, predicate = call.args
@@ -57,6 +61,12 @@ class Qualification(unittest.TestCase):
             self.assertEqual(predicate, continuous.test_predicate(REPO, SOURCE, signer, tests))
             self.assertEqual(digest, self.record["artifacts"][name]["digest"])
             self.verify.assert_any_call(REPO, SOURCE, signer, image, digest, tests)
+
+    def test_reused_inventory_fails_before_any_signature(self):
+        self.assess.side_effect = [None, ValueError("new advisory")]
+        with self.assertRaisesRegex(ValueError, "new advisory"):
+            self.qualify()
+        self.sign.assert_not_called()
 
     def test_before_signing(self):
         for key in ("QUALIFIER_SHA", "QUALIFIER_WORKFLOW", "GITHUB_EVENT_NAME", "RUNNER_ENVIRONMENT",
@@ -79,7 +89,7 @@ class Qualification(unittest.TestCase):
         self.sign.assert_not_called()
 
     def test_missing_original_or_partial_readback(self):
-        self.build.side_effect = [None, ValueError("unverified build")]
+        self.build.side_effect = [self.build.return_value, ValueError("unverified build")]
         with self.assertRaisesRegex(ValueError, "unverified build"):
             self.qualify()
         self.sign.assert_not_called()
@@ -88,6 +98,29 @@ class Qualification(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "missing readback"):
             self.qualify()
         self.sign.assert_called_once()
+
+
+class Assessment(unittest.TestCase):
+    def test_scanner_receives_only_inventory_and_database(self):
+        with tempfile.TemporaryDirectory() as db, patch.dict(os.environ, GRYPE_DB_CACHE_DIR=db, GH_TOKEN="fixture"):
+            report = {"descriptor": {"name": "grype", "db": {"status": {"valid": True}}}, "matches": []}
+
+            def run(args, cwd, env, **kwargs):
+                self.assertEqual(args[1:4], ["sbom:inventory.json", "--fail-on", "high"])
+                self.assertNotIn("GH_TOKEN", env)
+                self.assertEqual(env["GRYPE_DB_AUTO_UPDATE"], "false")
+                self.assertEqual(Path(cwd, "inventory.json").read_bytes(), b"verified")
+                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(report))
+
+            with patch.object(subprocess, "run", side_effect=run):
+                qualify.assess_inventory(b"verified")
+                for change in ({"matches": [{"vulnerability": {"severity": "High"}}]},
+                               {"ignoredMatches": [{}]}, {"descriptor": {"name": "grype", "db": {"status": {"valid": False}}}}):
+                    with patch.dict(report, change), self.assertRaises(ValueError):
+                        qualify.assess_inventory(b"verified")
+            for code in (1, 2):
+                with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], code)), self.assertRaises(ValueError):
+                    qualify.assess_inventory(b"verified")
 
 
 class PackageBytes(unittest.TestCase):

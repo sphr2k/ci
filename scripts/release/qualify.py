@@ -1,6 +1,7 @@
 """Qualify prebuilt OCI packages without executing or rebuilding their contents."""
 import base64
 import hashlib
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -36,6 +37,26 @@ def verify_blobs(image, manifest):
             path.unlink()
 
 
+def assess_inventory(spdx):
+    """Scan only the authenticated SPDX bytes with the job's freshly prepared database."""
+    with tempfile.TemporaryDirectory() as work:
+        (Path(work) / "inventory.json").write_bytes(spdx)
+        env = dict(PATH=os.environ["PATH"], HOME=work,
+                   GRYPE_DB_CACHE_DIR=str(Path(os.environ["GRYPE_DB_CACHE_DIR"]).resolve(strict=True)),
+                   GRYPE_DB_AUTO_UPDATE="false", GRYPE_CHECK_FOR_APP_UPDATE="false",
+                   GRYPE_DB_VALIDATE_BY_HASH_ON_START="true", GRYPE_DB_VALIDATE_AGE="true")
+        result = subprocess.run(["grype", "sbom:inventory.json", "--fail-on", "high", "-o", "json", "-q"],
+                                env=env, cwd=work, capture_output=True, timeout=300)
+        require(result.returncode == 0, "inventory scan failed or reached the high severity threshold")
+        report = json.loads(result.stdout)
+        scanner = report["descriptor"]
+        status = scanner["db"]["status"]
+        require(scanner["name"] == "grype" and status["valid"] is True and
+                isinstance(report["matches"], list) and not report.get("ignoredMatches") and
+                all(match["vulnerability"]["severity"].lower() not in ("critical", "high")
+                    for match in report["matches"]), "invalid or failing inventory assessment")
+
+
 def qualify(repo, record, policy):
     release.validate_record(repo, record, policy)
     source = release.require_public_main(repo)
@@ -68,8 +89,9 @@ def qualify(repo, record, policy):
             require(previous["artifacts"].get(name) == artifact and
                     release.is_ancestor(repo, original, source), "unverified reuse identity")
             tests.append("oci-previous-release")
-        manifest = release.verify_oci_artifact(repo, artifact, spec)
+        manifest, spdx = release.verify_oci_artifact(repo, artifact, spec)
         verify_blobs(package, manifest)
+        assess_inventory(spdx)
         results.append((package, artifact["digest"], tests))
 
     # Never sign a partial inventory or label an unexecuted caller test as passing.

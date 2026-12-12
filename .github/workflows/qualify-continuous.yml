@@ -26,6 +26,8 @@ jobs:
       contents: read
       packages: write
       id-token: write
+    env:
+      GRYPE_CHECK_FOR_APP_UPDATE: 'false'
     outputs:
       digest: ${{ steps.stage.outputs.digest }}
     steps:
@@ -39,7 +41,11 @@ jobs:
         with:
           install: false
           cache: false
-      - run: .ci/scripts/install-tools.sh gh oras
+      - run: .ci/scripts/install-tools.sh gh oras grype
+      - name: Prepare the current vulnerability database
+        env:
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-qualification
+        run: grype db update
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
@@ -48,6 +54,7 @@ jobs:
       - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
       - id: stage
         env:
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-qualification
           GH_TOKEN: ${{ github.token }}
           RELEASE_POLICY: ${{ inputs.policy }}
           RELEASE_RECORD: ${{ inputs.record }}

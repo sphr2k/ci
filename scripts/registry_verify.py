@@ -36,9 +36,22 @@ def file_subject(repo, path):
 
 
 def verify(args, work):
+    return verify_all(args, work, (args.predicate,))[args.predicate]
+
+
+def verify_all(args, work, predicates):
+    """Read one subject snapshot. Each predicate still requires its own gh verification."""
+    for value in (args.source, args.revision):
+        if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{40}", value):
+            raise ValueError("expected immutable source and signer revisions")
+    for value in (args.run, args.attempt):
+        if not isinstance(value, str) or not re.fullmatch("[1-9][0-9]*", value):
+            raise ValueError("invalid invocation")
+    if not predicates or len(set(predicates)) != len(predicates):
+        raise ValueError("expected distinct predicate types")
     if getattr(args, "legacy_receipt", False):
         # Only same-revision workflow callers select the historical receipt store.
-        if not args.file or args.predicate != PROVENANCE:
+        if not args.file or tuple(predicates) != (PROVENANCE,):
             raise ValueError("legacy receipt lookup requires a provenance file")
         cmd = ["gh", "attestation", "verify", str(args.file)]
     else:
@@ -56,15 +69,18 @@ def verify(args, work):
            "--repo", args.repo, "--source-ref", args.ref,
            "--signer-workflow", args.workflow, "--deny-self-hosted-runners",
            "--cert-oidc-issuer", "https://token.actions.githubusercontent.com",
-           "--predicate-type", args.predicate, "--format", "json"])
+           "--format", "json"])
     if args.roots:
         cmd.extend(["--custom-trusted-root", str(args.roots)])
     cmd.extend(["--source-digest", args.source, "--signer-digest", args.revision])
+    return {kind: verify_predicate(args, cmd + ["--predicate-type", kind]) for kind in predicates}
+
+
+def verify_predicate(args, cmd):
     results = json.loads(subprocess.check_output(cmd))
-    if args.run:
-        invocation = f"https://github.com/{args.repo}/actions/runs/{args.run}/attempts/{args.attempt}"
-        results = [r for r in results if
-                   r["verificationResult"]["signature"]["certificate"]["runInvocationURI"] == invocation]
+    invocation = f"https://github.com/{args.repo}/actions/runs/{args.run}/attempts/{args.attempt}"
+    results = [r for r in results if
+               r["verificationResult"]["signature"]["certificate"]["runInvocationURI"] == invocation]
     if not results:
         raise ValueError("missing verified evidence for the expected invocation")
     return results
@@ -81,12 +97,6 @@ def main():
     parser.add_argument("--legacy-receipt", action="store_true")
     parser.add_argument("--roots", type=Path)
     args = parser.parse_args()
-    for value in (args.source, args.revision):
-        if not re.fullmatch("[0-9a-f]{40}", value):
-            parser.error("expected immutable source and signer revisions")
-    for value in (args.run, args.attempt):
-        if not re.fullmatch("[1-9][0-9]*", value):
-            parser.error("invalid invocation")
     with tempfile.TemporaryDirectory() as root:
         print(json.dumps(verify(args, Path(root))))
 

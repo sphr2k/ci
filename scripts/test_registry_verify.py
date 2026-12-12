@@ -51,6 +51,29 @@ class RegistryVerifyTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 rv.verify(self.args, self.root)
 
+    def test_snapshot_requires_current_authorization_for_every_predicate(self):
+        def result(attempt):
+            cert = {"runInvocationURI": f"https://github.com/example/product/actions/runs/321/attempts/{attempt}"}
+            return {"verificationResult": {"signature": {"certificate": cert}}}
+
+        self.args.file = None
+        self.args.oci = self.image + "@sha256:" + "f" * 64
+        kinds = (rv.PROVENANCE, "https://spdx.dev/Document/v2.3")
+        with patch.object(rv.oci, "fetch", return_value=b"fixture"), \
+                patch.object(rv.oci, "bundles", return_value=[{}]) as read, \
+                patch.object(rv.subprocess, "check_output") as check:
+            with patch.object(self.args, "run", ""), self.assertRaisesRegex(ValueError, "invalid invocation"):
+                rv.verify_all(self.args, self.root, kinds)
+            read.assert_not_called()
+            check.side_effect = [json.dumps([result(2)]), json.dumps([result(1)])]
+            with self.assertRaisesRegex(ValueError, "expected invocation"):
+                rv.verify_all(self.args, self.root, kinds)
+            read.assert_called_once()
+            check.side_effect = [json.dumps([result(1), result(2)])] * 2
+            accepted = rv.verify_all(self.args, self.root, kinds)
+            self.assertEqual(read.call_count, 2)
+            self.assertEqual(accepted, {kind: [result(2)] for kind in kinds})
+
     def test_explicit_legacy_receipt_still_checks_invocation(self):
         self.args.legacy_receipt = True
         cert = {"runInvocationURI": "https://github.com/example/product/actions/runs/321/attempts/2"}

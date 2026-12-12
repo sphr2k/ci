@@ -30,3 +30,16 @@ Public repository does not imply an open-source license; license selection remai
 ## Native CLI distribution
 
 See [CLI artifact contract](docs/cli.md). Use Copier with `-d profile=cli` or call the experimental go-cli workflow; production support requires end-to-end acceptance.
+
+## OCI installer for mise
+
+The [mise-oci backend](mise-oci.md) installs CLI artifacts from the OCI profile.
+Its Lua entry points live at the repository root so mise can install it from
+a pinned Git commit. Plugin tools and tasks use a separate mise environment.
+
+```sh
+mise -E plugin install --locked lua stylua lua-language-server oras cosign shellcheck actionlint
+mise -E plugin run plugin-ci
+```
+
+The [MIT license](LICENSE.mise-oci) applies to the imported plugin.

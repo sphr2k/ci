@@ -50,3 +50,21 @@ class RegistryVerifyTest(unittest.TestCase):
             self.args.attempt = "1"
             with self.assertRaises(ValueError):
                 rv.verify(self.args, self.root)
+
+    def test_explicit_legacy_receipt_still_checks_invocation(self):
+        self.args.legacy_receipt = True
+        cert = {"runInvocationURI": "https://github.com/example/product/actions/runs/321/attempts/2"}
+        result = [{"verificationResult": {"signature": {"certificate": cert}}}]
+        with patch.object(rv.subprocess, "check_output", return_value=json.dumps(result)) as call:
+            self.assertEqual(rv.verify(self.args, self.root), result)
+            self.assertNotIn("--bundle", call.call_args.args[0])
+            self.args.run = "322"
+            with self.assertRaises(ValueError):
+                rv.verify(self.args, self.root)
+
+    def test_missing_registry_receipt_never_queries_the_api(self):
+        with patch.object(rv, "file_subject", side_effect=ValueError("missing")), \
+                patch.object(rv.subprocess, "check_output") as call:
+            with self.assertRaisesRegex(ValueError, "missing"):
+                rv.verify(self.args, self.root)
+            call.assert_not_called()

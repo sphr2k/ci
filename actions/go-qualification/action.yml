@@ -73,12 +73,13 @@ runs:
         REVISION: ${{ inputs.revision }}
       run: |
         set -euo pipefail
-        "$GITHUB_ACTION_PATH/../../scripts/install-tools.sh" gh
+        "$GITHUB_ACTION_PATH/../../scripts/install-tools.sh" gh oras
         for delay in 0 3 10; do
           sleep "$delay"
-          if gh attestation verify "$RUNNER_TEMP/qualification.json" --repo "$GITHUB_REPOSITORY" \
-            --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" \
-            --signer-workflow "${WORKFLOW%@*}" --signer-digest "$REVISION" --deny-self-hosted-runners; then
+          if python3 "$GITHUB_ACTION_PATH/../../scripts/registry_verify.py" --legacy-receipt --file "$RUNNER_TEMP/qualification.json" \
+            --repo "$GITHUB_REPOSITORY" --source "$GITHUB_SHA" --ref "$GITHUB_REF" \
+            --workflow "${WORKFLOW%@*}" --revision "$REVISION" \
+            --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" >/dev/null; then
             exit 0
           fi
         done

@@ -135,7 +135,7 @@ jobs:
           install: false
           cache: false
       - if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected
-        run: .ci/scripts/install-tools.sh gh
+        run: .ci/scripts/install-tools.sh gh oras
       - id: reuse
         env:
           GH_TOKEN: ${{ github.token }}
@@ -152,7 +152,7 @@ jobs:
           SOURCE_TREE=$(git -C source rev-parse 'HEAD^{tree}')
           export SOURCE_TREE
           export RUNNER_IMAGE="$ImageOS:$ImageVersion"
-          python3 .ci/scripts/source_reuse.py
+          python3 .ci/scripts/source_reuse.py --legacy-receipt
 
   source-race:
     needs: reuse

@@ -225,11 +225,31 @@ class ReleaseTest(unittest.TestCase):
             self.execute()
         self.assertEqual(self.writes[-3:], ["oci-record", "published", "verified"])
 
+    def test_failed_registry_stage_never_reserves_a_release(self):
+        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
+        with patch.object(finalize.oci_record, "publish", side_effect=ValueError("stage rejected")):
+            with self.assertRaisesRegex(ValueError, "stage rejected"):
+                self.execute()
+        self.assertIsNone(self.release)
+        self.assertFalse(self.writes)
+
+    def test_registry_release_requires_empty_assets_without_managed_lookup(self):
+        published = dict(draft=False, immutable=True, tag_name=VERSION, target_commitish=SOURCE, assets=[])
+        with patch.object(finalize, "command", side_effect=AssertionError("unexpected managed lookup")):
+            finalize.verify_published(REPO, published, VERSION, SOURCE, self.artifacts, True)
+            published["assets"].append({"name": "unexpected"})
+            with self.assertRaisesRegex(ValueError, "unexpected GitHub release assets"):
+                finalize.verify_published(REPO, published, VERSION, SOURCE, self.artifacts, True)
+
     def test_registry_only_publication_leaves_no_github_assets_or_draft_record(self):
         self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
         staged = []
 
-        def publish(repo, version, source, signer, path):
+        def publish(repo, version, source, signer, path, *, stage_only=False):
+            if stage_only:
+                self.assertIsNone(self.release)
+                self.assertEqual(json.loads(path.read_bytes())["evidence"]["transport"], "ghcr-v1")
+                return
             self.assertTrue(self.release["draft"])
             self.assertIn(finalize.RECORD_MARKER, self.release["body"])
             staged.append(path.read_bytes())
@@ -248,7 +268,7 @@ class ReleaseTest(unittest.TestCase):
         self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
         staged = []
 
-        def publish(repo, version, source, signer, path):
+        def publish(repo, version, source, signer, path, *, stage_only=False):
             staged.append(path.read_bytes())
 
         with (
@@ -266,7 +286,7 @@ class ReleaseTest(unittest.TestCase):
                 self.execute()
             read.return_value = staged[0]
             self.execute()
-            self.assertEqual(publisher.call_count, 1)
+            self.assertEqual(publisher.call_count, 2)
             self.assertEqual(self.writes.count("published"), 1)
             self.assertEqual(list(self.artifacts.iterdir()), [])
             self.assertEqual(Path(self.values["GITHUB_OUTPUT"]).read_text(),

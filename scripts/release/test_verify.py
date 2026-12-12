@@ -145,7 +145,7 @@ class ReleaseVerificationTest(unittest.TestCase):
     def test_require_exact_installer_result_when_configured(self):
         record = {"version": VERSION, "sourceRevision": SOURCE, "artifacts": {"cli": {"digest": ROOTS["cli"]}}}
         predicate = {"version": VERSION, "sourceRevision": SOURCE, "cliDigest": ROOTS["cli"], "result": "passed"}
-        workflow = f"{REPO}/.github/workflows/installer.yml"
+        workflow = f"{REPO}/.github/workflows/release-installer-proof.yml"
 
         with patch.object(finalize, "command") as command:
             for attested in ([], [dict(predicate, result="failed")], [dict(predicate, sourceRevision="f" * 40)]):
@@ -163,7 +163,7 @@ class ReleaseVerificationTest(unittest.TestCase):
     def test_registry_installer_binds_release_attempt(self):
         record = {"version": VERSION, "sourceRevision": SOURCE, "artifacts": {"cli": {"digest": ROOTS["cli"]}},
                   "evidence": {"transport": "ghcr-v1", "runId": "17", "runAttempt": "2"}}
-        workflow = f"{REPO}/.github/workflows/installer.yml"
+        workflow = f"{REPO}/.github/workflows/release-installer-proof.yml"
         with patch.object(finalize, "command", return_value="[]") as command:
             with self.assertRaisesRegex(ValueError, "qualification"):
                 verify.verify_installer(REPO, workflow, Path("release.json"), record)
@@ -173,6 +173,21 @@ class ReleaseVerificationTest(unittest.TestCase):
                                ("--source", SOURCE), ("--revision", SOURCE), ("--predicate", verify.INSTALLER_PREDICATE)):
                 self.assertEqual(args[args.index(key)+1], value)
             predicate = {"version": VERSION, "sourceRevision": SOURCE, "cliDigest": ROOTS["cli"], "result": "passed"}
+            self.assertIn("--installer-qualification", args)
+            predicate.update(publication={"runId": "17", "runAttempt": "2"},
+                             qualification={"revision": SOURCE, "invocation": f"https://github.com/{REPO}/actions/runs/19/attempts/3"})
+            command.return_value = json.dumps([{"verificationResult": {"statement": {"predicate": predicate}}}])
+            verify.verify_installer(REPO, workflow, Path("release.json"), record)
+            predicate["qualification"]["revision"] = "b"*40 if SOURCE != "b"*40 else "a"*40
+            command.return_value = json.dumps([{"verificationResult": {"statement": {"predicate": predicate}}}])
+            compare = {"status": "ahead", "merge_base_commit": {"sha": SOURCE}}
+            with patch.object(finalize, "require_main_ancestor"), patch.object(finalize, "github") as api:
+                api.side_effect = [compare, {"sha": "original"}, {"sha": "original"}]
+                verify.verify_installer(REPO, workflow, Path("release.json"), record)
+                api.side_effect = [compare, {"sha": "original"}, {"sha": "changed"}]
+                with self.assertRaisesRegex(ValueError, "workflow changed"):
+                    verify.verify_installer(REPO, workflow, Path("release.json"), record)
+            predicate["qualification"]["revision"] = SOURCE
             command.return_value = json.dumps([{"verificationResult": {"statement": {"predicate": value}}}
                                                for value in (predicate, dict(predicate, result="failed"))])
             with self.assertRaisesRegex(ValueError, "conflicting"):

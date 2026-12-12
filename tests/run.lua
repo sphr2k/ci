@@ -26,29 +26,35 @@ local function index(manifests)
     return { schemaVersion = 2, mediaType = contract.index_type, manifests = manifests }
 end
 local function options(extra)
-    local result = { repository = "ghcr.io/example/tool", public_key = "/path with spaces/key.pub" }
+    local result = {
+        repository = "ghcr.io/example/tool",
+        source = "example/tool",
+        issuer = "https://token.actions.githubusercontent.com",
+        subject = "https://github.com/example/build/.github/workflows/cli.yml@" .. string.rep("a", 40),
+    }
     for k, v in pairs(extra or {}) do
         result[k] = v
     end
     return result
 end
 
-test("public key trust config", function()
-    assert(contract.options(options(), "tool").key == "/path with spaces/key.pub")
+test("exact workflow required", function()
+    assert(contract.options(options(), "tool").verification == "attestation")
+    for _, bad in ipairs({
+        { issuer = "https://other.example" },
+        { subject = "https://github.com/example/build/.github/workflows/cli.yml@main" },
+        { public_key = "/key" },
+        { source = "*" },
+        { verification = "cosign" },
+    }) do
+        rejects("", function()
+            contract.options(options(bad), "tool")
+        end)
+    end
 end)
-test("exact keyless trust config", function()
-    local result = contract.options(
-        { repository = "ghcr.io/example/tool", issuer = "https://issuer.example", subject = "https://pipeline.example" },
-        "tool"
-    )
-    assert(result.subject == "https://pipeline.example")
-end)
-test("missing and ambiguous trust rejected", function()
-    rejects("issuer is required", function()
+test("source required", function()
+    rejects("source is required", function()
         contract.options({ repository = "ghcr.io/example/tool" }, "tool")
-    end)
-    rejects("OR", function()
-        contract.options(options({ issuer = "https://issuer", subject = "subject" }), "tool")
     end)
 end)
 test("unsafe options rejected", function()
@@ -194,6 +200,7 @@ test("invalid tags are not versions", function()
 end)
 
 -- Exercise the real orchestration with mocked boundaries, including stop-on-failure.
+local discovery, referrer
 local calls, files, fail, raw_index, raw_manifest, cache_root, cached_bytes
 package.loaded.env = {
     getenv = function()
@@ -217,11 +224,16 @@ package.loaded.cmd = {
         elseif command:find("oras blob fetch", 1, true) then
             files[ctx.env.FILE] = "valid archive"
         end
+        if command:find("oras discover", 1, true) then
+            return discovery
+        end
         if command:find("oras resolve", 1, true) then
             return digest .. "\n"
         end
         if command:find("oras manifest fetch", 1, true) then
-            files[ctx.env.FILE] = ctx.env.FILE:match("index.json$") and raw_index or raw_manifest
+            files[ctx.env.FILE] = ctx.env.FILE:match("index.json$") and raw_index
+                or ctx.env.FILE:match("referrer.json$") and referrer
+                or raw_manifest
         end
         if command:find("sha256sum", 1, true) then
             return string.rep(files[ctx.env.FILE] == "corrupt" and "b" or "a", 64) .. "  file\n"
@@ -259,6 +271,15 @@ local oci = require("oci")
 local function setup()
     calls, files, fail = {}, {}, nil
     cache_root, cached_bytes = nil, nil
+    local media = "application/vnd.dev.sigstore.bundle.v0.3+json"
+    discovery = { digest = digest, referrers = { child } }
+    referrer = {
+        artifactType = media,
+        subject = { digest = digest },
+        layers = {
+            { mediaType = media, digest = digest, size = 123 },
+        },
+    }
     raw_index = index({ child })
     raw_manifest = {
         schemaVersion = 2,
@@ -283,7 +304,10 @@ local function setup()
 end
 local function command_index(pattern)
     for i, call in ipairs(calls) do
-        if call.command:find(pattern, 1, true) then
+        if
+            call.command:find(pattern, 1, true)
+            and not (pattern == "oras blob fetch" and call.env.FILE:match("bundle.json$"))
+        then
             return i
         end
     end
@@ -291,7 +315,7 @@ end
 
 test("verify signed index before fetching children; publish last", function()
     oci.install(setup())
-    assert(command_index("cosign verify") < command_index("oras manifest fetch"))
+    assert(command_index("oras discover") < command_index("gh attestation verify"))
     assert(command_index("oras blob fetch") < command_index("tar -tzf"))
     assert(calls[#calls].command == "publish")
     for _, call in ipairs(calls) do
@@ -300,18 +324,18 @@ test("verify signed index before fetching children; publish last", function()
         end
     end
 end)
-test("digest-only installs without calling Cosign", function()
+test("digest-only installs without calling gh", function()
     local ctx = setup()
-    ctx.options.public_key = nil
+    ctx.options.source, ctx.options.issuer, ctx.options.subject = nil, nil, nil
     ctx.options.verification = "digest"
-    fail = "cosign verify"
+    fail = "gh attestation verify"
     oci.install(ctx)
-    assert(not command_index("cosign verify"))
+    assert(not command_index("gh attestation verify"))
     assert(calls[#calls].command == "publish")
 end)
 test("digest-only rejects mismatching content before publication", function()
     local ctx = setup()
-    ctx.options.public_key = nil
+    ctx.options.source, ctx.options.issuer, ctx.options.subject = nil, nil, nil
     ctx.options.verification = "digest"
     raw_manifest.layers[1].digest = "sha256:" .. string.rep("b", 64)
     rejects("digest mismatch", function()
@@ -322,11 +346,11 @@ end)
 
 test("signature failure prevents download and publication", function()
     local ctx = setup()
-    fail = "cosign verify"
-    rejects("fixture failure", function()
+    fail = "gh attestation verify"
+    rejects("no verified SLSA", function()
         oci.install(ctx)
     end)
-    assert(not command_index("oras blob fetch") and not command_index("publish"))
+    assert(not command_index("tar -tzf") and not command_index("publish"))
 end)
 test("pin mismatch stops before signature or download", function()
     local ctx = setup()
@@ -334,7 +358,7 @@ test("pin mismatch stops before signature or download", function()
     rejects("does not match", function()
         oci.install(ctx)
     end)
-    assert(not command_index("cosign verify") and not command_index("publish"))
+    assert(not command_index("gh attestation verify") and not command_index("publish"))
 end)
 test("download integrity failure prevents archive handling", function()
     local ctx = setup()
@@ -344,16 +368,39 @@ test("download integrity failure prevents archive handling", function()
     end)
     assert(not command_index("tar -tzf") and not command_index("publish"))
 end)
-test("exact keyless identity is passed without shell interpolation", function()
+test("reject missing or incorrect referrers", function()
+    for _, change in ipairs({
+        function()
+            discovery.referrers = {}
+        end,
+        function()
+            discovery.digest = "wrong"
+        end,
+        function()
+            referrer.subject.digest = "wrong"
+        end,
+        function()
+            referrer.layers[1].size = 9
+        end,
+        function()
+            referrer.layers[1].digest = "sha256:" .. string.rep("b", 64)
+        end,
+    }) do
+        local ctx = setup()
+        change()
+        rejects("", function()
+            oci.install(ctx)
+        end)
+        assert(not command_index("tar -tzf"))
+    end
+end)
+test("enforce exact attestation policy", function()
     local ctx = setup()
-    ctx.options.public_key = nil
-    ctx.options.issuer = "https://issuer.example"
-    ctx.options.subject = "https://pipeline.example/$(touch nope)"
     oci.install(ctx)
-    local call = calls[command_index("cosign verify")]
-    assert(call.env.SUBJECT == ctx.options.subject)
-    assert(not call.command:find("pipeline.example", 1, true))
-    assert(not call.command:find("regexp", 1, true))
+    local call = calls[command_index("gh attestation verify")]
+    assert(call.env.SUBJECT == ctx.options.subject and call.env.SOURCE == ctx.options.source)
+    assert(call.env.PREDICATE == "https://slsa.dev/provenance/v1" and call.env.ISSUER == ctx.options.issuer)
+    assert(call.command:find("--deny-self-hosted-runners", 1, true))
 end)
 test("archive cache reuses bytes but always verifies signatures and integrity", function()
     local ctx = setup()
@@ -364,7 +411,7 @@ test("archive cache reuses bytes but always verifies signatures and integrity", 
     calls = {}
     oci.install(ctx)
     assert(not command_index("oras blob fetch"))
-    assert(command_index("cosign verify"))
+    assert(command_index("gh attestation verify"))
     assert(command_index("sha256sum"))
     cached_bytes = "corrupt"
     calls = {}
@@ -385,21 +432,9 @@ test("cache publication failure does not prevent installation", function()
     assert(command_index("oras blob fetch"))
     assert(calls[#calls].command == "publish")
 end)
-test("Cosign TUF cache is scoped to each tool download", function()
-    local roots = {}
-    for _, keyless in ipairs({ false, true }) do
-        local ctx = setup()
-        ctx.download_path = keyless and "/second tool download" or "/first tool download"
-        if keyless then
-            ctx.options.public_key = nil
-            ctx.options.issuer = "https://issuer.example"
-            ctx.options.subject = "https://pipeline.example"
-        end
-        oci.install(ctx)
-        local call = calls[command_index("cosign verify")]
-        assert(call.env.TUF_ROOT == ctx.download_path .. "/tuf", "verification must own its TUF cache")
-        roots[#roots + 1] = call.env.TUF_ROOT
-    end
-    assert(roots[1] ~= roots[2], "parallel tools must not share metadata")
+test("each verification owns its cache", function()
+    local ctx = setup()
+    oci.install(ctx)
+    assert(calls[command_index("gh attestation verify")].env.XDG_CACHE_HOME == ctx.download_path .. "/gh-cache")
 end)
 print("1.." .. count)

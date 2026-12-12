@@ -57,8 +57,8 @@ jobs:
           jq -n --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --argjson sequence "$GITHUB_RUN_NUMBER" \
             '{channel: "standalone", approvalRun: $url, sequence: $sequence}' > "$RUNNER_TEMP/approval.json"
-      - # The transparency log fails intermittently; retry before failing the job.
-        id: attest-1-1
+      # The transparency log fails intermittently; retry before failing the job.
+      - id: attest-1-1
         continue-on-error: true
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:

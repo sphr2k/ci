@@ -1,0 +1,40 @@
+name: Registry file evidence probe
+on:
+  push:
+    branches: [probe/registry-only]
+permissions: {}
+jobs:
+  experiment:
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: experiments/registry
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned clients
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin"
+          cd "$RUNNER_TEMP"
+          curl -fsSLo oras.tgz https://github.com/oras-project/oras/releases/download/v1.4.0/oras_1.4.0_linux_amd64.tar.gz
+          echo "d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1  oras.tgz" | sha256sum -c
+          tar xzf oras.tgz -C bin oras
+          curl -fsSLo gh.tgz https://github.com/cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_amd64.tar.gz
+          echo "1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d  gh.tgz" | sha256sum -c
+          tar xzf gh.tgz
+          cp gh_2.106.1_linux_amd64/bin/gh bin/
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: npm ci --ignore-scripts --no-audit
+      - name: Authenticate to GHCR only
+        env:
+          TOKEN: ${{ github.token }}
+        run: echo "$TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Simulate public signing outage and verify registry readback
+        run: |
+          echo '127.0.0.1 fulcio.sigstore.dev rekor.sigstore.dev' | sudo tee -a /etc/hosts
+          bash check.sh

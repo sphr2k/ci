@@ -1,5 +1,9 @@
 # Evidence contract
 
+The [continuous OCI release profile](continuous-release.md) uses the same OCI
+release envelope and binds each component's original build evidence and current
+release qualification to immutable subjects.
+
 ## Required for production Go OCI releases
 
 | Evidence | Index digest | Each platform manifest digest |

@@ -8,3 +8,4 @@ GitHub Issues own implementation and acceptance. These decisions establish inten
 
 
 - [004 — CLI OCI artifacts](004-cli-oci.md)
+- [005 — Continuous OCI release records](005-continuous-release.md)

@@ -1,0 +1,334 @@
+#!/usr/bin/env python3
+"""Prepare, verify and promote digest-bound protected-main releases."""
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+import finalize
+import oci_record
+
+sys.path.insert(0, str(finalize.SCRIPTS))
+import evidence
+
+SOURCE_REF = "refs/heads/main"
+TEST_RESULT = "https://in-toto.io/attestation/test-result/v0.1"
+PROVENANCE = "https://slsa.dev/provenance/v1"
+SBOM = "https://spdx.dev/Document/v2.3"
+VULNERABILITY = "https://sphr2k.github.io/ci/vulnerability-result/v1"
+REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+")
+WORKFLOW = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+/\.github/workflows/[A-Za-z0-9_.-]+\.ya?ml")
+NAME = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
+REGISTRY_PATH = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
+ARTIFACT_TYPE = re.compile(r"application/[A-Za-z0-9][A-Za-z0-9.+-]*")
+
+
+def matches(pattern, value):
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def fields(value, expected, message):
+    finalize.require(isinstance(value, dict) and set(value) == set(expected.split()), message)
+
+
+def validate_signers(signers, *, shared_only=False):
+    finalize.require(isinstance(signers, dict) and signers, "expected explicit signer policy")
+    for workflow, revisions in signers.items():
+        finalize.require(matches(WORKFLOW, workflow) and (not shared_only or workflow.startswith("sphr2k/ci/")) and
+                         isinstance(revisions, list) and revisions and
+                         all(matches(finalize.REVISION, revision) for revision in revisions), "invalid signer policy")
+
+
+def validate_tests(tests, *, required):
+    finalize.require(isinstance(tests, list) and (tests or not required) and all(matches(NAME, test) for test in tests) and
+                     len(tests) == len(set(tests)), "invalid release test policy")
+
+
+def validate_policy(repo, policy):
+    fields(policy, "qualifiers components", "invalid release policy")
+    validate_signers(policy["qualifiers"])
+    components = policy["components"]
+    finalize.require(isinstance(components, dict) and 0 < len(components) <= 32, "invalid component inventory")
+    namespace = f"ghcr.io/{repo.lower()}"
+    for name, spec in components.items():
+        finalize.require(isinstance(spec, dict) and matches(NAME, name) and spec.get("kind") in ("runtime", "cli", "oci"),
+                         "unsupported component name or adapter")
+        oci = spec["kind"] == "oci"
+        common = "kind repository builders reuseTests"
+        fields(spec, common + (" artifactType buildTests qualificationTests" if oci else ""), "invalid component policy")
+        repository = spec["repository"]
+        finalize.require(isinstance(repository, str) and
+                         repository.startswith(namespace) and
+                         all(matches(REGISTRY_PATH, entry) for entry in repository.removeprefix("ghcr.io/").split("/")) and
+                         repository[len(namespace):][:1] in ("", "-", "/") and
+                         repository != oci_record.repository(repo), "invalid component repository")
+        validate_signers(spec["builders"], shared_only=not oci)
+        validate_tests(spec["reuseTests"], required=False)
+        if oci:
+            finalize.require(matches(ARTIFACT_TYPE, spec["artifactType"]), "invalid component artifact type")
+            validate_tests(spec["buildTests"], required=True)
+            validate_tests(spec["qualificationTests"], required=True)
+
+
+def validate_invocation(evidence, signers):
+    fields(evidence, "workflow revision runId runAttempt", "invalid evidence invocation")
+    workflow, revision = evidence["workflow"], evidence["revision"]
+    finalize.require(matches(WORKFLOW, workflow) and matches(finalize.REVISION, revision) and
+                     revision in signers.get(workflow, []), "untrusted evidence signer")
+    for key in ("runId", "runAttempt"):
+        finalize.checked_number(evidence[key])
+
+
+def validate_identity(repo, record, qualifiers):
+    fields(record, "schemaVersion profile sourceRepository sourceRef sourceRevision qualification artifacts",
+           "invalid continuous release record fields")
+    source = record["sourceRevision"]
+    finalize.require(type(record["schemaVersion"]) is int and record["schemaVersion"] == 2 and
+                     record["profile"] == "continuous" and record["sourceRepository"] == repo and
+                     record["sourceRef"] == SOURCE_REF and matches(finalize.REVISION, source), "invalid continuous release identity")
+    validate_invocation(record["qualification"], qualifiers)
+    artifacts = record["artifacts"]
+    finalize.require(isinstance(artifacts, dict) and 0 < len(artifacts) <= 32 and
+                     all(matches(NAME, name) for name in artifacts), "invalid release components")
+
+
+def validate_record(repo, record, policy):
+    validate_policy(repo, policy)
+    validate_identity(repo, record, policy["qualifiers"])
+    source = record["sourceRevision"]
+    artifacts = record["artifacts"]
+    finalize.require(artifacts.keys() == policy["components"].keys(),
+                     "incomplete or unexpected release components")
+    for name, artifact in artifacts.items():
+        fields(artifact, "repository digest mediaType build", "invalid component descriptor")
+        spec = policy["components"][name]
+        media_type = oci_record.MANIFEST_TYPE if spec["kind"] == "oci" else finalize.INDEX_TYPE
+        finalize.require(artifact["repository"] == spec["repository"] and matches(finalize.DIGEST, artifact["digest"]) and
+                         artifact["mediaType"] == media_type, "unexpected component repository, digest or media type")
+        build = artifact["build"]
+        fields(build, "sourceRevision transport signer", "invalid component build")
+        transports = ("ghcr-v1",) if spec["kind"] == "oci" else ("legacy", "ghcr-v1")
+        finalize.require(matches(finalize.REVISION, build["sourceRevision"]) and build["transport"] in transports,
+                         "invalid component build source or evidence transport")
+        validate_invocation(build["signer"], spec["builders"])
+        if spec["kind"] == "oci":
+            finalize.require(build["signer"] != record["qualification"],
+                             "OCI build and release qualification require distinct signers or invocations")
+        finalize.require(build["sourceRevision"] == source or spec["reuseTests"], "component reuse is not qualified by policy")
+
+
+def test_predicate(repo, source, invocation, tests):
+    return {
+        "result": "PASSED",
+        "configuration": [{"uri": "git+https://github.com/" + repo, "digest": {"gitCommit": source}},
+                          {"uri": f"{invocation['workflow']}@{invocation['revision']}"}],
+        "url": f"https://github.com/{repo}/actions/runs/{invocation['runId']}/attempts/{invocation['runAttempt']}",
+        "passedTests": sorted(tests), "warnedTests": [], "failedTests": [],
+    }
+
+
+def verified_predicates(repo, source, invocation, image, digest, predicate_type):
+    results = json.loads(finalize.command(
+        sys.executable, "-B", str(finalize.SCRIPTS / "registry_verify.py"), "--oci", f"{image}@{digest}",
+        "--repo", repo, "--ref", SOURCE_REF, "--source", source, "--workflow", invocation["workflow"],
+        "--revision", invocation["revision"], "--run", invocation["runId"], "--attempt", invocation["runAttempt"],
+        "--predicate", predicate_type))
+    expected_subject = [{"name": image, "digest": {"sha256": digest.removeprefix("sha256:")}}]
+    finalize.require(results, "missing qualification evidence")
+    for result in results:
+        verified = result["verificationResult"]
+        statement = verified["statement"]
+        finalize.require(statement["subject"] == expected_subject, "wrong qualification subject")
+        finalize.require(statement["predicateType"] == predicate_type, "wrong qualification predicate type")
+        yield statement["predicate"], verified["signature"]["certificate"] if predicate_type == PROVENANCE else None
+
+
+def verify_test(repo, source, invocation, image, digest, tests):
+    expected = test_predicate(repo, source, invocation, tests)
+    for predicate, _ in verified_predicates(repo, source, invocation, image, digest, TEST_RESULT):
+        finalize.require(predicate == expected, "conflicting qualification evidence")
+
+
+def verify_oci_artifact(repo, artifact, spec):
+    image, digest = artifact["repository"], artifact["digest"]
+    build = artifact["build"]
+    source, signer = build["sourceRevision"], build["signer"]
+    raw = subprocess.check_output(["oras", "manifest", "fetch", f"{image}@{digest}"])
+    finalize.require(oci_record.digest_of(raw) == digest, "component manifest digest mismatch")
+    manifest = json.loads(raw)
+    finalize.require(manifest.get("schemaVersion") == 2 and manifest.get("mediaType") == oci_record.MANIFEST_TYPE and
+                     manifest.get("artifactType") == spec["artifactType"] and manifest.get("layers"),
+                     "unexpected OCI component artifact type or manifest")
+    for predicate, certificate in verified_predicates(repo, source, signer, image, digest, PROVENANCE):
+        evidence.verify_provenance(predicate, certificate, repo, source, f"{signer['workflow']}@{signer['revision']}")
+    verify_test(repo, source, signer, image, digest, spec["buildTests"])
+    sboms = set()
+    for predicate, _ in verified_predicates(repo, source, signer, image, digest, SBOM):
+        finalize.require(predicate.get("spdxVersion") == "SPDX-2.3", "unexpected component SBOM version")
+        canonical = json.dumps(predicate, sort_keys=True, separators=(",", ":")).encode()
+        sboms.add(hashlib.sha256(canonical).hexdigest())
+    finalize.require(len(sboms) == 1, "conflicting component SBOM evidence")
+    for predicate, _ in verified_predicates(repo, source, signer, image, digest, VULNERABILITY):
+        finalize.require(predicate.get("result") == "PASSED" and predicate.get("threshold") == "high" and
+                         predicate.get("sbomSha256") in sboms, "component vulnerability policy mismatch")
+
+
+def is_ancestor(repo, previous, source):
+    comparison = finalize.github(f"repos/{repo}/compare/{previous}...{source}")
+    return comparison["status"] == "ahead" and comparison["merge_base_commit"]["sha"] == previous
+
+
+def verify_components(repo, record, policy):
+    source = record["sourceRevision"]
+    for name, artifact in record["artifacts"].items():
+        spec = policy["components"][name]
+        image, digest = artifact["repository"], artifact["digest"]
+        build = artifact["build"]
+        original, signer = build["sourceRevision"], build["signer"]
+        reused = original != source
+        if reused:
+            finalize.require(is_ancestor(repo, original, source), "reused build is outside the release source history")
+        if spec["kind"] == "oci":
+            verify_oci_artifact(repo, artifact, spec)
+        else:
+            environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_REF=SOURCE_REF, GITHUB_SHA=original,
+                               GITHUB_RUN_ID=signer["runId"], GITHUB_RUN_ATTEMPT=signer["runAttempt"],
+                               EVIDENCE_TRANSPORT=build["transport"], CLI_QUALIFICATION="native", RELEASE_CLI_ARCHIVES="",
+                               PYTHONDONTWRITEBYTECODE="1")
+            finalize.command(str(finalize.SCRIPTS / "verify-oci.sh"), "image" if spec["kind"] == "runtime" else "cli",
+                             image, digest, f"{signer['workflow']}@{signer['revision']}", signer["revision"],
+                             env=environment, capture=False, output=sys.stderr)
+        current_tests = set(spec.get("qualificationTests", []))
+        if reused:
+            current_tests.update(spec["reuseTests"])
+        if current_tests:
+            verify_test(repo, source, record["qualification"], image, digest, sorted(current_tests))
+
+
+def release_tests(record):
+    return [f"release-component-{name}" for name in record["artifacts"]]
+
+
+def verified_record(repo, digest, policy, source=None, *, predecessor=False):
+    finalize.require(matches(finalize.DIGEST, digest), "expected immutable record digest")
+    image = oci_record.repository(repo)
+    record = read_record(oci_record.payload(image, digest))
+    if predecessor:
+        # A previous release can have a different inventory. Authenticate its
+        # source before comparing history; never use its artifacts for promotion.
+        validate_identity(repo, record, policy["qualifiers"])
+    else:
+        validate_record(repo, record, policy)
+    actual = record["sourceRevision"]
+    finalize.require(source is None or actual == source, "unexpected release source")
+    verify_test(repo, actual, record["qualification"], image, digest, release_tests(record))
+    return record
+
+
+def verify(repo, reference, policy):
+    source = reference.removeprefix("sha-") if reference.startswith("sha-") else None
+    if reference == "main" or matches(finalize.REVISION, source):
+        reference = oci_record.resolve(oci_record.repository(repo), reference)
+        finalize.require(reference is not None, "continuous release alias does not exist")
+    record = verified_record(repo, reference, policy, source)
+    finalize.require_main_ancestor(repo, record["sourceRevision"])
+    verify_components(repo, record, policy)
+    return {
+        "record": f"{oci_record.repository(repo)}@{reference}",
+        "sourceRevision": record["sourceRevision"],
+        "artifacts": {name: f"{spec['repository']}@{spec['digest']}" for name, spec in record["artifacts"].items()},
+    }
+
+
+def require_public_main(repo):
+    source = os.environ.get("GITHUB_SHA", "")
+    finalize.require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_REPOSITORY") == repo and
+                     os.environ.get("GITHUB_REF") == SOURCE_REF and os.environ.get("GITHUB_REF_PROTECTED") == "true" and
+                     matches(finalize.REVISION, source), "expected protected-main Actions context")
+    finalize.require(finalize.github(f"repos/{repo}")["private"] is False, "expected public source repository")
+    return source
+
+
+def promote(repo, digest, policy):
+    source = require_public_main(repo)
+    record = verified_record(repo, digest, policy, source)
+    image = oci_record.repository(repo)
+    immutable = "sha-" + source
+    verify_components(repo, record, policy)
+    current = oci_record.resolve(image, "main")
+    if current is not None and current != digest:
+        previous = verified_record(repo, current, policy, predecessor=True)["sourceRevision"]
+        finalize.require(is_ancestor(repo, previous, source), "stale or conflicting channel promotion")
+    finalize.require_main_ancestor(repo, source, require_tip=True)
+    existing = oci_record.resolve(image, immutable)
+    finalize.require(existing in (None, digest), "immutable OCI release tag conflict")
+    if existing is None:
+        finalize.command("oras", "tag", f"{image}@{digest}", immutable, capture=False, output=sys.stderr)
+    finalize.require(oci_record.resolve(image, immutable) == digest, "immutable tag failed digest readback")
+    if current != digest:
+        # GHCR tag updates are unconditional. This is safe with the workflow's
+        # exclusive writer and also catches an unexpected concurrent change.
+        finalize.require(oci_record.resolve(image, "main") == current, "main changed during release promotion")
+        finalize.require_main_ancestor(repo, source, require_tip=True)
+        finalize.command("oras", "tag", f"{image}@{digest}", "main", capture=False, output=sys.stderr)
+    finalize.require(oci_record.resolve(image, "main") == digest, "main failed digest readback")
+    return f"{image}@{digest}"
+
+
+def reject_duplicate_keys(pairs):
+    result = {}
+    for key, value in pairs:
+        finalize.require(key not in result, "duplicate JSON key")
+        result[key] = value
+    return result
+
+
+def read_record(data):
+    finalize.require(0 < len(data) <= oci_record.MAX_RECORD, "invalid release JSON size")
+    return json.loads(data, object_pairs_hook=reject_duplicate_keys)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repository", required=True)
+    parser.add_argument("--policy", type=Path, required=True)
+    sub = parser.add_subparsers(dest="operation", required=True)
+    prepare = sub.add_parser("prepare", help="verify components and create an unsigned local OCI layout")
+    prepare.add_argument("--record", type=Path, required=True)
+    prepare.add_argument("--layout", type=Path, required=True)
+    inspect = sub.add_parser("verify", help="verify a pinned record or resolve main once")
+    inspect.add_argument("--reference", required=True)
+    publish = sub.add_parser("promote", help="advance aliases to an already signed registry digest")
+    publish.add_argument("--digest", required=True)
+    args = parser.parse_args()
+    repo = args.repository
+    finalize.require(matches(REPO, repo) and all(part not in (".", "..") for part in repo.split("/")), "invalid caller repository")
+    policy = read_record(args.policy.read_bytes())
+    if args.operation == "prepare":
+        record = read_record(args.record.read_bytes())
+        validate_record(repo, record, policy)
+        source = require_public_main(repo)
+        qualification = record["qualification"]
+        finalize.require(record["sourceRevision"] == source and qualification["runId"] == os.environ.get("GITHUB_RUN_ID") and
+                         qualification["runAttempt"] == os.environ.get("GITHUB_RUN_ATTEMPT"), "unexpected qualification source or invocation")
+        finalize.require_main_ancestor(repo, source, require_tip=True)
+        verify_components(repo, record, policy)
+        finalize.require(not args.layout.exists(), "record layout already exists")
+        with tempfile.TemporaryDirectory() as work:
+            digest = oci_record.prepare_layout(Path(work), args.layout.resolve(), finalize.record_text(record).encode())
+        result = {"digest": digest, "predicate": test_predicate(repo, source, qualification, release_tests(record))}
+    elif args.operation == "verify":
+        result = verify(repo, args.reference, policy)
+    else:
+        result = {"record": promote(repo, args.digest, policy)}
+    print(json.dumps(result, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

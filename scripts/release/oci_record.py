@@ -64,6 +64,18 @@ def payload(image, digest):
     return data
 
 
+def prepare_layout(root, layout, data):
+    from finalize import require
+    require(0 < len(data) <= MAX_RECORD, "release record is too large")
+    (root / TITLE).write_bytes(data)
+    exported = root / "manifest.json"
+    subprocess.run(["oras", "push", "--oci-layout", "--artifact-type", ARTIFACT_TYPE,
+                    "--annotation", "org.opencontainers.image.created=1970-01-01T00:00:00Z",
+                    "--export-manifest", str(exported), f"{layout}:record", f"{TITLE}:application/json"],
+                   cwd=root, check=True, stdout=subprocess.DEVNULL)
+    return digest_of(exported.read_bytes())
+
+
 def read(repo, version, source, trusted_revisions=None):
     from finalize import REVISION, require, require_main_ancestor
     image = repository(repo)
@@ -103,19 +115,12 @@ def publish(repo, version, source, signer, path, *, stage_only=False):
     from finalize import command, require, set_alias, SCRIPTS
     image = repository(repo)
     expected = path.read_bytes()
-    require(0 < len(expected) <= MAX_RECORD, "release record is too large")
     # Generate deterministic manifest bytes before touching the registry. A
     # retry can finish an already signed stage, but never move a release tag.
     with tempfile.TemporaryDirectory() as work:
         root = Path(work)
-        (root / TITLE).write_bytes(expected)
         layout = root / "layout"
-        exported = root / "manifest.json"
-        subprocess.run(["oras", "push", "--oci-layout", "--artifact-type", ARTIFACT_TYPE,
-                        "--annotation", "org.opencontainers.image.created=1970-01-01T00:00:00Z",
-                        "--export-manifest", str(exported), f"{layout}:record", f"{TITLE}:application/json"],
-                       cwd=root, check=True, stdout=subprocess.DEVNULL)
-        digest = digest_of(exported.read_bytes())
+        digest = prepare_layout(root, layout, expected)
         current = resolve(image, version)
         if current is None:
             stage = "record-" + digest.removeprefix("sha256:")

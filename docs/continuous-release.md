@@ -1,0 +1,74 @@
+# OCI release records
+
+The release record binds a protected source commit to immutable OCI artifacts and signed qualification. Both profiles use `ghcr.io/<owner>/<repository>-release` and the existing OCI artifact media type `application/vnd.sphr2k.release.v1+json`. The media type identifies the envelope, which holds a single `release.json` layer. `schemaVersion` identifies the payload. The verifier checks the manifest and layer hashes before trusting any payload fields.
+
+| Profile | Payload | Immutable release alias | Discovery |
+| --- | --- | --- | --- |
+| Versioned CLI and runtime | `schemaVersion: 1` | `vX.Y.Z` | Published immutable GitHub release or its authenticated OCI record, as specified in the [coordinated SemVer contract](coordinated-release.md) |
+| Continuously deployed service | `schemaVersion: 2`, `profile: continuous` | `sha-<full Git commit>` | `main` for the latest promoted record, or its OCI digest |
+
+A repository can use both profiles. Versioned callers continue to use their existing Git tags, record fields, verification policies and optional OCI distribution. A versioned consumer uses the released version for discovery. A continuous caller needs no Git tag, GitHub Release, or SemVer input. A Git commit identifies source. An OCI digest identifies exact record or artifact bytes. Build cache keys have no standing in either profile.
+
+## Continuous record and policy
+
+| Record field | Required contents |
+| --- | --- |
+| `schemaVersion`, `profile` | `2` and `continuous` |
+| `sourceRepository`, `sourceRef`, `sourceRevision` | Canonical `OWNER/REPO`, `refs/heads/main`, full source SHA |
+| `qualification` | Reviewed reusable or caller workflow, its exact SHA, Actions run ID and attempt. The fields are `workflow`, `revision`, `runId`, `runAttempt`. IDs are decimal strings. |
+| `artifacts` | Exact named component inventory. Each entry holds `repository`, `digest`, `mediaType`, and `build`. The digest is SHA-256. Go adapters accept OCI indexes. The `oci` adapter accepts an OCI image manifest with a policy-pinned artifact type. |
+| `artifacts.<name>.build` | Original `sourceRevision`, `transport` (`legacy` or `ghcr-v1`), and `signer` with the original workflow, exact revision, run, and attempt. |
+
+Each caller supplies its policy independently of the record, from reviewed workflow configuration. A consumer pins a reviewed copy of that policy. The policy's `qualifiers` maps trusted workflow paths to lists of exact revisions. Its `components` maps each required component name to its expected OCI `repository`, adapter `kind`, `builders` map of trusted builder workflows and revisions, and `reuseTests` list. An empty `reuseTests` list forbids reuse from older commits. Each record must match the full inventory. Prefer reusable build and qualification workflows at immutable pins so the signer revision can stay stable when caller source advances.
+
+The `runtime` and `cli` adapters apply the existing Go evidence policy, including per-platform SBOM, tests, vulnerability checks and native CLI evidence. The `oci` adapter covers ORAS packages such as prebuilt workers. Its policy also sets `artifactType`, nonempty `buildTests`, and nonempty `qualificationTests`. The adapter requires registry-native SLSA provenance, a single consistent SPDX 2.3 SBOM, passing build tests, and a passing high-severity vulnerability policy bound to that SBOM. At the release invocation it requires a distinct signed result over the same package manifest containing `qualificationTests` plus `reuseTests` if the package came from an older source. Build and qualification must have distinct signer identities or invocations. Language-specific modules can implement their own producer and test suites under this contract. [TypeScript CI issue #9](https://github.com/sphr2k/ci/issues/9).
+
+For example, the policy for a one-component Go service has this shape. Use reviewed workflow pins in the actual policy.
+
+```json
+{
+  "qualifiers": {
+    "owner/build-policy/.github/workflows/qualify.yml": ["1111111111111111111111111111111111111111"]
+  },
+  "components": {
+    "service": {
+      "kind": "runtime",
+      "repository": "ghcr.io/owner/service",
+      "builders": {
+        "sphr2k/ci/.github/workflows/go-oci.yml": ["2222222222222222222222222222222222222222"]
+      },
+      "reuseTests": ["service-integration", "service-policy"]
+    }
+  }
+}
+```
+
+The producer verifies original evidence for each artifact digest, at its own build source and invocation. A reused component must come from an ancestor of the release source and carry additional signed test evidence from the current release qualification invocation. That evidence names the exact artifact manifest as its sole subject and includes the policy's full `reuseTests` list. Its result must be `PASSED` with no failed or warned tests. The qualifier independently signs the exact release record manifest as an in-toto subject, with passing test names `release-component-<name>` for every component. Together these bind the current qualification to the source, artifact digests and original build invocations. These are signed claims from reviewed workflows. See the [evidence contract](evidence.md) and [ADR-005](adr/005-continuous-release.md).
+
+## CI and promotion
+
+The `scripts/release/continuous.py` command is designed for the pinned tools in `mise.toml`. Use the existing builders' unpromoted candidates and their completed evidence. For `go-oci.yml` on a public protected-main push, keep `publish-latest` disabled. For a CLI candidate, use `publish-candidate` with the SemVer release publisher disabled. In a separate reviewed qualification job, run any required reuse tests against the selected immutable artifacts, attach their signed test results, then prepare the release record.
+
+```sh
+python3 scripts/release/continuous.py --repository owner/service --policy policy.json \
+  prepare --record release.json --layout release-layout
+```
+
+`prepare` verifies the components and the current protected-main run context. It writes an unsigned local OCI layout tagged `record` and returns its manifest digest and the test-result predicate to sign. The [registry-native evidence publisher](https://github.com/sphr2k/ci/issues/92) must stage that exact digest in the caller's release package and attach the attestation as an OCI referrer. The record and component results use the standard in-toto [test-result predicate](https://github.com/in-toto/attestation/blob/main/spec/predicates/test-result.md). The subject name is the OCI repository and its SHA-256 value is the manifest digest without the `sha256:` prefix. The predicate identifies source, workflow pin and invocation in the same form as `prepare` emits. Component attestations carry the exact sorted test list required at that invocation in `passedTests`.
+
+Once an approved signer provides that digest and consumer readers are ready, the pinned `release-continuous.yml` workflow takes the `record-digest` and reviewed `policy` JSON inputs. The workflow verifies the record, components and current protected-main tip before publishing. It grants no OIDC signing permission, checks out only shared CI, executes no caller code and needs no deployment credentials. The caller must grant package write access to the release package. Initial activation and actual GHCR readback remain acceptance work in [#98](https://github.com/sphr2k/ci/issues/98).
+
+Promotion writes and reads back `sha-<commit>` first. A retry of that exact record completes an interrupted promotion while the source is still the protected-main tip. A different record digest for the same commit is a collision, including when a new run produces identical components but new qualification metadata. Retain the staged digest and referrers so recovery can use that original qualification. `main` advances only to a fully qualified successor of its authenticated current source. Retain trust in the preceding record signer during policy changes. Old component policies are needed to verify old records for consumption.
+
+The reusable job serializes writers in its caller repository. Restrict write access to the release package and route all alias updates through that single job. ORAS tags are unconditional writes, so out-of-band writers defeat the guarantee. The publisher checks the old `main` value again and checks the protected source tip immediately before the final write. GitHub and GHCR do not provide a joint transaction, so a newer Git commit can land during that write. The next qualified successor can then advance the channel. The job reports success only after registry readback of both aliases. [GitHub concurrency](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-syntax#concurrency), [ORAS tag](https://oras.land/docs/commands/oras_tag/).
+
+## Discovery, consumption and recovery
+
+```sh
+python3 scripts/release/continuous.py --repository owner/service --policy policy.json \
+  verify --reference main
+```
+
+The verifier resolves `main` once. The result gives `record` as `repository@sha256:…`, `sourceRevision` as the Git SHA, and `artifacts` as a map of component names to `repository@sha256:…`. Fetch and deploy only those verified immutable artifact references. A one-component service can use its verified artifact directly, without supplying the release record to the deployment tool. Run the same command with the bare digest to skip channel lookup, or with `sha-<commit>` to discover a known commit and check its source identity. The deployment system can retain prior record and artifact digests for rollback.
+
+Rollback verifies the prior record digest with the appropriate reviewed policy and restores the verified artifact digests in the consumer. Neither release alias is moved back. To expose a rollback through `main`, commit the rollback to protected `main` and qualify the selected artifacts for that new source. Preserve existing source checks, immutable aliases and historical readers when onboarding. Registry verification precedes publisher activation under [#86](https://github.com/sphr2k/ci/issues/86), [#91](https://github.com/sphr2k/ci/issues/91), [#92](https://github.com/sphr2k/ci/issues/92) and [#93](https://github.com/sphr2k/ci/issues/93).

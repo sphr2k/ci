@@ -30,7 +30,8 @@ def matches(proof, expected, verified, repo, run, attempt):
         return False
 
 
-def main():
+def main(*, legacy_receipt=False):
+    import sys
     import json
     import pathlib
     import subprocess
@@ -79,10 +80,13 @@ def main():
                         continue
                     proof_path = path / "source-proof.json"
                     proof_path.write_bytes(raw)
-                    cmd = ["gh", "attestation", "verify", str(proof_path), "--repo", repo,
-                           "--source-digest", proof["commit"], "--source-ref", f"refs/pull/{number}/merge",
-                           "--signer-workflow", "sphr2k/ci/.github/workflows/go-product.yml",
-                           "--signer-digest", expected["checker"], "--deny-self-hosted-runners", "--format", "json"]
+                    cmd = [sys.executable, str(pathlib.Path(__file__).with_name("registry_verify.py")),
+                           "--file", str(proof_path), "--repo", repo,
+                           "--source", proof["commit"], "--ref", f"refs/pull/{number}/merge",
+                           "--workflow", "sphr2k/ci/.github/workflows/go-product.yml",
+                           "--revision", expected["checker"], "--run", str(run_id), "--attempt", str(attempt)]
+                    if legacy_receipt:
+                        cmd.append("--legacy-receipt")
                     verified = json.loads(subprocess.check_output(cmd, timeout=60, stderr=subprocess.DEVNULL))
                     if matches(proof, expected, verified, repo, run_id, attempt):
                         print(f"Reused authenticated source checks from PR #{number}, run {run_id}, attempt {attempt}.")
@@ -94,5 +98,9 @@ def main():
 
 
 if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--legacy-receipt", action="store_true")
+    args = parser.parse_args()
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        output.write(f"reuse={'true' if main() else 'false'}\n")
+        output.write(f"reuse={'true' if main(legacy_receipt=args.legacy_receipt) else 'false'}\n")

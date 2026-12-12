@@ -60,7 +60,7 @@ jobs:
           install: false
           cache: false
       - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
-        run: .ci/scripts/install-tools.sh gh
+        run: .ci/scripts/install-tools.sh gh oras
       - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
         env:
           GH_TOKEN: ${{ github.token }}
@@ -70,10 +70,10 @@ jobs:
           set -euo pipefail
           for delay in 0 3 10; do
             sleep "$delay"
-            if gh attestation verify "$RUNNER_TEMP/go-source-check.txt" --repo "$GITHUB_REPOSITORY" \
-              --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" \
-              --signer-workflow sphr2k/ci/.github/workflows/go-product.yml \
-              --signer-digest "$SHARED_REVISION" --deny-self-hosted-runners; then
+            if python3 ".ci/scripts/registry_verify.py" --legacy-receipt --file "$RUNNER_TEMP/go-source-check.txt" \
+              --repo "$GITHUB_REPOSITORY" --source "$GITHUB_SHA" --ref "$GITHUB_REF" \
+              --workflow "sphr2k/ci/.github/workflows/go-product.yml" --revision "$SHARED_REVISION" \
+              --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" >/dev/null; then
               exit 0
             fi
           done

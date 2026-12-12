@@ -55,7 +55,11 @@ class DiscoveryTest(unittest.TestCase):
             archive.writestr("source-proof.json", json.dumps(proof))
         def command(args, **kwargs):
             target = args[-1]
-            if args[1:3] == ["attestation", "verify"]:
+            if args[1].endswith("registry_verify.py"):
+                self.assertNotIn("--legacy-receipt", args)
+                for flag, value in (("--run", "123"), ("--attempt", "1"), ("--source", "c"*40),
+                                    ("--ref", "refs/pull/1/merge"), ("--revision", "b"*40)):
+                    self.assertEqual(args[args.index(flag)+1], value)
                 return json.dumps(signed).encode()
             if target.endswith("/pulls?per_page=100"):
                 return json.dumps([{"number": 1, "merged_at": "date", "merge_commit_sha": "d" * 40,
@@ -74,7 +78,7 @@ class DiscoveryTest(unittest.TestCase):
         with patch.dict(os.environ, env), patch("subprocess.check_output", side_effect=command):
             self.assertTrue(source_reuse.main())
         def failure(args, **kwargs):
-            if args[1:3] == ["attestation", "verify"]:
+            if args[1].endswith("registry_verify.py"):
                 raise subprocess.CalledProcessError(1, args)
             return command(args, **kwargs)
         with patch.dict(os.environ, env), patch("subprocess.check_output", side_effect=failure):

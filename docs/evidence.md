@@ -132,3 +132,19 @@ the rollback path while consumers are upgraded.
 The [continuous OCI release profile](continuous-release.md) uses the same OCI
 release envelope and binds each component's original build evidence and current
 release qualification to immutable subjects.
+
+### Registry-native Kairos publication
+
+The Kairos release and approval workflows use the locked `@actions/attest`
+3.2.0 toolkit with `sigstore: github`, an empty storage token and
+`skipWrite: true`. The signing job checks out only its own pinned revision.
+ORAS attaches a v0.3 Sigstore bundle to the immutable subject. GitHub CLI
+authenticates registry readback for the exact workflow, source and attempt.
+Timestamp or readback failure stops the job. There is no public-log fallback.
+GitHub TSA avoids publishing private metadata to Rekor and gives up the
+independent public log. Keep the GHCR subject and its referrers together.
+
+Rotate the build, approval and media workflows as a set. Authorize the new
+revision in consumers before any new approval. Retain the previous pins for
+already approved images. Rolling back the caller pins does not authorize an
+image or lower the locally recorded approval sequence.

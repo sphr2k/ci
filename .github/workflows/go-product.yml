@@ -206,8 +206,8 @@ jobs:
           value="$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$DIRECTORY"
           printf '%s\n' "$value" > "$RUNNER_TEMP/go-source-check.txt"
           printf 'value=%s\n' "$value" >> "$GITHUB_OUTPUT"
-      - # The transparency log fails intermittently; retry before failing the job.
-        id: attest-1-1
+      # The transparency log fails intermittently; retry before failing the job.
+      - id: attest-1-1
         if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private && inputs.version != ''
         continue-on-error: true
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
@@ -252,8 +252,8 @@ jobs:
               commit=os.environ['GITHUB_SHA'], run=os.environ['GITHUB_RUN_ID'], attempt=os.environ['GITHUB_RUN_ATTEMPT'])
           Path(os.environ['RUNNER_TEMP'], 'source-proof.json').write_text(json.dumps(proof, sort_keys=True) + '\n')
           PYPROOF
-      - # The transparency log fails intermittently; retry before failing the job.
-        id: attest-2-1
+      # The transparency log fails intermittently; retry before failing the job.
+      - id: attest-2-1
         if: inputs.reuse-source-checks && github.event_name == 'pull_request' && github.run_attempt == 1 && github.event.pull_request.head.repo.full_name == github.repository && !github.event.repository.private && needs.source-race.outputs.runner == needs.source-analysis.outputs.runner
         continue-on-error: true
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6

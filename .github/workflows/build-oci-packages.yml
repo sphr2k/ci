@@ -1,0 +1,167 @@
+name: Build and attest OCI packages
+on:
+  workflow_call:
+    inputs:
+      policy:
+        type: string
+        required: true
+    outputs:
+      record:
+        value: ${{ jobs.publish.outputs.record }}
+permissions: {}
+jobs:
+  build:
+    if: >-
+      github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      attempt: ${{ steps.prepare.outputs.attempt }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - id: prepare
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_POLICY: ${{ inputs.policy }}
+          BUILDER_REF: ${{ job.workflow_ref }}
+          BUILDER_SHA: ${{ job.workflow_sha }}
+        run: |
+          python3 -B .ci/scripts/release/package_build.py prepare "$RUNNER_TEMP"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh oras syft
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+        with:
+          version: 0.13.13
+          enable-cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: source
+          persist-credentials: false
+      - name: Run the application package adapter
+        working-directory: source
+        env:
+          OCI_BUILD_JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
+          OCI_BUILD_JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: |
+          ./scripts/build-oci-packages "$RUNNER_TEMP/packages" "$RUNNER_TEMP/policy.json" \
+            "$RUNNER_TEMP/qualification.json" "$GITHUB_WORKSPACE/.ci"
+      - name: Transfer the OCI layout and evidence as one opaque file
+        run: |
+          tar --format=ustar -cf "$RUNNER_TEMP/packages-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.tar" \
+            -C "$RUNNER_TEMP/packages" layout spdx record.json
+      - id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          archive: false
+          path: ${{ runner.temp }}/packages-${{ github.run_id }}-${{ github.run_attempt }}.tar
+          if-no-files-found: error
+          retention-days: 1
+  assess:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+    outputs:
+      artifact: ${{ needs.build.outputs.artifact }}
+      attempt: ${{ steps.scan.outputs.attempt }}
+      results: ${{ steps.scan.outputs.results }}
+    steps:
+      - name: Require this attempt and exactly one build artifact
+        env:
+          ARTIFACT_ID: ${{ needs.build.outputs.artifact }}
+          ATTEMPT: ${{ needs.build.outputs.attempt }}
+        run: '[[ "$ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,14}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh grype
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.artifact }}
+          skip-decompress: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/packages
+      - id: scan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_POLICY: ${{ inputs.policy }}
+          BUILDER_REF: ${{ job.workflow_ref }}
+          BUILDER_SHA: ${{ job.workflow_sha }}
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-build
+          GRYPE_CHECK_FOR_APP_UPDATE: 'false'
+        run: |
+          grype db update
+          python3 -B .ci/scripts/release/package_build.py assess "$RUNNER_TEMP/packages"
+          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+  publish:
+    needs: assess
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      record: ${{ steps.publish.outputs.record }}
+    steps:
+      - name: Require this attempt and exactly one assessed artifact
+        env:
+          ARTIFACT_ID: ${{ needs.assess.outputs.artifact }}
+          ATTEMPT: ${{ needs.assess.outputs.attempt }}
+        run: '[[ "$ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,14}$ ]]'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh gh oras
+      - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.assess.outputs.artifact }}
+          skip-decompress: true
+          digest-mismatch: error
+          path: ${{ runner.temp }}/packages
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_POLICY: ${{ inputs.policy }}
+          BUILDER_REF: ${{ job.workflow_ref }}
+          BUILDER_SHA: ${{ job.workflow_sha }}
+          ASSESSMENTS: ${{ needs.assess.outputs.results }}
+        run: python3 -B .ci/scripts/release/package_build.py publish "$RUNNER_TEMP/packages"

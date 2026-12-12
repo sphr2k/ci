@@ -28,21 +28,26 @@ function M.options(options, tool)
     assert(binary and binary:match("^[a-zA-Z0-9][a-zA-Z0-9_.-]*$"), "binary must be a plain filename")
     local prefix = options.tag_prefix or ""
     assert(prefix == "" or prefix:match("^[%w_][%w_.-]*$"), "invalid tag_prefix")
-    local key = options.public_key
+    local source = options.source
     local issuer, subject = options.issuer, options.subject
-    local verification = options.verification or "cosign"
-    assert(verification == "cosign" or verification == "digest", "verification must be cosign or digest")
+    local verification = options.verification or "attestation"
+    assert(verification == "attestation" or verification == "digest", "verification must be attestation or digest")
     local digest = options.digest and M.digest(options.digest)
     if verification == "digest" then
         assert(digest, "verification=digest requires an explicit index digest")
-        assert(not key and not issuer and not subject, "digest mode does not accept signer options")
-    elseif key then
-        required(key, "public_key")
-        assert(not issuer and not subject, "use public_key OR issuer and subject")
+        assert(
+            not options.public_key and not source and not issuer and not subject,
+            "digest mode does not accept signer options"
+        )
     else
-        required(issuer, "issuer")
-        required(subject, "subject")
-        assert(issuer:match("^https://"), "issuer must use https")
+        assert(not options.public_key, "public_key requires the legacy plugin")
+        required(source, "source")
+        assert(source:match("^[%w_%.%-]+/[%w_%.%-]+$"), "source must be owner/repo")
+        assert(issuer == "https://token.actions.githubusercontent.com", "expected GitHub Actions issuer")
+        local revision = required(subject, "subject"):match(
+            "^https://github%.com/[%w_.%-]+/[%w_.%-]+/%.github/workflows/[%w_.%-]+%.ya?ml@([0-9a-f]+)$"
+        )
+        assert(revision and #revision == 40, "expected exact workflow identity pinned to a commit")
     end
     assert(
         options.verify == nil and options.insecure == nil,
@@ -52,7 +57,7 @@ function M.options(options, tool)
         repository = repository,
         binary = binary,
         prefix = prefix,
-        key = key,
+        source = source,
         issuer = issuer,
         subject = subject,
         digest = digest,

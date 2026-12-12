@@ -83,23 +83,54 @@ local function manifest(repository, digest, path, descriptor)
     return json.decode(file.read(path))
 end
 
-local function verify(ref, options, download_path)
-    -- Parallel installs must not overwrite one another's TUF metadata between
-    -- the updater's atomic rename and read-back verification.
-    local tuf_root = file.join_path(download_path, "tuf")
-    if options.key then
-        run('cosign verify --timeout 90s --key "$KEY" "$REF"', { KEY = options.key, REF = ref, TUF_ROOT = tuf_root })
-    else
+local bundle_type = "application/vnd.dev.sigstore.bundle.v0.3+json"
+local provenance = "https://slsa.dev/provenance/v1"
+
+local function verify(options, digest, path, index_path)
+    local discovery = json.decode(
         run(
-            'cosign verify --timeout 90s --certificate-oidc-issuer "$ISSUER" --certificate-identity "$SUBJECT" "$REF"',
-            {
-                TUF_ROOT = tuf_root,
-                ISSUER = options.issuer,
-                SUBJECT = options.subject,
-                REF = ref,
-            }
+            'oras discover --plain-http=false --depth 1 --format json --artifact-type "$TYPE" "$REF"',
+            { TYPE = bundle_type, REF = options.repository .. "@" .. digest }
         )
+    )
+    assert(discovery.digest == digest and type(discovery.referrers) == "table", "wrong referrer subject")
+    for _, entry in ipairs(discovery.referrers) do
+        -- Annotations can only narrow the search. gh authenticates the predicate and index bytes.
+        local hint = (entry.annotations or {})["dev.sigstore.bundle.predicateType"]
+        if not hint or hint == provenance then
+            contract.descriptor(entry, contract.manifest_type, 1024 * 1024)
+            local referrer = manifest(options.repository, entry.digest, file.join_path(path, "referrer.json"), entry)
+            assert(
+                referrer.artifactType == bundle_type and referrer.subject.digest == digest and #referrer.layers == 1,
+                "invalid bundle manifest"
+            )
+            local layer = contract.descriptor(referrer.layers[1], bundle_type, 16 * 1024 * 1024)
+            local bundle = file.join_path(path, "bundle.json")
+            run(
+                'oras blob fetch --plain-http=false --output "$FILE" "$REF"',
+                { FILE = bundle, REF = options.repository .. "@" .. layer.digest }
+            )
+            check_file(bundle, layer)
+            -- Reproducible releases can have several signers. Require a full match on one bundle.
+            local ok = pcall(
+                run,
+                'gh attestation verify "$INDEX" --bundle "$BUNDLE" --repo "$SOURCE" --cert-identity "$SUBJECT" --cert-oidc-issuer "$ISSUER" --deny-self-hosted-runners --predicate-type "$PREDICATE" --format json > /dev/null',
+                {
+                    INDEX = index_path,
+                    BUNDLE = bundle,
+                    SOURCE = options.source,
+                    SUBJECT = options.subject,
+                    ISSUER = options.issuer,
+                    PREDICATE = provenance,
+                    XDG_CACHE_HOME = file.join_path(path, "gh-cache"),
+                }
+            )
+            if ok then
+                return
+            end
+        end
     end
+    error("no verified SLSA provenance for this index, source and workflow")
 end
 
 function M.list_versions(ctx)
@@ -121,12 +152,11 @@ function M.install(ctx)
     )
     local digest = contract.digest(resolved)
     assert(not options.digest or digest == options.digest, "configured index digest does not match resolved tag")
-    local ref = options.repository .. "@" .. digest
-    if options.verification == "cosign" then
-        verify(ref, options, ctx.download_path)
+    local index_path = file.join_path(ctx.download_path, "index.json")
+    local index = manifest(options.repository, digest, index_path)
+    if options.verification == "attestation" then
+        verify(options, digest, ctx.download_path, index_path)
     end
-
-    local index = manifest(options.repository, digest, file.join_path(ctx.download_path, "index.json"))
     local selected = contract.select(index, os_name, arch)
     local child =
         manifest(options.repository, selected.digest, file.join_path(ctx.download_path, "manifest.json"), selected)

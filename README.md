@@ -38,7 +38,7 @@ Its Lua entry points live at the repository root so mise can install it from
 a pinned Git commit. Plugin tools and tasks use a separate mise environment.
 
 ```sh
-mise -E plugin install --locked lua stylua lua-language-server oras cosign shellcheck actionlint
+mise -E plugin install --locked lua stylua lua-language-server oras gh shellcheck actionlint
 mise -E plugin run plugin-ci
 ```
 

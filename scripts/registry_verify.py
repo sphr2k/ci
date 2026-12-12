@@ -10,6 +10,7 @@ import tempfile
 
 import oci_bundles as oci
 
+ISSUER = "https://token.actions.githubusercontent.com"
 PROVENANCE = "https://slsa.dev/provenance/v1"
 FILE_TYPE = "application/vnd.sphr2k.ci.file.v1"
 
@@ -52,26 +53,20 @@ def installer_invocation(args, result):
 
 
 def verify(args, work):
-    if getattr(args, "legacy_receipt", False):
-        # Only same-revision workflow callers select the historical receipt store.
-        if not args.file or args.predicate != PROVENANCE:
-            raise ValueError("legacy receipt lookup requires a provenance file")
-        cmd = ["gh", "attestation", "verify", str(args.file)]
+    if args.file:
+        path = args.file
+        image, digest = file_subject(args.repo, path)
     else:
-        if args.file:
-            path = args.file
-            image, digest = file_subject(args.repo, path)
-        else:
-            image, digest = args.oci.split("@")
-            path = work / "manifest.json"
-            path.write_bytes(oci.fetch(image, digest, "manifest", "fetch"))
-        bundle = work / "evidence.jsonl"
-        bundle.write_text("".join(json.dumps(b) + "\n" for b in oci.bundles(image, digest)))
-        cmd = ["gh", "attestation", "verify", str(path), "--bundle", str(bundle)]
+        image, digest = args.oci.split("@")
+        path = work / "manifest.json"
+        path.write_bytes(oci.fetch(image, digest, "manifest", "fetch"))
+    bundle = work / "evidence.jsonl"
+    bundle.write_text("".join(json.dumps(b) + "\n" for b in oci.bundles(image, digest)))
+    cmd = ["gh", "attestation", "verify", str(path), "--bundle", str(bundle)]
     cmd.extend([
            "--repo", args.repo, "--source-ref", args.ref,
            "--signer-workflow", args.workflow, "--deny-self-hosted-runners",
-           "--cert-oidc-issuer", "https://token.actions.githubusercontent.com",
+           "--cert-oidc-issuer", ISSUER,
            "--predicate-type", args.predicate, "--format", "json"])
     if args.roots:
         cmd.extend(["--custom-trusted-root", str(args.roots)])
@@ -104,7 +99,6 @@ def main():
     for option in ("repo", "workflow", "ref", "source", "revision", "run", "attempt"):
         parser.add_argument("--" + option, required=True)
     parser.add_argument("--predicate", default=PROVENANCE)
-    parser.add_argument("--legacy-receipt", action="store_true")
     parser.add_argument("--installer-qualification", action="store_true")
     parser.add_argument("--roots", type=Path)
     args = parser.parse_args()

@@ -56,6 +56,8 @@ def check(work, roots, image, digest, repo, ref, source, workflow, revision, run
                            ("run", "1"), ("attempt", "2"), ("predicate", "https://example.org/other")):
             with patch.object(args, key, wrong):
                 rejected(key)
+        with patch.object(rv, "ISSUER", "https://untrusted.example"):
+            rejected("incorrect OIDC issuer")
         fetch.return_value = raw + b" "
         rejected("different subject bytes")
         fetch.return_value = raw

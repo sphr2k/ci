@@ -45,15 +45,7 @@ jobs:
           WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: |
           set -euo pipefail
-          if [[ ! "$DIGEST" =~ ^sha256:[a-f0-9]{64}$ ]]; then
-            echo 'Expected a SHA-256 image digest.' >&2
-            exit 2
-          fi
-          gh attestation verify "oci://$IMAGE@$DIGEST" --bundle-from-oci \
-            --repo sphr2k/incus-ops --source-ref refs/heads/main \
-            --predicate-type https://slsa.dev/provenance/v1 \
-            --signer-workflow sphr2k/ci/.github/workflows/kairos-release.yml \
-            --signer-digest "$WORKFLOW_SHA" --deny-self-hosted-runners
+          .ci/scripts/verify-kairos.sh "$IMAGE" "$DIGEST" "$WORKFLOW_SHA" release
           jq -n --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --argjson sequence "$GITHUB_RUN_NUMBER" \
             '{channel: "standalone", approvalRun: $url, sequence: $sequence}' > "$RUNNER_TEMP/approval.json"

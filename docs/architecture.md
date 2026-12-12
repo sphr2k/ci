@@ -4,13 +4,19 @@
 
 GitHub-hosted Actions and GHCR are the initial execution and artifact platform. The shared core owns immutable artifact identities, evidence generation, verification and release policy. Language adapters own compilation, native tests, lint, dependency analysis and package-specific build inputs. Go uses mise locally, native Go, gotestsum, golangci-lint, govulncheck and ko. TypeScript is a later adapter; no Node implementation is implied.
 
-Use standard upstream tools: actions/attest for SLSA v1 and in-toto predicates; Cosign keyless image signing; Syft SPDX 2.3; Grype for vulnerability assessment; crane for OCI discovery/promotion; gh attestation verify and small jq/OPA policy for verified claims. GoReleaser for future standalone CLI artifacts, not required for OCI. No custom runner, signing stack or OCI assembler.
+The locked `@actions/attest` toolkit generates signed evidence with GitHub
+OIDC. ORAS publishes and discovers GHCR referrers. GitHub CLI verifies the
+bundles before local policy evaluates the claims. Syft generates SPDX 2.3
+and Grype evaluates vulnerabilities. GoReleaser packages CLI archives.
+See [ADR-002](adr/002-evidence.md) and [ADR-004](adr/004-cli-oci.md).
 
 ## Workflow API
 
 Versioned reusable workflows called at immutable commit SHA. Go OCI v1 contract: one module in the caller root or the selected relative directory, pure Go static executable, explicit package path relative to the module (default ./cmd/app), Linux amd64/arm64, pinned runtime base, executable accepts --version and exits zero. Future typed inputs may extend test suites; arbitrary shell commands are not signing-policy inputs. The optional Dockerfile backend supports colocated executables on both platforms. It uses the same native smoke, evidence and independent verification chain as the ko backend. Image path is derived from caller repository, not arbitrary supplied registry. Caller owns repo branch protection, publication authorization and package access. No secrets passed to untrusted PRs; no pull_request_target execution of PR code.
 
 Source checks -> candidate push -> immutable index/child resolution -> per-platform runtime tests -> evidence generation -> independent verification -> stable aliases. Build once; no rebuild on promotion. Candidate tags include run ID and attempt. All downstream steps consume verified digests, never mutable tags. Production evidence jobs do not execute caller code or source config. Separate permissions for read-only checks, package writing, attesting/signing and promotion. Hosted runners only. Candidate failures never create stable tags. Serialize promotion; version tags immutable, latest moves only after verified qualification and freshness check. Existing stable tags must not be overwritten. Required jobs may not be skipped, soft-failed or canceled. No claim of reproducible build merely from provenance.
+
+Continuous services and versioned products share the [OCI release record](continuous-release.md). The continuous profile separates original build evidence from current release qualification and publishes a verified component inventory behind one digest.
 
 ## Toolchain
 
@@ -65,7 +71,9 @@ and exact version. It runs the Go source checks, then creates
 provider ZIPs for macOS arm64, Linux amd64 and Linux arm64 in an OpenTofu OCI
 index. PR runs produce a workflow artifact with a read-only token. The
 protected-main publisher downloads the archive without checking out caller
-source, publishes an attested GHCR candidate, then assigns the version tag.
+source and checks the candidate digest against the downloaded OCI layout.
+It signs the provider index with GitHub TSA and reads its GHCR provenance
+back for the exact source, workflow and attempt before assigning the version tag.
 Existing version tags must resolve to the same digest. The caller owns package
 visibility and consumers pin their provider version and lock-file checksums.
 
@@ -90,3 +98,5 @@ Artifacts expire after seven days; OCI upload/import belongs to the consumer.
 A successful media build is not a cloud-boot claim or an additional consumer
 image promotion gate. Disk size must accommodate the selected image and slots;
 AuroraBoot can reject insufficient space even within the input bounds.
+
+See [stack delivery](stack-cd.md) for the reusable OpenTofu execution contract and consumer-owned approval boundary.

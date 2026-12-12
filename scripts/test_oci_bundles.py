@@ -1,5 +1,6 @@
 import hashlib
 import json
+import subprocess
 import unittest
 from unittest.mock import patch
 
@@ -33,6 +34,13 @@ class OCIBundlesTest(unittest.TestCase):
     def fetch(self, registry):
         with patch("oci_bundles.oras", side_effect=lambda *args: registry[(args[0], args[-1])]):
             return bundles(IMAGE, SUBJECT)
+
+    def test_stalled_discovery_fails_closed(self):
+        with patch("oci_bundles.subprocess.check_output", side_effect=subprocess.TimeoutExpired("oras", 90)) as run:
+            with self.assertRaisesRegex(ValueError, "OCI discover timed out"):
+                bundles(IMAGE, SUBJECT)
+            self.assertEqual(run.call_args.kwargs["timeout"], 90)
+            run.assert_called_once()
 
     def test_reads_content_bound_to_the_exact_subject(self):
         self.assertEqual(self.fetch(self.registry()), [{"mediaType": BUNDLE_TYPE}])

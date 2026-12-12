@@ -1,0 +1,58 @@
+name: Promote verified continuous release
+on:
+  workflow_call:
+    inputs:
+      record-digest:
+        description: Digest of the staged OCI release record and its existing signed qualification
+        type: string
+        required: true
+      policy:
+        description: Reviewed JSON component and signer policy from the protected caller workflow
+        type: string
+        required: true
+    outputs:
+      record:
+        value: ${{ jobs.promote.outputs.record }}
+permissions: {}
+jobs:
+  promote:
+    if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
+    concurrency:
+      group: oci-continuous-release-main
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      attestations: read
+      packages: write
+    outputs:
+      record: ${{ steps.promote.outputs.record }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh oras cosign gh
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: promote
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECORD_DIGEST: ${{ inputs.record-digest }}
+          RELEASE_POLICY: ${{ inputs.policy }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$RELEASE_POLICY" > "$RUNNER_TEMP/release-policy.json"
+          result=$(python3 .ci/scripts/release/continuous.py --repository "$GITHUB_REPOSITORY" \
+            --policy "$RUNNER_TEMP/release-policy.json" promote --digest "$RECORD_DIGEST")
+          printf 'record=%s\n' "$(jq -er .record <<< "$result")" >> "$GITHUB_OUTPUT"

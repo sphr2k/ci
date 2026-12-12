@@ -294,10 +294,13 @@ def upload_missing(repo, release, directory):
     print(f"Uploaded and verified {len(pending)} draft assets", flush=True)
 
 
-def verify_published(repo, release, version, source, directory):
+def verify_published(repo, release, version, source, directory, registry=False):
     require(release["draft"] is False and release["immutable"] is True and
             release["tag_name"] == version and release["target_commitish"] == source,
             "GitHub release is not published and immutable at the expected source")
+    if registry:
+        require(release["assets"] == [] and not any(directory.iterdir()), "unexpected GitHub release assets")
+        return
     expected = sorted((path.name, sha256(path)) for path in directory.iterdir())
     for delay in (0, 3, 10):
         if delay:
@@ -375,6 +378,7 @@ def finalize(args, directory):
     if release is None and args.registry_only_record:
         require(args.oci_record, "registry-only records require OCI publication")
         record["recordDistribution"] = "oci-only"
+        record["evidence"]["transport"] = "ghcr-v1"
     registry_only = record.get("recordDistribution") == "oci-only"
     oci_only = record.get("cliDistribution") == "oci-only"
     with tempfile.TemporaryDirectory() as work:
@@ -394,6 +398,13 @@ def finalize(args, directory):
     if not registry_only:
         (directory / "release.json").write_bytes(expected_record)
     if not release:
+        # Sign before reservation. Retries promote the original authenticated
+        # stage without signing an earlier attempt with a new invocation.
+        if registry_only:
+            with tempfile.TemporaryDirectory() as work:
+                path = Path(work) / "release.json"
+                path.write_bytes(expected_record)
+                oci_record.publish(repo, version, source, record["recordSigner"], path, stage_only=True)
         notes = base64.b64decode(args.notes, validate=True).decode("utf-8").replace(RECORD_MARKER, "")
         reserved = base64.b64encode(record_text(record).encode()).decode()
         location = (f"`{oci_record.repository(repo)}:{version}`" if registry_only else "`release.json`")
@@ -424,7 +435,7 @@ def finalize(args, directory):
     ensure_git_tag(repo, version, source)
     for artifact in record["artifacts"].values():
         require(alias_exists(artifact, version), "published OCI tag is missing")
-    verify_published(repo, published, version, source, directory)
+    verify_published(repo, published, version, source, directory, record["evidence"].get("transport") == "ghcr-v1")
     if "recordSigner" in record:
         require(oci_record.read(repo, version, source, {record["recordSigner"]}) ==
                 expected_record, "OCI record differs from published release")

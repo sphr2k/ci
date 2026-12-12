@@ -83,7 +83,6 @@ jobs:
       contents: read
       packages: write
       id-token: write
-      attestations: write
     outputs:
       repository: ${{ steps.candidate.outputs.repository }}
       digest: ${{ steps.candidate.outputs.digest }}
@@ -118,56 +117,26 @@ jobs:
           PROVIDER: ${{ inputs.provider }}
         run: |
           set -euo pipefail
+          [[ "$PROVIDER" =~ ^[a-z0-9][a-z0-9_-]*$ ]]
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
           repository="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tofu-provider-$PROVIDER"
           candidate="$repository:build-$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          oras cp --from-oci-layout "$RUNNER_TEMP/tofu-provider/layout:$VERSION" "$candidate"
+          layout="$RUNNER_TEMP/tofu-provider/layout:$VERSION"
+          expected=$(oras resolve --oci-layout "$layout")
+          oras cp --from-oci-layout "$layout" "$candidate"
           digest=$(oras resolve "$candidate")
-          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ && "$digest" == "$expected" ]]
           echo "repository=$repository" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-      # The transparency log fails intermittently; retry before failing the job.
-      - id: attest-1-1
-        continue-on-error: true
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ steps.candidate.outputs.repository }}
-          subject-digest: ${{ steps.candidate.outputs.digest }}
-          push-to-registry: true
-      - id: attest-1-2
-        if: steps.attest-1-1.outcome == 'failure'
-        continue-on-error: true
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ steps.candidate.outputs.repository }}
-          subject-digest: ${{ steps.candidate.outputs.digest }}
-          push-to-registry: true
-      - id: attest-1-3
-        if: steps.attest-1-2.outcome == 'failure'
-        continue-on-error: true
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ steps.candidate.outputs.repository }}
-          subject-digest: ${{ steps.candidate.outputs.digest }}
-          push-to-registry: true
-      - id: attest-1-4
-        if: steps.attest-1-3.outcome == 'failure'
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ steps.candidate.outputs.repository }}
-          subject-digest: ${{ steps.candidate.outputs.digest }}
-          push-to-registry: true
-      - name: Verify the published provenance
+      - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
+      - name: Sign and verify the provider index through GHCR
         env:
-          GH_TOKEN: ${{ github.token }}
           REPOSITORY: ${{ steps.candidate.outputs.repository }}
           DIGEST: ${{ steps.candidate.outputs.digest }}
-          SIGNER_REPO: ${{ job.workflow_repository }}
           SIGNER_SHA: ${{ job.workflow_sha }}
         run: |
-          set -euo pipefail
-          python3 .ci/scripts/registry_verify.py --oci "$REPOSITORY@$DIGEST" --repo "$GITHUB_REPOSITORY" \
-            --ref refs/heads/main --source "$GITHUB_SHA" --workflow "$SIGNER_REPO/.github/workflows/tofu-provider.yml" \
-            --revision "$SIGNER_SHA" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" >/dev/null
+          .ci/scripts/registry/publish.sh "$REPOSITORY" "$DIGEST" \
+            sphr2k/ci/.github/workflows/tofu-provider.yml "$SIGNER_SHA"
       - name: Publish immutable provider version
         env:
           REPOSITORY: ${{ steps.candidate.outputs.repository }}

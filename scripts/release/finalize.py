@@ -119,6 +119,8 @@ def validate_record(record, repo, version, source, signer_revisions, binary):
     require(previous is None or VERSION.fullmatch(previous), "invalid previous release version")
     require(record["evidence"].get("transport", "legacy") in ("legacy", "ghcr-v1"),
             "unsupported evidence transport")
+    if record["evidence"].get("transport") == "ghcr-v1":
+        require(record.get("recordDistribution") == "oci-only", "registry evidence requires an OCI-only record")
     for key in ("runId", "runAttempt"):
         checked_number(record["evidence"][key])
     require(record["evidence"].get("cliQualification", "native") in ("native", "archives"),

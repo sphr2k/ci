@@ -108,6 +108,7 @@ class ReleaseVerificationTest(unittest.TestCase):
     def test_asset_free_release_reads_only_verified_oci_bytes(self):
         release = {"draft": False, "prerelease": False, "immutable": True,
                    "tag_name": VERSION, "target_commitish": SOURCE}
+        release["assets"] = []
         record = {"version": VERSION, "sourceRevision": SOURCE, "recordSigner": SHARED,
                   "recordDistribution": "oci-only"}
         data = (json.dumps(record, indent=2) + "\n").encode()
@@ -129,8 +130,17 @@ class ReleaseVerificationTest(unittest.TestCase):
                 verify.load_release_record(REPO, VERSION, path, {SHARED})
             read.return_value = data
             command.return_value = release_attestation("unexpected.tar.gz")
-            with self.assertRaisesRegex(ValueError, "missing or duplicate attested"):
+            with self.assertRaisesRegex(ValueError, "unexpected legacy release assets"):
                 verify.load_release_record(REPO, VERSION, path, {SHARED})
+            command.reset_mock()
+            record["evidence"] = {"transport": "ghcr-v1", "runId": "17", "runAttempt": "2"}
+            read.return_value = json.dumps(record).encode()
+            self.assertEqual(verify.load_release_record(REPO, VERSION, path, {SHARED}), (record, SOURCE))
+            command.assert_not_called()
+            read.side_effect = ValueError("invalid signature")
+            with self.assertRaisesRegex(ValueError, "invalid signature"):
+                verify.load_release_record(REPO, VERSION, path, {SHARED})
+            command.assert_not_called()
 
     def test_require_exact_installer_result_when_configured(self):
         record = {"version": VERSION, "sourceRevision": SOURCE, "artifacts": {"cli": {"digest": ROOTS["cli"]}}}
@@ -149,3 +159,21 @@ class ReleaseVerificationTest(unittest.TestCase):
             verify.verify_installer(REPO, workflow, Path("release.json"), record)
             self.assertIn(workflow, command.call_args.args)
             self.assertIn("refs/heads/main", command.call_args.args)
+
+    def test_registry_installer_binds_release_attempt(self):
+        record = {"version": VERSION, "sourceRevision": SOURCE, "artifacts": {"cli": {"digest": ROOTS["cli"]}},
+                  "evidence": {"transport": "ghcr-v1", "runId": "17", "runAttempt": "2"}}
+        workflow = f"{REPO}/.github/workflows/installer.yml"
+        with patch.object(finalize, "command", return_value="[]") as command:
+            with self.assertRaisesRegex(ValueError, "qualification"):
+                verify.verify_installer(REPO, workflow, Path("release.json"), record)
+            args = command.call_args.args
+            self.assertTrue(args[1].endswith("registry_verify.py"))
+            for key, value in (("--workflow", workflow), ("--run", "17"), ("--attempt", "2"),
+                               ("--source", SOURCE), ("--revision", SOURCE), ("--predicate", verify.INSTALLER_PREDICATE)):
+                self.assertEqual(args[args.index(key)+1], value)
+            predicate = {"version": VERSION, "sourceRevision": SOURCE, "cliDigest": ROOTS["cli"], "result": "passed"}
+            command.return_value = json.dumps([{"verificationResult": {"statement": {"predicate": value}}}
+                                               for value in (predicate, dict(predicate, result="failed"))])
+            with self.assertRaisesRegex(ValueError, "conflicting"):
+                verify.verify_installer(REPO, workflow, Path("release.json"), record)

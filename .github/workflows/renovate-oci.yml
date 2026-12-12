@@ -1,0 +1,32 @@
+name: Scheduled OCI discovery
+on:
+  workflow_call:
+    inputs:
+      dry-run:
+        type: boolean
+        default: true
+permissions: {}
+jobs:
+  discover:
+    if: github.event_name == 'schedule' && github.ref == 'refs/heads/main'
+    concurrency:
+      group: oci-discovery-${{ github.repository }}
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - name: Discover changes in the calling repository
+        env:
+          FORGE_ORIGIN: ${{ vars.FORGE_ORIGIN }}
+          REGISTRY_READER: ${{ github.token }}
+          DRY_RUN: ${{ inputs.dry-run }}
+        run: python3 -I scripts/renovate_oci.py

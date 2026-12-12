@@ -135,7 +135,7 @@ def test_predicate(repo, source, invocation, tests):
 
 def verified_predicates(repo, source, invocation, image, digest, predicate_type):
     results = json.loads(finalize.command(
-        sys.executable, str(finalize.SCRIPTS / "registry_verify.py"), "--oci", f"{image}@{digest}",
+        sys.executable, "-B", str(finalize.SCRIPTS / "registry_verify.py"), "--oci", f"{image}@{digest}",
         "--repo", repo, "--ref", SOURCE_REF, "--source", source, "--workflow", invocation["workflow"],
         "--revision", invocation["revision"], "--run", invocation["runId"], "--attempt", invocation["runAttempt"],
         "--predicate", predicate_type))
@@ -199,7 +199,8 @@ def verify_components(repo, record, policy):
         else:
             environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_REF=SOURCE_REF, GITHUB_SHA=original,
                                GITHUB_RUN_ID=signer["runId"], GITHUB_RUN_ATTEMPT=signer["runAttempt"],
-                               EVIDENCE_TRANSPORT=build["transport"], CLI_QUALIFICATION="native", RELEASE_CLI_ARCHIVES="")
+                               EVIDENCE_TRANSPORT=build["transport"], CLI_QUALIFICATION="native", RELEASE_CLI_ARCHIVES="",
+                               PYTHONDONTWRITEBYTECODE="1")
             finalize.command(str(finalize.SCRIPTS / "verify-oci.sh"), "image" if spec["kind"] == "runtime" else "cli",
                              image, digest, f"{signer['workflow']}@{signer['revision']}", signer["revision"],
                              env=environment, capture=False, output=sys.stderr)

@@ -92,3 +92,15 @@ workflow with `--installer-workflow OWNER/REPO/.github/workflows/NAME.yml`.
 The matching in-toto attestation uses the immutable `release.json` asset as
 its subject and records the passed installation, version, source commit and
 CLI digest. An unavailable or mismatched attestation blocks qualification.
+
+## Dev builds
+
+A dev build is a signed prerelease without a release. The adopter dispatches its
+own workflow on protected `main` and calls `go-product.yml` with
+`verify-in-finalizer: false` and a version `vX.Y.Z-dev.<sha7>`: the last product
+release plus the first seven hex digits of the source commit. The builders
+publish and sign CLI and runtime by digest with the same signer identities as a
+release, and verify them. There is no plan, finalizer, GitHub release, release
+record or promotion. The adopter's workflow tags both digests with the dev
+version, so a consumer can pin it like a release and verify the same signature.
+`promote-cli.sh` and the release planner accept only release versions.

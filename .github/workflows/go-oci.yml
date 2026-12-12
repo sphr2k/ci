@@ -166,7 +166,7 @@ jobs:
             [[ "$DOCKERFILE" =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ && "$DOCKERFILE" != *..* && -f "$DOCKERFILE" ]]
             version=${RELEASE_VERSION:-$GITHUB_SHA}
             if [[ -n "$RELEASE_VERSION" ]]; then
-              [[ "$RELEASE_VERSION" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]
+              [[ "$RELEASE_VERSION" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-dev[.][0-9a-f]{7})?$ ]]
             fi
             [[ "$version" =~ ^[0-9A-Za-z.+_-]+$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
             epoch=$(git show -s --format=%ct "$GITHUB_SHA")

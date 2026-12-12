@@ -16,9 +16,14 @@ XDG_CACHE_HOME="$work/gh-cache" gh attestation trusted-root > trusted_root.jsonl
 verify_subject() (
   local subject="$1" platform="$2" uri
   cd "$(mktemp -d "$work/subject.XXXXXXXX")"
-  # Cosign writes TUF metadata. Concurrent subjects must not share that store.
-  export TUF_ROOT="$PWD/tuf"
-  cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "https://github.com/$workflow" "$image@$subject" >/dev/null
+  case "${EVIDENCE_TRANSPORT:-legacy}" in
+    legacy)
+      export TUF_ROOT="$PWD/tuf"
+      cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "https://github.com/$workflow" "$image@$subject" >/dev/null
+      ;;
+    ghcr-v1) ;; # The complete verified predicate set below authenticates this subject.
+    *) echo 'Unsupported evidence transport' >&2; exit 1 ;;
+  esac
   if [[ "$platform" == index ]]; then
     cp "$work/index.json" manifest.json
   else
@@ -50,7 +55,13 @@ verify_subject() (
       oras blob fetch --output "$path" "$image@$blob"
     fi
     [[ "$(sha256sum "$path" | cut -d' ' -f1)" == "${blob#sha256:}" ]]
-    gh attestation verify "$path" --custom-trusted-root "$work/trusted_root.jsonl" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --signer-workflow "${workflow%@*}" --signer-digest "$revision" --deny-self-hosted-runners >/dev/null
+    if [[ "${EVIDENCE_TRANSPORT:-legacy}" == ghcr-v1 ]]; then
+      python3 "$base/registry_verify.py" --file "$path" --roots "$work/trusted_root.jsonl" \
+        --repo "$GITHUB_REPOSITORY" --source "$GITHUB_SHA" --ref "$GITHUB_REF" \
+        --workflow "${workflow%@*}" --revision "$revision" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" >/dev/null
+    else
+      gh attestation verify "$path" --custom-trusted-root "$work/trusted_root.jsonl" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --signer-workflow "${workflow%@*}" --signer-digest "$revision" --deny-self-hosted-runners >/dev/null
+    fi
   fi
 )
 children=$(jq -er '.manifests[]|[.digest,(.platform.os+"/"+.platform.architecture)]|@tsv' index.json)

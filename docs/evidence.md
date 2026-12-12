@@ -100,3 +100,24 @@ identity and the recorded SHA-256 checksums of the hydrated database and its
 metadata. Missing or invalid cache entries use the normal fresh database
 download. The scanner still checks the database and applies the same
 vulnerability threshold to the exact platform SBOM.
+
+## Registry reader migration
+
+The release verifier recognizes `evidence.transport = ghcr-v1` on a coordinated
+record. A new-format record must authenticate its own raw manifest through SLSA
+v1 provenance from the pinned finalizer on protected main, bound to the exact
+source and recorded run attempt. The format is a dispatch hint until verification
+succeeds. Unknown formats fail closed. Existing records without that field use
+the historical Cosign and archive policy. A verification failure never selects
+the other path.
+
+For file evidence the discovery tag is `file-<lowercase SHA-256 of file bytes>`
+in `ghcr.io/<caller>-evidence`. Resolve it once, check the raw manifest digest,
+require a single layer for those bytes and discover Sigstore referrers by manifest
+digest. Verify the signed statement against the local file itself. A tag or
+unsigned manifest cannot authorize content. Retain subjects and their referrers
+together for the lifetime of the consuming release. A missing bundle blocks a
+required gate. Optional source-check reuse must run the full checks on a miss.
+
+These readers precede publisher activation. The historical workflow pins remain
+the rollback path while consumers are upgraded.

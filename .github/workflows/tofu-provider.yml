@@ -103,7 +103,7 @@ jobs:
         with:
           install: false
           cache: false
-      - run: .ci/scripts/install-tools.sh oras
+      - run: .ci/scripts/install-tools.sh oras gh
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: opentofu-provider-layout
@@ -165,10 +165,9 @@ jobs:
           SIGNER_SHA: ${{ job.workflow_sha }}
         run: |
           set -euo pipefail
-          gh attestation verify "oci://$REPOSITORY@$DIGEST" --repo "$GITHUB_REPOSITORY" \
-            --source-ref refs/heads/main --source-digest "$GITHUB_SHA" \
-            --signer-workflow "$SIGNER_REPO/.github/workflows/tofu-provider.yml" \
-            --signer-digest "$SIGNER_SHA" --deny-self-hosted-runners
+          python3 .ci/scripts/registry_verify.py --oci "$REPOSITORY@$DIGEST" --repo "$GITHUB_REPOSITORY" \
+            --ref refs/heads/main --source "$GITHUB_SHA" --workflow "$SIGNER_REPO/.github/workflows/tofu-provider.yml" \
+            --revision "$SIGNER_SHA" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" >/dev/null
       - name: Publish immutable provider version
         env:
           REPOSITORY: ${{ steps.candidate.outputs.repository }}

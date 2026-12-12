@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Small, deterministic policy/metadata glue; cryptography stays in gh and Cosign."""
+"""Small, deterministic policy/metadata glue; cryptography stays in gh."""
 import argparse
 import json
 import re

@@ -87,10 +87,17 @@ content matching the exact attested copy. Keep the GitHub asset
 until consumers have migrated and the OCI release has passed live readback.
 
 After migration, `registry-only-record` publishes no GitHub assets and removes
-the draft reservation record from the published changelog. GitHub still
-attests the repository, tag and Git source; the absence of asset subjects in
-that verified attestation requires the signed OCI record. No download error
-can select the OCI or historical release path.
+the draft reservation record from the published changelog. An immutable,
+asset-free release requires a signed OCI record for the exact tag and protected
+source. Historical records also require the GitHub release attestation. For
+`ghcr-v1`, the verified finalizer provenance authenticates the record without
+a managed attestation lookup. The release API, immutable tag and protected
+ancestry checks still apply. No download error selects another release path.
+
+When installer qualification is required for `ghcr-v1`, the local installer
+workflow at the release source must attest the exact record bytes in GHCR.
+The release invocation and attempt, version, commit, CLI digest and passing
+result must all match. Conflicting results for that invocation fail closed.
 
 Coordinated platform scans may restore an already prepared Grype database
 from the repository's protected-main cache. The key includes the current

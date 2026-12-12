@@ -16,20 +16,37 @@ INSTALLER_PREDICATE = "https://sphr2k.github.io/ci/installer-result/v1"
 
 
 def verify_installer(repo, workflow, path, record):
-    results = json.loads(finalize.command(
-        "gh", "attestation", "verify", str(path), "--repo", repo,
-        "--signer-workflow", workflow, "--source-ref", "refs/heads/main",
-        "--predicate-type", INSTALLER_PREDICATE, "--deny-self-hosted-runners",
-        "--format", "json",
-    ))
+    evidence = record.get("evidence", {})
+    if evidence.get("transport") == "ghcr-v1":
+        # The local reusable installer workflow is part of the release source.
+        results = json.loads(finalize.command(
+            sys.executable, str(finalize.SCRIPTS / "registry_verify.py"),
+            "--file", str(path), "--repo", repo, "--workflow", workflow,
+            "--ref", "refs/heads/main", "--source", record["sourceRevision"],
+            "--revision", record["sourceRevision"], "--predicate", INSTALLER_PREDICATE,
+            "--run", evidence["runId"], "--attempt", evidence["runAttempt"],
+        ))
+    else:
+        results = json.loads(finalize.command(
+            "gh", "attestation", "verify", str(path), "--repo", repo,
+            "--signer-workflow", workflow, "--source-ref", "refs/heads/main",
+            "--predicate-type", INSTALLER_PREDICATE, "--deny-self-hosted-runners",
+            "--format", "json",
+        ))
     expected = {
         "version": record["version"], "sourceRevision": record["sourceRevision"],
         "cliDigest": record["artifacts"]["cli"]["digest"], "result": "passed",
     }
-    finalize.require(any(
-        result["verificationResult"]["statement"]["predicate"] == expected
-        for result in results
-    ), "missing matching installer qualification")
+    matches = [result["verificationResult"]["statement"]["predicate"] == expected for result in results]
+    if evidence.get("transport") == "ghcr-v1":
+        finalize.require(matches and all(matches), "missing or conflicting installer qualification")
+    else:
+        finalize.require(any(matches), "missing matching installer qualification")
+
+
+def managed_assets(repo, version, source):
+    verified = json.loads(finalize.command("gh", "release", "verify", version, "--repo", repo, "--format", "json"))
+    return finalize.attested_assets(verified, repo, version, source)
 
 
 def load_release_record(repo, version, path, signer_revisions=None):
@@ -44,15 +61,18 @@ def load_release_record(repo, version, path, signer_revisions=None):
     )
     finalize.ensure_git_tag(repo, version, source)
     finalize.require_main_ancestor(repo, source)
-    verified = json.loads(finalize.command("gh", "release", "verify", version, "--repo", repo, "--format", "json"))
-    assets = finalize.attested_assets(verified, repo, version, source)
-    if not assets:
+    # An asset-free immutable release is eligible only with an independently
+    # authenticated registry record. A missing or corrupt record is fatal.
+    if release.get("assets") == []:
         data = oci_record.read(repo, version, source, signer_revisions)
         finalize.require(data is not None, "required OCI release record is missing")
         record = json.loads(data)
         finalize.require(record.get("recordDistribution") == "oci-only", "expected registry-only release record")
+        if record.get("evidence", {}).get("transport") != "ghcr-v1":
+            finalize.require(not managed_assets(repo, version, source), "unexpected legacy release assets")
         path.write_bytes(data)
         return record, source
+    assets = managed_assets(repo, version, source)
     finalize.require(sum(name == "release.json" for name, _ in assets) == 1,
                      "missing or duplicate attested GitHub release record")
     # GHCR can return access denied for a repository that does not exist.

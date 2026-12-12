@@ -10,12 +10,14 @@ import re
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 
 import finalize
 import oci_record
 
 sys.path.insert(0, str(finalize.SCRIPTS))
 import evidence
+import registry_verify
 
 SOURCE_REF = "refs/heads/main"
 TEST_RESULT = "https://in-toto.io/attestation/test-result/v0.1"
@@ -133,12 +135,7 @@ def test_predicate(repo, source, invocation, tests):
     }
 
 
-def verified_predicates(repo, source, invocation, image, digest, predicate_type):
-    results = json.loads(finalize.command(
-        sys.executable, "-B", str(finalize.SCRIPTS / "registry_verify.py"), "--oci", f"{image}@{digest}",
-        "--repo", repo, "--ref", SOURCE_REF, "--source", source, "--workflow", invocation["workflow"],
-        "--revision", invocation["revision"], "--run", invocation["runId"], "--attempt", invocation["runAttempt"],
-        "--predicate", predicate_type))
+def checked_predicates(results, image, digest, predicate_type):
     expected_subject = [{"name": image, "digest": {"sha256": digest.removeprefix("sha256:")}}]
     finalize.require(results, "missing qualification evidence")
     for result in results:
@@ -150,8 +147,16 @@ def verified_predicates(repo, source, invocation, image, digest, predicate_type)
 
 
 def verify_test(repo, source, invocation, image, digest, tests):
-    expected = test_predicate(repo, source, invocation, tests)
-    for predicate, _ in verified_predicates(repo, source, invocation, image, digest, TEST_RESULT):
+    results = json.loads(finalize.command(
+        sys.executable, "-B", str(finalize.SCRIPTS / "registry_verify.py"), "--oci", f"{image}@{digest}",
+        "--repo", repo, "--ref", SOURCE_REF, "--source", source, "--workflow", invocation["workflow"],
+        "--revision", invocation["revision"], "--run", invocation["runId"], "--attempt", invocation["runAttempt"],
+        "--predicate", TEST_RESULT))
+    check_tests(results, image, digest, test_predicate(repo, source, invocation, tests))
+
+
+def check_tests(results, image, digest, expected):
+    for predicate, _ in checked_predicates(results, image, digest, TEST_RESULT):
         finalize.require(predicate == expected, "conflicting qualification evidence")
 
 
@@ -165,12 +170,17 @@ def verify_oci_artifact(repo, artifact, spec):
     finalize.require(manifest.get("schemaVersion") == 2 and manifest.get("mediaType") == oci_record.MANIFEST_TYPE and
                      manifest.get("artifactType") == spec["artifactType"] and manifest.get("layers"),
                      "unexpected OCI component artifact type or manifest")
-    for predicate, certificate in verified_predicates(repo, source, signer, image, digest, PROVENANCE):
+    args = SimpleNamespace(oci=f"{image}@{digest}", file=None, repo=repo, ref=SOURCE_REF, source=source,
+                           workflow=signer["workflow"], revision=signer["revision"], run=signer["runId"],
+                           attempt=signer["runAttempt"], roots=None)
+    with tempfile.TemporaryDirectory() as work:
+        proofs = registry_verify.verify_all(args, Path(work), (PROVENANCE, TEST_RESULT, SBOM, VULNERABILITY))
+    for predicate, certificate in checked_predicates(proofs[PROVENANCE], image, digest, PROVENANCE):
         evidence.verify_provenance(predicate, certificate, repo, source, f"{signer['workflow']}@{signer['revision']}")
-    verify_test(repo, source, signer, image, digest, spec["buildTests"])
+    check_tests(proofs[TEST_RESULT], image, digest, test_predicate(repo, source, signer, spec["buildTests"]))
     inventory = "oci-inventory" in spec["qualificationTests"]
     sboms = set()
-    for predicate, _ in verified_predicates(repo, source, signer, image, digest, SBOM):
+    for predicate, _ in checked_predicates(proofs[SBOM], image, digest, SBOM):
         finalize.require(predicate.get("spdxVersion") == "SPDX-2.3", "unexpected component SBOM version")
         if inventory:
             finalize.require(any(
@@ -182,7 +192,7 @@ def verify_oci_artifact(repo, artifact, spec):
         canonical = json.dumps(predicate, sort_keys=True, separators=(",", ":")).encode()
         sboms.add(hashlib.sha256(canonical).hexdigest())
     finalize.require(len(sboms) == 1, "conflicting component SBOM evidence")
-    for predicate, _ in verified_predicates(repo, source, signer, image, digest, VULNERABILITY):
+    for predicate, _ in checked_predicates(proofs[VULNERABILITY], image, digest, VULNERABILITY):
         if inventory:
             finalize.require(isinstance(predicate.get("scanner"), str) and predicate["scanner"].strip()
                              and re.fullmatch(r"[a-f0-9]{64}", predicate.get("reportSha256", "")),

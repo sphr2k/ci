@@ -7,12 +7,28 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from types import SimpleNamespace
 
 import oci_bundles as oci
 
 ISSUER = "https://token.actions.githubusercontent.com"
 PROVENANCE = "https://slsa.dev/provenance/v1"
 FILE_TYPE = "application/vnd.sphr2k.ci.file.v1"
+
+
+def verify_all(args, work, predicates):
+    """Read one subject snapshot. Each predicate still requires its own gh verification."""
+    for value in (args.source, args.revision):
+        if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{40}", value):
+            raise ValueError("expected immutable source and signer revisions")
+    for value in (args.run, args.attempt):
+        if not isinstance(value, str) or not re.fullmatch("[1-9][0-9]*", value):
+            raise ValueError("invalid invocation")
+    if not predicates or len(set(predicates)) != len(predicates):
+        raise ValueError("expected distinct predicate types")
+    if args.file or getattr(args, "installer_qualification", False):
+        raise ValueError("component snapshot verification requires an OCI subject")
+    return verify(SimpleNamespace(**{**vars(args), "predicates": predicates}), work)
 
 
 def file_target(repo, path):
@@ -65,6 +81,15 @@ def verify(args, work):
     cmd = ["gh", "attestation", "verify", str(path), "--bundle", str(bundle)]
     cmd.extend([
            "--repo", args.repo, "--source-ref", args.ref,
+    ])
+    if getattr(args, "predicates", None):
+        return {kind: verify_predicate(SimpleNamespace(**{**vars(args), "predicate": kind}), cmd.copy())
+                for kind in args.predicates}
+    return verify_predicate(args, cmd)
+
+
+def verify_predicate(args, cmd):
+    cmd.extend([
            "--signer-workflow", args.workflow, "--deny-self-hosted-runners",
            "--cert-oidc-issuer", ISSUER,
            "--predicate-type", args.predicate, "--format", "json"])

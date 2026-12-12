@@ -185,21 +185,51 @@ class GenericOCIComponentTest(unittest.TestCase):
         sbom_hash = hashlib.sha256(json.dumps(sbom, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         vulnerability = {"result": "PASSED", "threshold": "high", "sbomSha256": sbom_hash}
         predicates = {
-            continuous.PROVENANCE: [({"provenance": "verified"}, {"certificate": "verified"})],
-            continuous.SBOM: [(sbom, None)],
-            continuous.VULNERABILITY: [(vulnerability, None)],
+            continuous.PROVENANCE: {"provenance": "verified"},
+            continuous.SBOM: sbom,
+            continuous.VULNERABILITY: vulnerability,
+            continuous.TEST_RESULT: continuous.test_predicate(REPO, SOURCE, self.builder, ["package-tests"]),
         }
+        seen = []
+        uri = f"https://github.com/{REPO}/actions/runs/99/attempts/1"
+        image, digest = self.artifact["repository"], self.artifact["digest"]
+
+        def output(command, *, timeout=None):
+            if command[0] == "oras":
+                self.assertEqual(command[-1], f"{image}@{digest}")
+                return self.raw
+            self.assertEqual(command[:3], ["gh", "attestation", "verify"])
+            self.assertIn("--deny-self-hosted-runners", command)
+            self.assertEqual(command[command.index("--source-digest") + 1], SOURCE)
+            self.assertEqual(command[command.index("--signer-digest") + 1], PIN)
+            kind = command[command.index("--predicate-type") + 1]
+            seen.append((kind, command[command.index("--bundle") + 1]))
+
+            def result(invocation, value):
+                return {"verificationResult": {
+                    "statement": {"subject": [{"name": image, "digest": {"sha256": digest[7:]}}],
+                                  "predicateType": kind, "predicate": value},
+                    "signature": {"certificate": {"runInvocationURI": invocation}},
+                }}
+            history = [result(uri.replace("/99/", f"/{n}/"), {"old": True}) for n in range(1, 42)]
+            return json.dumps(history + [result(uri, predicates[kind])]).encode()
+
         with (
-            patch.object(subprocess, "check_output", return_value=self.raw),
-            patch.object(continuous, "verified_predicates", side_effect=lambda *args: predicates[args[-1]]),
+            patch.object(subprocess, "check_output", side_effect=output),
+            patch.object(continuous.registry_verify.oci, "bundles", return_value=[{}]) as bundles,
             patch.object(continuous.evidence, "verify_provenance") as provenance,
-            patch.object(continuous, "verify_test") as build_tests,
         ):
-            continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
-            provenance.assert_called_once_with({"provenance": "verified"}, {"certificate": "verified"}, REPO, SOURCE,
+            _, inventory = continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+            self.assertEqual(json.loads(inventory), sbom)
+            bundles.assert_called_once_with(image, digest)
+            self.assertCountEqual([kind for kind, _ in seen], predicates)
+            self.assertEqual(len({path for _, path in seen}), 1)
+            provenance.assert_called_once_with({"provenance": "verified"}, {"runInvocationURI": uri}, REPO, SOURCE,
                                                f"{self.builder['workflow']}@{PIN}")
-            build_tests.assert_called_once_with(REPO, SOURCE, self.builder, self.artifact["repository"],
-                                                self.artifact["digest"], ["package-tests"])
+            with patch.dict(self.builder, runAttempt="2"), self.assertRaisesRegex(ValueError, "expected invocation"):
+                continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+            with patch.dict(predicates, {continuous.TEST_RESULT: {"old": True}}), self.assertRaisesRegex(ValueError, "conflicting"):
+                continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
             self.spec["qualificationTests"] = ["oci-inventory"]
             with self.assertRaisesRegex(ValueError, "missing versioned package"):
                 continuous.verify_oci_artifact(REPO, self.artifact, self.spec)

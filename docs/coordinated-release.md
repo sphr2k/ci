@@ -1,5 +1,7 @@
 # Coordinated CLI and runtime releases
 
+Services that publish by source commit can use the [continuous profile](continuous-release.md) of the same OCI release record.
+
 An adopter runs the pinned `release-plan.yml`, `go-cli.yml`, `go-oci.yml`, and
 `release-finalize.yml` at the same shared CI revision. Keep a single serialized
 workflow concurrency group on protected `main` for every release event. Pull
@@ -43,8 +45,13 @@ to completed platform and index evidence and require the finalizer's verificatio
 before reservation or publication. Standalone builders always verify before
 making their verified outputs available or promoting an alias.
 
-Set `reuse-source-checks: false` on `go-product.yml` to run race and static
-analysis afresh. The online vulnerability check always runs.
+The registry-native finalizer requires `oci-only`, `oci-record` and
+`registry-only-record` together. Pin all build and finalizer calls to the same
+revision. Finish pending legacy reservations at their original pin first.
+The finalizer signs the digest-addressed record before draft creation. A retry
+checks the original stage and invocation before promoting the version tag.
+The compatibility input `reuse-source-checks` no longer enables PR proof reuse.
+All three suites run on the current source, including on protected main.
 
 Go source checks run the race suite and static analysis on separate runners.
 GitHub caches reuse downloaded modules and Go compilation outputs. The race
@@ -57,19 +64,18 @@ separate work directories and Sigstore TUF caches. Every verifier must pass
 before the finalizer can reserve or publish a release.
 It recovers the native archives by immutable OCI digest. The GitHub draft
 reserves version, commit, evidence invocation and artifact digests before Git
-or registry version tags are created. Retry uses this same reservation and
-uploads only missing assets. A mismatched Git ref, registry alias, or upload
+or registry version tags are created. Retries verify the same reservation and signed stage before promotion. A mismatched Git ref, registry alias, or upload
 fails closed. Latest aliases are not created. Unpublished blobs from runs that
 never reached a reservation can follow the repository's normal untagged-artifact
 retention; never clean up a reserved digest or a digest referenced by a release.
 
-Consumers wait for the **published immutable GitHub release**, verify its GitHub
-release attestation and `release.json` asset, and independently compare the Git
+Consumers wait for the **published immutable GitHub release**, authenticate the
+GHCR record with finalizer provenance and independently compare the Git
 ref, release source, both OCI index digests, relevant platform digest and trusted
 OCI evidence. Registry version tags may exist before the release is complete.
 `release.json` schema version 1 records the product version, source ref and SHA,
 previous version, breaking-change indicator, verification run ID and attempt,
-archives with SHA-256 digests, and the repository, index digest, media type,
+the evidence transport and the repository, index digest, media type,
 platform digests and pinned signer for each artifact family. Treat its signer
 fields as claims to compare against trusted policy.
 
@@ -89,8 +95,7 @@ their own compatibility policy and rollout checks after verification.
 
 Consumers can require an installer result from a specific protected source
 workflow with `--installer-workflow OWNER/REPO/.github/workflows/NAME.yml`.
-The matching in-toto attestation uses the immutable `release.json` asset as
+The matching in-toto attestation uses the authenticated `release.json` bytes as
 its subject and records the passed installation, version, source commit and
-CLI digest. An unavailable or mismatched attestation blocks qualification.
-
-Services that publish by source commit can use the [continuous profile](continuous-release.md) of the same OCI release record.
+CLI digest. The [installer retry policy](evidence.md) binds the qualification
+invocation separately from the original publication. An unavailable or mismatched attestation blocks qualification.

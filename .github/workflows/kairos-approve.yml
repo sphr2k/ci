@@ -11,13 +11,12 @@ on:
 permissions: {}
 jobs:
   approve:
-    if: github.workflow_ref == 'sphr2k/incus-ops/.github/workflows/kairos-approve.yml@refs/heads/main' && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    if: github.ref_protected && github.workflow_ref == 'sphr2k/incus-ops/.github/workflows/kairos-approve.yml@refs/heads/main' && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       contents: read
       packages: write
-      attestations: write
       id-token: write
     env:
       IMAGE: ${{ inputs.ingress && 'ghcr.io/sphr2k/incus-ops/kairos-ingress' || 'ghcr.io/sphr2k/incus-ops/kairos' }}
@@ -33,7 +32,7 @@ jobs:
         with:
           install: false
           cache: false
-      - run: .ci/scripts/install-tools.sh gh
+      - run: .ci/scripts/install-tools.sh gh oras
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
@@ -49,46 +48,10 @@ jobs:
           jq -n --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --argjson sequence "$GITHUB_RUN_NUMBER" \
             '{channel: "standalone", approvalRun: $url, sequence: $sequence}' > "$RUNNER_TEMP/approval.json"
-      # The transparency log fails intermittently; retry before failing the job.
-      - id: attest-1-1
-        continue-on-error: true
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ inputs.digest }}
-          predicate-type: https://github.com/sphr2k/ci/blob/main/docs/evidence.md#kairos-deployment-approval-v1
-          predicate-path: ${{ runner.temp }}/approval.json
-          push-to-registry: true
-          create-storage-record: false
-      - id: attest-1-2
-        if: steps.attest-1-1.outcome == 'failure'
-        continue-on-error: true
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ inputs.digest }}
-          predicate-type: https://github.com/sphr2k/ci/blob/main/docs/evidence.md#kairos-deployment-approval-v1
-          predicate-path: ${{ runner.temp }}/approval.json
-          push-to-registry: true
-          create-storage-record: false
-      - id: attest-1-3
-        if: steps.attest-1-2.outcome == 'failure'
-        continue-on-error: true
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ inputs.digest }}
-          predicate-type: https://github.com/sphr2k/ci/blob/main/docs/evidence.md#kairos-deployment-approval-v1
-          predicate-path: ${{ runner.temp }}/approval.json
-          push-to-registry: true
-          create-storage-record: false
-      - id: attest-1-4
-        if: steps.attest-1-3.outcome == 'failure'
-        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
-        with:
-          subject-name: ${{ env.IMAGE }}
-          subject-digest: ${{ inputs.digest }}
-          predicate-type: https://github.com/sphr2k/ci/blob/main/docs/evidence.md#kairos-deployment-approval-v1
-          predicate-path: ${{ runner.temp }}/approval.json
-          push-to-registry: true
-          create-storage-record: false
+      - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
+      - name: Publish and verify the owner-authorized approval
+        env:
+          REVISION: ${{ job.workflow_sha }}
+        run: |
+          .ci/scripts/registry/publish.sh "$IMAGE" "$DIGEST" sphr2k/ci/.github/workflows/kairos-approve.yml "$REVISION" \
+            'https://github.com/sphr2k/ci/blob/main/docs/evidence.md#kairos-deployment-approval-v1' "$RUNNER_TEMP/approval.json"

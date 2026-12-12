@@ -1,0 +1,336 @@
+"""Check release policy and recovery without registry writes or signing."""
+
+import copy
+import hashlib
+import json
+import subprocess
+import unittest
+from unittest.mock import patch
+
+import continuous
+import finalize
+import oci_record
+
+
+REPO = "owner/project"
+IMAGE = oci_record.repository(REPO)
+SOURCE = "a" * 40
+PREVIOUS = "b" * 40
+PIN = "c" * 40
+RECORD = "sha256:" + "1" * 64
+OLD_RECORD = "sha256:" + "2" * 64
+RUNTIME = "sha256:" + "3" * 64
+WORKER = "sha256:" + "4" * 64
+QUALIFIER = f"{REPO}/.github/workflows/release.yml"
+BUILDER = "sphr2k/ci/.github/workflows/go-oci.yml"
+ALIAS = "sha-" + SOURCE
+
+
+def invocation(workflow, run):
+    return {"workflow": workflow, "revision": PIN, "runId": str(run), "runAttempt": "1"}
+
+
+def fixture(*, single=False):
+    components = {"web": (f"ghcr.io/{REPO}", RUNTIME, SOURCE)}
+    if not single:
+        components["worker"] = (f"ghcr.io/{REPO}/worker", WORKER, PREVIOUS)
+    record = {
+        "schemaVersion": 2, "profile": "continuous", "sourceRepository": REPO,
+        "sourceRevision": SOURCE, "sourceRef": continuous.SOURCE_REF,
+        "qualification": invocation(QUALIFIER, 100), "artifacts": {},
+    }
+    policy = {"qualifiers": {QUALIFIER: [PIN]}, "components": {}}
+    for name, (repository, digest, source) in components.items():
+        record["artifacts"][name] = {
+            "repository": repository, "digest": digest, "mediaType": finalize.INDEX_TYPE,
+            "build": {"sourceRevision": source, "transport": "legacy", "signer": invocation(BUILDER, 99)},
+        }
+        policy["components"][name] = {
+            "kind": "runtime", "repository": repository, "builders": {BUILDER: [PIN]},
+            "reuseTests": ["test-reused-artifact"],
+        }
+    return record, policy
+
+
+class ContinuousReleaseTest(unittest.TestCase):
+    def setUp(self):
+        self.record, self.policy = fixture()
+
+    def test_requires_exact_inventory_and_independent_signer_policy(self):
+        continuous.validate_record(REPO, self.record, self.policy)
+        for mutate, error in (
+            (lambda r: r.update(sourceRepository="other/project"), "release identity"),
+            (lambda r: r["qualification"].update(revision="f" * 40), "untrusted evidence signer"),
+            (lambda r: r["artifacts"].pop("worker"), "incomplete"),
+            (lambda r: r["artifacts"]["web"].update(digest="main"), "component repository, digest or media type"),
+            (lambda r: r["artifacts"]["web"]["build"]["signer"].update(revision="f" * 40), "untrusted evidence signer"),
+        ):
+            with self.subTest(error):
+                modified = copy.deepcopy(self.record)
+                mutate(modified)
+                with self.assertRaisesRegex(ValueError, error):
+                    continuous.validate_record(REPO, modified, self.policy)
+        self.policy["components"]["worker"]["reuseTests"] = []
+        with self.assertRaisesRegex(ValueError, "reuse is not qualified"):
+            continuous.validate_record(REPO, self.record, self.policy)
+
+    def test_uses_original_builder_and_current_reuse_qualification(self):
+        with (
+            patch.object(continuous, "is_ancestor", return_value=True) as ancestor,
+            patch.object(finalize, "command") as command,
+            patch.object(continuous, "verify_test") as qualify,
+        ):
+            continuous.verify_components(REPO, self.record, self.policy)
+        ancestor.assert_called_once_with(REPO, PREVIOUS, SOURCE)
+        [built, reused] = command.call_args_list
+        self.assertEqual(built.kwargs["env"]["GITHUB_SHA"], SOURCE)
+        self.assertEqual(reused.kwargs["env"]["GITHUB_SHA"], PREVIOUS)
+        self.assertEqual(reused.kwargs["env"]["GITHUB_RUN_ID"], "99")
+        self.assertEqual(reused.args[2:4], (f"ghcr.io/{REPO}/worker", WORKER))
+        qualify.assert_called_once_with(REPO, SOURCE, self.record["qualification"], f"ghcr.io/{REPO}/worker",
+                                        WORKER, ["test-reused-artifact"])
+
+    def test_reused_build_cannot_replace_current_qualification(self):
+        with (
+            patch.object(continuous, "is_ancestor", return_value=True),
+            patch.object(finalize, "command"),
+            patch.object(continuous, "verify_test", side_effect=ValueError("missing qualification")),
+        ):
+            with self.assertRaisesRegex(ValueError, "missing qualification"):
+                continuous.verify_components(REPO, self.record, self.policy)
+
+    def test_negatives_fail_closed_after_registry_verification(self):
+        qualifier = self.record["qualification"]
+        predicate = continuous.test_predicate(REPO, SOURCE, qualifier, continuous.release_tests(self.record))
+        statement = {"subject": [{"name": IMAGE, "digest": {"sha256": RECORD[7:]}}],
+                     "predicateType": continuous.TEST_RESULT, "predicate": predicate}
+        conflict = copy.deepcopy(statement)
+        conflict["predicate"]["failedTests"] = ["release-component-worker"]
+        wrong_subject = copy.deepcopy(statement)
+        wrong_subject["subject"][0]["digest"]["sha256"] = OLD_RECORD[7:]
+        for statements, error in (([], "missing"), ([statement, conflict], "conflicting"),
+                                  ([wrong_subject], "wrong qualification subject")):
+            with self.subTest(error), patch.object(finalize, "command", return_value=json.dumps([
+                {"verificationResult": {"statement": item}} for item in statements
+            ])):
+                with self.assertRaisesRegex(ValueError, error):
+                    continuous.verify_test(REPO, SOURCE, qualifier, IMAGE, RECORD, continuous.release_tests(self.record))
+        with patch.object(finalize, "command", return_value=json.dumps([
+            {"verificationResult": {"statement": statement}}
+        ])) as command:
+            continuous.verify_test(REPO, SOURCE, qualifier, IMAGE, RECORD, continuous.release_tests(self.record))
+        self.assertIn(f"{IMAGE}@{RECORD}", command.call_args.args)
+        self.assertEqual(command.call_args.args[command.call_args.args.index("--source") + 1], SOURCE)
+        self.assertEqual(command.call_args.args[command.call_args.args.index("--revision") + 1], PIN)
+
+    def test_single_artifact_is_returned_as_direct_digest_and_main_is_resolved_once(self):
+        record, policy = fixture(single=True)
+        with (
+            patch.object(oci_record, "resolve", return_value=RECORD) as resolve,
+            patch.object(oci_record, "payload", return_value=json.dumps(record).encode()) as payload,
+            patch.object(finalize, "require_main_ancestor"),
+            patch.object(continuous, "verify_test"),
+            patch.object(continuous, "verify_components"),
+        ):
+            self.assertEqual(continuous.verify(REPO, "main", policy), {
+                "record": f"{IMAGE}@{RECORD}", "sourceRevision": SOURCE,
+                "artifacts": {"web": f"ghcr.io/{REPO}@{RUNTIME}"},
+            })
+            resolve.assert_called_once_with(IMAGE, "main")
+            payload.assert_called_once_with(IMAGE, RECORD)
+            resolve.reset_mock()
+            self.assertEqual(continuous.verify(REPO, RECORD, policy)["record"], f"{IMAGE}@{RECORD}")
+            resolve.assert_not_called()
+            with self.assertRaisesRegex(ValueError, "unexpected release source"):
+                continuous.verify(REPO, "sha-" + PREVIOUS, policy)
+
+    def test_duplicate_fields_are_rejected(self):
+        with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
+            continuous.read_record(b'{"profile":"continuous","profile":"versioned"}')
+
+
+class GenericOCIComponentTest(unittest.TestCase):
+    def setUp(self):
+        self.record, self.policy = fixture(single=True)
+        self.artifact = self.record["artifacts"]["web"]
+        self.spec = self.policy["components"]["web"]
+        self.builder = invocation(f"{REPO}/.github/workflows/build-package.yml", 99)
+        self.raw = json.dumps({
+            "schemaVersion": 2, "mediaType": oci_record.MANIFEST_TYPE,
+            "artifactType": "application/vnd.example.worker.v1+json",
+            "layers": [{"digest": WORKER}],
+        }).encode()
+        self.artifact.update(mediaType=oci_record.MANIFEST_TYPE, digest=oci_record.digest_of(self.raw))
+        self.artifact["build"].update(signer=self.builder, transport="ghcr-v1")
+        self.spec.update(kind="oci", artifactType="application/vnd.example.worker.v1+json",
+                         builders={self.builder["workflow"]: [PIN]}, buildTests=["package-tests"],
+                         qualificationTests=["service-tests"])
+
+    def test_adapter_requires_registry_native_evidence_and_current_tests(self):
+        continuous.validate_record(REPO, self.record, self.policy)
+        with (
+            patch.object(continuous, "verify_oci_artifact") as original,
+            patch.object(continuous, "verify_test") as current,
+        ):
+            continuous.verify_components(REPO, self.record, self.policy)
+        original.assert_called_once_with(REPO, self.artifact, self.spec)
+        current.assert_called_once_with(REPO, SOURCE, self.record["qualification"], self.artifact["repository"],
+                                        self.artifact["digest"], ["service-tests"])
+        self.artifact["build"]["transport"] = "legacy"
+        with self.assertRaisesRegex(ValueError, "invalid component build source or evidence transport"):
+            continuous.validate_record(REPO, self.record, self.policy)
+
+    def test_checks_artifact_type_original_provenance_and_vulnerability_link(self):
+        sbom = {"spdxVersion": "SPDX-2.3"}
+        sbom_hash = hashlib.sha256(json.dumps(sbom, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        vulnerability = {"result": "PASSED", "threshold": "high", "sbomSha256": sbom_hash}
+        predicates = {
+            continuous.PROVENANCE: {"provenance": "verified"},
+            continuous.SBOM: sbom,
+            continuous.VULNERABILITY: vulnerability,
+            continuous.TEST_RESULT: continuous.test_predicate(REPO, SOURCE, self.builder, ["package-tests"]),
+        }
+        seen = []
+        uri = f"https://github.com/{REPO}/actions/runs/99/attempts/1"
+        image, digest = self.artifact["repository"], self.artifact["digest"]
+
+        def output(command, *, timeout=None):
+            if command[0] == "oras":
+                self.assertEqual(command[-1], f"{image}@{digest}")
+                return self.raw
+            self.assertEqual(command[:3], ["gh", "attestation", "verify"])
+            self.assertIn("--deny-self-hosted-runners", command)
+            self.assertEqual(command[command.index("--source-digest") + 1], SOURCE)
+            self.assertEqual(command[command.index("--signer-digest") + 1], PIN)
+            kind = command[command.index("--predicate-type") + 1]
+            seen.append((kind, command[command.index("--bundle") + 1]))
+
+            def result(invocation, value):
+                return {"verificationResult": {
+                    "statement": {"subject": [{"name": image, "digest": {"sha256": digest[7:]}}],
+                                  "predicateType": kind, "predicate": value},
+                    "signature": {"certificate": {"runInvocationURI": invocation}},
+                }}
+            history = [result(uri.replace("/99/", f"/{n}/"), {"old": True}) for n in range(1, 42)]
+            return json.dumps(history + [result(uri, predicates[kind])]).encode()
+
+        with (
+            patch.object(subprocess, "check_output", side_effect=output),
+            patch.object(continuous.registry_verify.oci, "bundles", return_value=[{}]) as bundles,
+            patch.object(continuous.evidence, "verify_provenance") as provenance,
+        ):
+            _, inventory = continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+            self.assertEqual(json.loads(inventory), sbom)
+            bundles.assert_called_once_with(image, digest)
+            self.assertCountEqual([kind for kind, _ in seen], predicates)
+            self.assertEqual(len({path for _, path in seen}), 1)
+            provenance.assert_called_once_with({"provenance": "verified"}, {"runInvocationURI": uri}, REPO, SOURCE,
+                                               f"{self.builder['workflow']}@{PIN}")
+            with patch.dict(self.builder, runAttempt="2"), self.assertRaisesRegex(ValueError, "expected invocation"):
+                continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+            with patch.dict(predicates, {continuous.TEST_RESULT: {"old": True}}), self.assertRaisesRegex(ValueError, "conflicting"):
+                continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+            self.spec["qualificationTests"] = ["oci-inventory"]
+            with self.assertRaisesRegex(ValueError, "missing versioned package"):
+                continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+            sbom["packages"] = [{"name": "sample", "versionInfo": "1.0.0", "externalRefs": [
+                {"referenceType": "purl", "referenceLocator": "pkg:npm/sample@1.0.0"}]}]
+            vulnerability["sbomSha256"] = hashlib.sha256(
+                json.dumps(sbom, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            with self.assertRaisesRegex(ValueError, "missing scanner"):
+                continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+            vulnerability.update(scanner="fixture", reportSha256="a" * 64)
+            continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+            vulnerability["sbomSha256"] = "0" * 64
+            with self.assertRaisesRegex(ValueError, "component vulnerability policy mismatch"):
+                continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+            self.spec["artifactType"] = "application/vnd.example.other.v1"
+            with self.assertRaisesRegex(ValueError, "artifact type or manifest"):
+                continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+
+
+class PromotionTest(unittest.TestCase):
+    def setUp(self):
+        record, self.policy = fixture()
+        previous, _ = fixture(single=True)
+        previous["sourceRevision"] = PREVIOUS
+        self.records = {RECORD: record, OLD_RECORD: previous}
+        self.aliases = {"main": OLD_RECORD}
+        self.tagged = []
+        self.reject_tag = None
+        self.lose_write = None
+        self.tip = SOURCE
+        self.ancestry = True
+        patches = (
+            patch.object(continuous, "require_public_main", return_value=SOURCE),
+            patch.object(continuous, "verify_test"),
+            patch.object(continuous, "verify_components"),
+            patch.object(continuous, "is_ancestor", side_effect=lambda *args: self.ancestry),
+            patch.object(finalize, "require_main_ancestor", side_effect=self.require_tip),
+            patch.object(finalize, "command", side_effect=self.tag),
+            patch.object(oci_record, "resolve", side_effect=lambda image, tag: self.aliases.get(tag)),
+            patch.object(oci_record, "payload", side_effect=lambda image, digest: json.dumps(self.records[digest]).encode()),
+        )
+        for patcher in patches:
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def require_tip(self, repo, source, require_tip):
+        finalize.require(require_tip and source == self.tip, "protected main advanced")
+
+    def tag(self, tool, operation, subject, alias, **kwargs):
+        self.assertEqual((tool, operation), ("oras", "tag"))
+        if alias == self.reject_tag:
+            raise subprocess.CalledProcessError(1, "oras")
+        if alias != self.lose_write:
+            self.aliases[alias] = subject.split("@")[1]
+        self.tagged.append(alias)
+
+    def test_retry_finishes_existing_immutable_tag_and_is_idempotent(self):
+        self.reject_tag = "main"
+        with self.assertRaises(subprocess.CalledProcessError):
+            continuous.promote(REPO, RECORD, self.policy)
+        self.assertEqual(self.aliases, {ALIAS: RECORD, "main": OLD_RECORD})
+
+        self.reject_tag = None
+        self.assertEqual(continuous.promote(REPO, RECORD, self.policy), f"{IMAGE}@{RECORD}")
+        self.assertEqual(continuous.promote(REPO, RECORD, self.policy), f"{IMAGE}@{RECORD}")
+        self.assertEqual(self.tagged, [ALIAS, "main"])
+        self.assertEqual(self.aliases[ALIAS], RECORD)
+
+    def test_conflicting_commit_tag_is_never_overwritten(self):
+        self.aliases[ALIAS] = OLD_RECORD
+        with self.assertRaisesRegex(ValueError, "immutable OCI release tag conflict"):
+            continuous.promote(REPO, RECORD, self.policy)
+        self.assertEqual(self.tagged, [])
+
+    def test_stale_channel_or_tip_is_rejected_before_alias_writes(self):
+        self.ancestry = False
+        with self.assertRaisesRegex(ValueError, "stale or conflicting channel promotion"):
+            continuous.promote(REPO, RECORD, self.policy)
+        self.ancestry = True
+        self.tip = PREVIOUS
+        with self.assertRaisesRegex(ValueError, "protected main advanced"):
+            continuous.promote(REPO, RECORD, self.policy)
+        self.assertEqual(self.tagged, [])
+
+    def test_immutable_and_moving_aliases_require_readback(self):
+        self.lose_write = ALIAS
+        with self.assertRaisesRegex(ValueError, "immutable tag failed digest readback"):
+            continuous.promote(REPO, RECORD, self.policy)
+        self.assertEqual(self.aliases, {"main": OLD_RECORD})
+        self.lose_write = "main"
+        with self.assertRaisesRegex(ValueError, "main failed digest readback"):
+            continuous.promote(REPO, RECORD, self.policy)
+        self.assertEqual(self.aliases, {ALIAS: RECORD, "main": OLD_RECORD})
+
+    def test_unexpected_main_change_blocks_final_write(self):
+        main_reads = iter((OLD_RECORD, WORKER))
+
+        def resolve(image, tag):
+            return next(main_reads) if tag == "main" else self.aliases.get(tag)
+
+        with patch.object(oci_record, "resolve", side_effect=resolve):
+            with self.assertRaisesRegex(ValueError, "main changed during release promotion"):
+                continuous.promote(REPO, RECORD, self.policy)
+        self.assertEqual(self.tagged, [ALIAS])

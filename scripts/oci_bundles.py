@@ -14,7 +14,11 @@ DIGEST = re.compile(r"sha256:[0-9a-f]{64}")
 
 
 def oras(*args):
-    return subprocess.check_output(("oras", *args))
+    # A stalled referrer must not hold every parallel verifier indefinitely.
+    try:
+        return subprocess.check_output(("oras", *args), timeout=90)
+    except subprocess.TimeoutExpired as error:
+        raise ValueError(f"OCI {args[0]} timed out") from error
 
 
 def fetch(image, digest, *command):

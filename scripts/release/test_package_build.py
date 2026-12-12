@@ -1,4 +1,5 @@
 """Check the hosted builder boundary without credentials, network or signing."""
+import copy
 import hashlib
 import json
 import os
@@ -89,6 +90,77 @@ class Builder(unittest.TestCase):
                     build.main("assess", self.payload)
         self.validate.assert_not_called()
         self.scan.assert_not_called()
+
+    def previous(self):
+        digest = "sha256:" + "d" * 64
+        patch.dict(os.environ, REUSE_PREVIOUS="true", PREVIOUS_DIGEST=digest).start()
+        self.resolve.return_value = digest
+        artifact = self.record["artifacts"]["worker"]
+        artifact["build"].update(sourceRevision=PREVIOUS, signer=invocation(build.WORKFLOW, 99))
+        self.transfer()
+        prior = copy.deepcopy(self.record)
+        prior.update(sourceRevision=PREVIOUS, qualification=invocation(qualify.WORKFLOW, 99))
+        prior["artifacts"]["web"]["build"].update(sourceRevision=PREVIOUS, signer=invocation(build.WORKFLOW, 99))
+        self.prior = patch.object(build.package_previous, "prior", return_value=prior).start()
+        self.ancestor = patch.object(continuous, "is_ancestor", return_value=True).start()
+        self.verify.side_effect = lambda repo, artifact, spec: ({}, self.inventories[spec["repository"].split("/")[-1]])
+        return digest
+
+    def test_require_verified_cache_when_requested(self):
+        digest = self.previous()
+        with patch.object(build.package_previous, "prepare") as prepare:
+            build.main("prepare", self.root)
+            prepare.assert_called_once_with(self.root.resolve() / "previous", REPO, SOURCE, self.policy, digest)
+            self.assertEqual((self.root / "output").read_text(), f"previous={digest}\n")
+            self.resolve.return_value = None
+            with self.assertRaisesRegex(ValueError, "expected a previous"):
+                build.main("prepare", self.root)
+
+    def test_mixed_set_scans_both_and_signs_only_current(self):
+        digest = self.previous()
+        results = self.scan_results()
+        self.assertEqual(self.scan.call_count, 2)
+        self.resolve.side_effect = lambda image, tag: digest if tag == "main" else results["web"]["digest"]
+        self.publish(results)
+        self.assertEqual(self.prior.call_count, 2)
+        self.prior.assert_called_with(REPO, SOURCE, self.policy, digest)
+        self.assertEqual(self.verify.call_count, 3)
+        self.assertEqual(self.command.call_count, 4)
+        for call in self.command.call_args_list:
+            self.assertEqual(call.args[1], self.record["artifacts"]["web"]["repository"])
+        self.assertEqual(json.loads((self.root / "output").read_text().removeprefix("record=")), self.record)
+
+    def test_reject_modified_original_before_first_write(self):
+        self.previous()
+        results = self.scan_results()
+        prior = self.prior.return_value["artifacts"]["worker"]
+        with patch.dict(prior["build"], signer=invocation(build.WORKFLOW, 97)), self.assertRaisesRegex(
+                ValueError, "unexpected reused"):
+            self.publish(results)
+        self.ancestor.return_value = False
+        with self.assertRaisesRegex(ValueError, "unexpected reused"):
+            self.publish(results)
+        self.ancestor.return_value = True
+        self.verify.side_effect = None
+        self.verify.return_value = ({}, b"other")
+        with self.assertRaisesRegex(ValueError, "inventory changed"):
+            self.publish(results)
+        self.command.assert_not_called()
+
+    def test_all_reused_does_not_publish_and_rechecks_channel(self):
+        self.previous()
+        self.record["artifacts"] = self.prior.return_value["artifacts"]
+        self.transfer()
+        results = self.scan_results()
+        self.resolve.return_value = "sha256:" + "a" * 64
+        with self.assertRaisesRegex(ValueError, "previous release changed"):
+            self.publish(results)
+        self.assertFalse((self.root / "output").exists())
+        self.command.assert_not_called()
+        self.resolve.return_value = os.environ["PREVIOUS_DIGEST"]
+        self.publish(results)
+        self.command.assert_not_called()
+        self.assertEqual(self.scan.call_count, 2)
 
     def test_scan_stops_before_output_or_signing(self):
         self.scan.side_effect = [self.assessment(b"one"), ValueError("scan failed")]

@@ -8,7 +8,7 @@ import stat
 
 from continuous import ARTIFACT_TYPE, NAME, matches, read_record, reject_duplicate_keys
 from finalize import DIGEST, INDEX_TYPE, require
-from oci_record import MANIFEST_TYPE, MAX_RECORD
+from oci_record import MANIFEST_TYPE, MAX_RECORD, digest_of
 
 
 EMPTY_CONFIG = "application/vnd.oci.empty.v1+json"
@@ -71,10 +71,14 @@ def annotations(value, allowed):
     require(CREATED not in value or matches(TIMESTAMP, value[CREATED]), "invalid OCI creation timestamp")
 
 
-def verify_blob(descriptor, blobs, used):
+def blob_identity(descriptor):
     value, size = descriptor["digest"], descriptor["size"]
     require(matches(DIGEST, value) and type(size) is int and size > 0, "invalid OCI blob descriptor")
-    name = value.removeprefix("sha256:")
+    return value.removeprefix("sha256:"), size
+
+
+def verify_blob(descriptor, blobs, used):
+    name, size = blob_identity(descriptor)
     require(name in blobs, "missing OCI blob")
     path = blobs[name]
     require(path.stat().st_size == size, "OCI blob size mismatch")
@@ -85,23 +89,19 @@ def verify_blob(descriptor, blobs, used):
     return path
 
 
-def verify_manifest(descriptor, artifact, spec, blobs, used):
-    type_ = spec["artifactType"]
-    require(spec["kind"] == "oci" and descriptor["mediaType"] == artifact["mediaType"] == MANIFEST_TYPE and
-            descriptor["artifactType"] == type_ and descriptor["digest"] == artifact["digest"],
-            "OCI manifest does not match the component")
-    require(type(descriptor["size"]) is int and 0 < descriptor["size"] <= MAX_RECORD, "invalid OCI manifest size")
-    manifest = document(verify_blob(descriptor, blobs, used))
+def package_descriptors(manifest, artifact_type):
+    """Check that the manifest describes only a local opaque package."""
     check_fields(manifest, ("schemaVersion", "mediaType", "artifactType", "config", "layers"), ("annotations",))
     require(type(manifest["schemaVersion"]) is int and manifest["schemaVersion"] == 2 and
-            manifest["mediaType"] == MANIFEST_TYPE and manifest["artifactType"] == type_, "unexpected OCI manifest")
+            manifest["mediaType"] == MANIFEST_TYPE and manifest["artifactType"] == artifact_type, "unexpected OCI manifest")
     annotations(manifest.get("annotations", {}), (CREATED,))
 
     config = manifest["config"]
     check_fields(config, ("mediaType", "digest", "size"), ("data",))
-    require(config["mediaType"] == EMPTY_CONFIG and config["size"] == 2 and config.get("data", "e30=") == "e30=",
+    require(config["mediaType"] == EMPTY_CONFIG and config["digest"] == digest_of(b"{}") and config["size"] == 2
+            and config.get("data", "e30=") == "e30=",
             "expected an empty OCI config")
-    require(verify_blob(config, blobs, used).read_bytes() == b"{}", "expected an empty OCI config")
+    blob_identity(config)
 
     layers = manifest["layers"]
     require(isinstance(layers, list) and len(layers) == 1, "expected exactly one OCI package layer")
@@ -112,6 +112,19 @@ def verify_manifest(descriptor, artifact, spec, blobs, used):
     metadata = layer.get("annotations", {})
     annotations(metadata, (TITLE,))
     require(TITLE not in metadata or matches(BASENAME, metadata[TITLE]), "unsafe OCI layer title")
+    blob_identity(layer)
+    return config, layer
+
+
+def verify_manifest(descriptor, artifact, spec, blobs, used):
+    type_ = spec["artifactType"]
+    require(spec["kind"] == "oci" and descriptor["mediaType"] == artifact["mediaType"] == MANIFEST_TYPE and
+            descriptor["artifactType"] == type_ and descriptor["digest"] == artifact["digest"],
+            "OCI manifest does not match the component")
+    require(type(descriptor["size"]) is int and 0 < descriptor["size"] <= MAX_RECORD, "invalid OCI manifest size")
+    manifest = document(verify_blob(descriptor, blobs, used))
+    config, layer = package_descriptors(manifest, type_)
+    verify_blob(config, blobs, used)
     verify_blob(layer, blobs, used)
 
 

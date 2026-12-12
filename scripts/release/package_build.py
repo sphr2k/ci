@@ -1,4 +1,4 @@
-"""Fresh OCI builds only. Do not execute package contents in assessment or publication."""
+"""Build or reuse authenticated OCI packages. Do not execute package contents in assessment or publication."""
 import hashlib
 import json
 import os
@@ -14,6 +14,7 @@ import finalize
 from finalize import require
 import oci_record
 import package_layout
+import package_previous
 import qualify
 
 WORKFLOW = "sphr2k/ci/.github/workflows/build-oci-packages.yml"
@@ -53,10 +54,24 @@ def candidate(root, repo, source, policy):
             "missing or invalid release input")
     record = release.read_record(path.read_bytes())
     release.validate_record(repo, record, policy)
-    require(record["sourceRevision"] == source and record["qualification"] == invocation(qualify.WORKFLOW)
-            and all(a["build"]["sourceRevision"] == source and a["build"]["signer"] == invocation(WORKFLOW)
-                    for a in record["artifacts"].values()), "expected fresh builds from this invocation")
-    return record, package_layout.validate(root, record, policy)
+    require(record["sourceRevision"] == source and record["qualification"] == invocation(qualify.WORKFLOW),
+            "unexpected qualification")
+    previous = None
+    if os.environ.get("REUSE_PREVIOUS") == "true":
+        previous = package_previous.prior(repo, source, policy, os.environ["PREVIOUS_DIGEST"])
+    reused = {}
+    for name, artifact in record["artifacts"].items():
+        build = artifact["build"]
+        if build["sourceRevision"] == source:
+            require(build["signer"] == invocation(WORKFLOW), "expected fresh builds from this invocation")
+            continue
+        require(previous is not None, "expected fresh builds without a previous release")
+        require(artifact == previous["artifacts"][name] and release.is_ancestor(repo, build["sourceRevision"], source),
+                "unexpected reused component")
+        _, reused[name] = release.verify_oci_artifact(repo, artifact, policy["components"][name])
+    inventories = package_layout.validate(root, record, policy)
+    require(all(inventories[name] == data for name, data in reused.items()), "reused inventory changed")
+    return record, inventories
 
 
 def assess(record, inventories):
@@ -83,6 +98,8 @@ def publish(root, repo, policy, record, inventories, results):
     tests = release.test_predicate(repo, record["sourceRevision"], signer, TESTS)
     with tempfile.TemporaryDirectory() as work:
         for name, artifact in record["artifacts"].items():
+            if artifact["build"]["sourceRevision"] != record["sourceRevision"]:
+                continue
             image, digest = artifact["repository"], artifact["digest"]
             tag = "build-" + digest[7:]
             current = oci_record.resolve(image, tag)
@@ -112,6 +129,12 @@ def main(operation, location):
     repo, source, policy = context()
     root = Path(location).resolve()
     if operation == "prepare":
+        if os.environ.get("REUSE_PREVIOUS") == "true":
+            digest = oci_record.resolve(oci_record.repository(repo), "main")
+            require(digest is not None, "expected a previous release")
+            package_previous.prepare(root / "previous", repo, source, policy, digest)
+            with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+                print("previous=" + digest, file=stream)
         (root / "policy.json").write_text(json.dumps(policy))
         (root / "qualification.json").write_text(json.dumps(invocation(qualify.WORKFLOW)))
         return
@@ -130,6 +153,9 @@ def main(operation, location):
         else:
             publish(target, repo, policy, record, inventories, receipt["packages"])
             finalize.require_main_ancestor(repo, source, require_tip=True)
+            if os.environ.get("REUSE_PREVIOUS") == "true":
+                require(oci_record.resolve(oci_record.repository(repo), "main") == os.environ["PREVIOUS_DIGEST"],
+                        "previous release changed")
             output("record", record)
 
 

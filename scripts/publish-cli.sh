@@ -11,7 +11,7 @@ version=${6:-}; source=${7:-}
 flags=(); annotations=(); remote=
 if [[ "$mode" == release ]]; then
   [[ "$repo" =~ ^ghcr[.]io/[a-z0-9_.-]+/[a-z0-9_.-]+-cli$ ]]
-  [[ "$version" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ && "$source" =~ ^[a-f0-9]{40}$ ]]
+  [[ "$version" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)(-dev[.][0-9a-f]{7})?$ && "$source" =~ ^[a-f0-9]{40}$ ]]
   remote=$repo
   repo=$(mktemp -d)
   trap 'rm -rf "$repo"' EXIT

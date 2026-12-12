@@ -37,8 +37,8 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - # The transparency log fails intermittently; retry before failing the job.
-        id: attest-1-1
+      # The transparency log fails intermittently; retry before failing the job.
+      - id: attest-1-1
         continue-on-error: true
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6
         with:

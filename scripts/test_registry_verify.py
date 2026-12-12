@@ -68,3 +68,17 @@ class RegistryVerifyTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "missing"):
                 rv.verify(self.args, self.root)
             call.assert_not_called()
+
+    def test_qualification_retry_authenticates_both_invocations(self):
+        revision = "c"*40
+        uri = "https://github.com/example/product/actions/runs/450/attempts/3"
+        cert = dict(sourceRepositoryDigest=revision, buildSignerDigest=revision, runInvocationURI=uri)
+        predicate = dict(sourceRevision=self.args.source, publication=dict(runId="321", runAttempt="2"),
+                         qualification=dict(revision=revision, invocation=uri))
+        result = {"verificationResult": {"signature": {"certificate": cert}, "statement": {"predicate": predicate}}}
+        rv.installer_invocation(self.args, result)
+        for obj, key, wrong in ((cert, "buildSignerDigest", "a"*40), (cert, "runInvocationURI", uri+"9"),
+                                (predicate["publication"], "runAttempt", "3"), (predicate["publication"], "runId", "450"),
+                                (predicate["qualification"], "revision", "d"*40), (predicate, "sourceRevision", "b"*40)):
+            with self.subTest(key=key), patch.dict(obj, {key: wrong}), self.assertRaises(ValueError):
+                rv.installer_invocation(self.args, result)

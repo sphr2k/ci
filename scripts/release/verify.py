@@ -18,10 +18,10 @@ INSTALLER_PREDICATE = "https://sphr2k.github.io/ci/installer-result/v1"
 def verify_installer(repo, workflow, path, record):
     evidence = record.get("evidence", {})
     if evidence.get("transport") == "ghcr-v1":
-        # The local reusable installer workflow is part of the release source.
+        # Authenticate the publication and the later qualification independently.
         results = json.loads(finalize.command(
             sys.executable, str(finalize.SCRIPTS / "registry_verify.py"),
-            "--file", str(path), "--repo", repo, "--workflow", workflow,
+            "--installer-qualification", "--file", str(path), "--repo", repo, "--workflow", workflow,
             "--ref", "refs/heads/main", "--source", record["sourceRevision"],
             "--revision", record["sourceRevision"], "--predicate", INSTALLER_PREDICATE,
             "--run", evidence["runId"], "--attempt", evidence["runAttempt"],
@@ -37,11 +37,30 @@ def verify_installer(repo, workflow, path, record):
         "version": record["version"], "sourceRevision": record["sourceRevision"],
         "cliDigest": record["artifacts"]["cli"]["digest"], "result": "passed",
     }
-    matches = [result["verificationResult"]["statement"]["predicate"] == expected for result in results]
     if evidence.get("transport") == "ghcr-v1":
-        finalize.require(matches and all(matches), "missing or conflicting installer qualification")
+        finalize.require(results, "missing installer qualification")
+        for result in results:
+            predicate = result["verificationResult"]["statement"]["predicate"]
+            qualification = predicate.get("qualification", {})
+            finalize.require(predicate == dict(expected, qualification=qualification,
+                             publication={"runId": evidence["runId"], "runAttempt": evidence["runAttempt"]}),
+                             "conflicting installer qualification")
+            revision = qualification["revision"]
+            if revision != record["sourceRevision"]:
+                # A recovery run may be later, but must execute the same reviewed
+                # installer workflow on a descendant of the release on main.
+                finalize.require_main_ancestor(repo, revision)
+                source = record["sourceRevision"]
+                compare = finalize.github(f"repos/{repo}/compare/{source}...{revision}")
+                finalize.require(compare["status"] == "ahead" and compare["merge_base_commit"]["sha"] == source,
+                                 "installer revision is not a release descendant")
+                endpoint = f"repos/{repo}/contents/.github/workflows/release-installer-proof.yml"
+                original = finalize.github(f"{endpoint}?ref={source}")["sha"]
+                current = finalize.github(f"{endpoint}?ref={revision}")["sha"]
+                finalize.require(original == current, "installer workflow changed since publication")
     else:
-        finalize.require(any(matches), "missing matching installer qualification")
+        finalize.require(any(r["verificationResult"]["statement"]["predicate"] == expected for r in results),
+                         "missing matching installer qualification")
 
 
 def managed_assets(repo, version, source):

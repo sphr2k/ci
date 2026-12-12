@@ -64,6 +64,18 @@ def payload(image, digest):
     return data
 
 
+def prepare_layout(root, layout, data):
+    from finalize import require
+    require(0 < len(data) <= MAX_RECORD, "release record is too large")
+    (root / TITLE).write_bytes(data)
+    exported = root / "manifest.json"
+    subprocess.run(["oras", "push", "--oci-layout", "--artifact-type", ARTIFACT_TYPE,
+                    "--annotation", "org.opencontainers.image.created=1970-01-01T00:00:00Z",
+                    "--export-manifest", str(exported), f"{layout}:record", f"{TITLE}:application/json"],
+                   cwd=root, check=True, stdout=subprocess.DEVNULL)
+    return digest_of(exported.read_bytes())
+
+
 def read(repo, version, source, trusted_revisions=None):
     from finalize import REVISION, require, require_main_ancestor
     image = repository(repo)
@@ -85,30 +97,22 @@ def read(repo, version, source, trusted_revisions=None):
     transport = record.get("evidence", {}).get("transport", "legacy")
     require(transport in ("legacy", "ghcr-v1"), "unsupported evidence transport")
     if transport == "ghcr-v1":
-        from finalize import command, SCRIPTS
-        command("python3", str(SCRIPTS / "registry_verify.py"), "--oci", f"{image}@{digest}",
-                "--repo", repo, "--ref", "refs/heads/main", "--source", source,
-                "--workflow", SIGNER, "--revision", signer,
-                "--run", record["evidence"]["runId"], "--attempt", record["evidence"]["runAttempt"])
+        verify_registry(image, digest, repo, source, signer, record)
     else:
         signature(image, digest, repo, source, signer)
     return data
 
 
-def prepare_layout(root, layout, data):
-    from finalize import require
-    require(0 < len(data) <= MAX_RECORD, "release record is too large")
-    (root / TITLE).write_bytes(data)
-    exported = root / "manifest.json"
-    subprocess.run(["oras", "push", "--oci-layout", "--artifact-type", ARTIFACT_TYPE,
-                    "--annotation", "org.opencontainers.image.created=1970-01-01T00:00:00Z",
-                    "--export-manifest", str(exported), f"{layout}:record", f"{TITLE}:application/json"],
-                   cwd=root, check=True, stdout=subprocess.DEVNULL)
-    return digest_of(exported.read_bytes())
+def verify_registry(image, digest, repo, source, signer, record):
+    from finalize import command, SCRIPTS
+    command("python3", str(SCRIPTS / "registry_verify.py"), "--oci", f"{image}@{digest}",
+            "--repo", repo, "--ref", "refs/heads/main", "--source", source,
+            "--workflow", SIGNER, "--revision", signer,
+            "--run", record["evidence"]["runId"], "--attempt", record["evidence"]["runAttempt"])
 
 
-def publish(repo, version, source, signer, path):
-    from finalize import command, require, set_alias
+def publish(repo, version, source, signer, path, *, stage_only=False):
+    from finalize import command, require, set_alias, SCRIPTS
     image = repository(repo)
     expected = path.read_bytes()
     # Generate deterministic manifest bytes before touching the registry. A
@@ -124,11 +128,13 @@ def publish(repo, version, source, signer, path):
             if existing is None:
                 command("oras", "cp", "--from-oci-layout", f"{layout}:record", f"{image}:{stage}", capture=False)
             require(resolve(image, stage) == digest, "staged OCI release record changed")
-            try:
-                signature(image, digest, repo, source, signer)
-            except subprocess.CalledProcessError:
-                command("cosign", "sign", "--yes", f"{image}@{digest}", capture=False)
-                signature(image, digest, repo, source, signer)
+            record = json.loads(expected)
+            require(record["evidence"]["transport"] == "ghcr-v1", "expected registry-native release")
+            if stage_only and existing is None:
+                command(str(SCRIPTS / "registry" / "publish.sh"), image, digest, SIGNER, signer, capture=False)
+            verify_registry(image, digest, repo, source, signer, record)
+            if stage_only:
+                return
             set_alias({"repository": image, "digest": digest}, version)
         else:
             require(current == digest, "immutable OCI release record tag conflict")

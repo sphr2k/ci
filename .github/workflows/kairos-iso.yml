@@ -23,7 +23,6 @@ jobs:
     permissions:
       contents: read
       packages: read
-      attestations: read
     env:
       MEDIA_FORMAT: ${{ inputs.format }}
       MEDIA_ARCH: ${{ inputs.architecture }}

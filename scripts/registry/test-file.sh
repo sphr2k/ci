@@ -37,7 +37,7 @@ publish() {
 }
 for mode in pull_request bad_digest; do
   if [[ $mode == pull_request ]]; then
-    if (export GITHUB_EVENT_NAME=pull_request; publish); then exit 1; fi
+    if GITHUB_EVENT_NAME=pull_request publish; then exit 1; fi
     test ! -e manifest.json
   else
     if (export MISMATCH=1; publish); then exit 1; fi
@@ -56,3 +56,20 @@ for attempt in 1 2; do
   rm sign-request
 done
 cmp manifest-1.json manifest-2.json
+
+export GITHUB_REF=refs/tags/v1.2.3
+if publish; then exit 1; fi
+test ! -e sign-request
+status=0
+"$base/publish.sh" --file "$work/receipt.json" sphr2k/ci/.github/workflows/go-cli.yml 1111111111111111111111111111111111111111 || status=$?
+test "$status" = 42
+test -s sign-request
+
+export GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=schedule
+rm sign-request
+if "$base/publish.sh" --file "$work/receipt.json" sphr2k/ci/.github/workflows/kairos-approve.yml 1111111111111111111111111111111111111111; then exit 1; fi
+test ! -e sign-request
+status=0
+publish || status=$?
+test "$status" = 42
+test -s sign-request

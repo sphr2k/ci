@@ -119,7 +119,11 @@ def deploy(source, environ, current):
             and environ["GITHUB_REF"] == "refs/heads/main"
             and environ["GITHUB_EVENT_NAME"] in ("push", "workflow_dispatch")
             and environ["APPLY"] in ("true", "false"), "unexpected execution context")
-    root = source / "stacks" / name
+    stack = source / "stacks" / name
+    # Adopt existing roots without rewriting their relative paths.
+    roots = [p for p in (stack, stack / "tofu") if (p / ".terraform.lock.hcl").is_file()]
+    require(len(roots) == 1, "missing or ambiguous stack root")
+    root = roots[0]
     binary = shutil.which("tofu", path=environ["PATH"])
     require(binary, "OpenTofu unavailable")
     lock = root / ".terraform.lock.hcl"
@@ -143,7 +147,7 @@ def deploy(source, environ, current):
     require(current() == head, "stale main")
     require(not git("status", "--porcelain", "--untracked-files=no"), "modified checkout")
     apply = environ["APPLY"] == "true"
-    intent = dict(stack=name, head=head, base=base, artifact=pin(root), apply=apply)
+    intent = dict(stack=name, head=head, base=base, artifact=pin(stack), apply=apply)
     def adapter(operation, payload):
         return command([str(source / "delivery" / "stack"), operation], source,
                        environ, canonical(payload))

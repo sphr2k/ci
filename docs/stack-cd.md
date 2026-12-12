@@ -8,7 +8,9 @@ issuance. Never use this workflow for untrusted PRs. Keep PR validation in a
 separate unprivileged job. The runner is GitHub-hosted Linux.
 
 Run once per candidate `stacks/<name>` root with its own tracked provider
-lockfile and backend identity. A push must integrate against its first parent.
+lockfile and backend identity. A stack can keep its root under `tofu/`
+to preserve existing relative paths. Exactly one of these locations must
+have a lockfile. The release pin stays at stack level in both layouts. A push must integrate against its first parent.
 The job skips unrelated roots. Changes below `modules/` conservatively select
 all candidate roots, so callers should pass only affected dependents. Manual
 dispatch on the current main revision can recheck one stack after a failure.

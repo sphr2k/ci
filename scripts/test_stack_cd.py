@@ -138,6 +138,18 @@ resource "terraform_data" "second" {
         with self.assertRaisesRegex(cd.Refused, "ls-files"):
             self.run_stack()
 
+    def test_nested_root(self):
+        self.change_network()
+        nested = self.root / "tofu"
+        nested.mkdir()
+        (nested / ".terraform.lock.hcl").touch()
+        with self.assertRaisesRegex(cd.Refused, "ambiguous"):
+            self.run_stack()
+        (self.root / ".terraform.lock.hcl").unlink()
+        (self.root / "main.tf").rename(nested / "main.tf")
+        self.commit()
+        self.assertEqual(self.run_stack(APPLY="false"), "planned")
+
     def test_state_lock(self):
         self.change_network()
         self.assertEqual(self.run_stack(), "verified")

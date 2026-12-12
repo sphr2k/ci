@@ -189,7 +189,7 @@ def verify_oci_artifact(repo, artifact, spec):
                              "missing scanner or report digest")
         finalize.require(predicate.get("result") == "PASSED" and predicate.get("threshold") == "high" and
                          predicate.get("sbomSha256") in sboms, "component vulnerability policy mismatch")
-    return manifest
+    return manifest, canonical
 
 
 def is_ancestor(repo, previous, source):

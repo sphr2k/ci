@@ -73,3 +73,25 @@ Run the isolated tests with
 They use real local state, lock contention and saved plans with a test-only
 policy adapter. Deployment credentials, provider behavior and production
 approval remain consumer integration gates.
+
+## Trusted preview and replan
+
+A trusted orchestrator can import `scripts/stack_cd.py` and call
+`deploy(source, environ, current, preview=merge_sha, inspect_review=check)`
+in a disposable, isolated main checkout. These are Python arguments only.
+Never enable them through PR inputs. Before preview, the caller authenticates
+the proposing App, the exact base and head, the synthetic merge and its checks,
+and verifies the release. Use workflow dispatch on current main with
+`APPLY=false`. Give the trusted adapter only preview access with appropriate
+lock rights. The executor reads one regular digest-only pin from the merge,
+restores the original bytes on exit, and never checks out PR code. The adapter
+receives the tested merge as intent head and current main as base. It must
+independently authorize this preview and verify its artifact.
+
+The callback receives the private canonical review bytes after policy checks.
+It must return exactly True. Keep the approved effects and tree in the trusted
+process only. Revalidate under serialization before integration. On the new
+main checkout call deploy without preview and with a callback comparing the
+approved and replanned effects and tree. A mismatch stops before apply. A
+failed or interrupted job needs a fresh review. The standalone workflow still
+delegates approval to the main adapter. Nothing here grants merge authority.

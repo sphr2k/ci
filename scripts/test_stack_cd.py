@@ -175,6 +175,50 @@ resource "terraform_data" "second" {
             self.run_stack()
         self.assertFalse((self.root / "terraform.tfstate").exists())
 
+    def test_preview(self):
+        self.env.update(STACK="service", MODE="automatic", APPLY="false", GITHUB_EVENT_NAME="workflow_dispatch")
+        pin = self.app / "release-pin.json"
+        old = json.dumps({"artifact": REF + OLD})
+        pin.write_text(old)
+        (self.app / "main.tf").write_text('''resource "terraform_data" "release" {
+  triggers_replace = [split("@", jsondecode(file("release-pin.json")).artifact)[1], "binding"]
+}
+''')
+        self.commit()
+        base = self.env["GITHUB_SHA"]
+        for args in (["init", "-lockfile=readonly"], ["apply", "-auto-approve"]):
+            subprocess.run(["tofu", *args], cwd=self.app, env=self.env, stdout=subprocess.DEVNULL, check=True)
+        before = (self.app / "terraform.tfstate").read_bytes()
+        pin.write_text(json.dumps({"artifact": REF + NEW}))
+        self.commit()
+        merge = self.git("commit-tree", "HEAD^{tree}", "-p", base, "-p", "HEAD", "-m", "preview")
+        (self.source / "README").write_text("extra")
+        self.commit()
+        bad = self.git("commit-tree", "HEAD^{tree}", "-p", base, "-p", "HEAD", "-m", "extra")
+        self.git("checkout", "-q", "--detach", base)
+        self.env.update(GITHUB_SHA=base)
+        capture = mock.Mock(return_value=True)
+        def preview(revision, **env):
+            return cd.deploy(self.source, self.env | env, lambda: base, preview=revision, inspect_review=capture)
+        for sha, env in [(bad, {}), (merge, {"APPLY": "true"}), (merge, {"GITHUB_EVENT_NAME": "push"})]:
+            with self.assertRaises(cd.Refused):
+                preview(sha, **env)
+        self.assertFalse((self.source / "calls").exists())
+        self.assertEqual(preview(merge), "planned")
+        review = json.loads(capture.call_args.args[0])
+        self.assertEqual(review["intent"], dict(stack="service", base=base, head=merge, artifact=REF + NEW, apply=False))
+        self.assertEqual(review["effects"]["resource_changes"][0]["change"]["after"]["triggers_replace"][0], NEW)
+        self.assertEqual(pin.read_text(), old)
+        capture.return_value = False
+        with self.assertRaisesRegex(cd.Refused, "comparison"):
+            preview(merge)
+        self.assertEqual(pin.read_text(), old)
+        self.git("checkout", "-q", "--detach", merge)
+        with self.assertRaisesRegex(cd.Refused, "comparison"):
+            cd.deploy(self.source, self.env | dict(GITHUB_SHA=merge, APPLY="true"), lambda: merge,
+                      inspect_review=capture)
+        self.assertEqual(before, (self.app / "terraform.tfstate").read_bytes())
+
     def test_release(self):
         self.env.update(STACK="service", MODE="automatic")
         pin = self.app / "release-pin.json"

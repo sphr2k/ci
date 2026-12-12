@@ -1,4 +1,5 @@
 """One trusted main checkout, one selected root, one private saved plan."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
@@ -112,7 +113,53 @@ def unknown(value):
     return value is not False
 
 
-def deploy(source, environ, current):
+@contextmanager
+def revisions(source, environ, git, head, stack, preview, inspect_review):
+    prefix = f"stacks/{environ['STACK']}/"
+    clean = {k: environ[k] for k in ("PATH", "HOME")}
+    apply = environ["APPLY"] == "true"
+    if preview is not None:
+        # The trusted caller already checked the PR actor, checks and release evidence.
+        # Independently restrict materialization to one data file on the current main tree.
+        require(not apply and environ["GITHUB_EVENT_NAME"] == "workflow_dispatch"
+                and callable(inspect_review) and re.fullmatch("[0-9a-f]{40}", preview),
+                "invalid preview context")
+        parents = git("rev-list", "--parents", "-1", preview).split()
+        require(len(parents) == 3 and parents[:2] == [preview, head], "wrong preview base")
+        path = prefix + "release-pin.json"
+        changed = git("diff", "--no-renames", "--name-only", "-z", head, preview)
+        require(changed == path + "\0", "unexpected preview paths")
+        target = source / path
+        require(target.resolve() == target and target.is_file(), "invalid preview file")
+        for rev in (head, preview):
+            require(git("ls-tree", rev, "--", path).startswith("100644 blob ")
+                    and int(git("cat-file", "-s", rev + ":" + path)) <= 4096,
+                    "invalid preview blob")
+        old = target.read_bytes()
+        proposed = command(["git", "cat-file", "blob", preview + ":" + path], source, clean)
+        original = pin(stack)
+        try:
+            target.write_bytes(proposed)
+            candidate = pin(stack)
+            require(original.rsplit("@", 1)[0] == candidate.rsplit("@", 1)[0] and original != candidate
+                    and old.replace(original.encode(), candidate.encode()) == proposed, "not a digest-only preview")
+            yield head, preview, [path]
+            return
+        finally:
+            target.write_bytes(old)
+
+    base = git("rev-parse", "HEAD^1")
+    if environ["GITHUB_EVENT_NAME"] == "push":
+        require(environ["BASE"] == base, "unexpected integration base")
+    changed = git("diff", "--no-renames", "--name-only", "-z", base, head).rstrip("\0").split("\0")
+    if environ["GITHUB_EVENT_NAME"] == "push" and not any(
+            p.startswith((prefix, "modules/")) for p in changed):
+        yield base, head, None
+        return
+    yield base, head, changed
+
+
+def deploy(source, environ, current, *, preview=None, inspect_review=None):
     name = environ["STACK"]
     require(re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", name), "invalid stack")
     require(environ["RUNNER_ENVIRONMENT"] == "github-hosted"
@@ -136,66 +183,67 @@ def deploy(source, environ, current):
     require(re.fullmatch("[0-9a-f]{40}", head) and git("rev-parse", "HEAD") == head,
             "wrong checkout")
     git("ls-files", "--error-unmatch", str(lock.relative_to(source)))
-    base = git("rev-parse", "HEAD^1")
-    if environ["GITHUB_EVENT_NAME"] == "push":
-        require(environ["BASE"] == base, "unexpected integration base")
-    changed = git("diff", "--no-renames", "--name-only", "-z", base, head).rstrip("\0").split("\0")
-    prefix = f"stacks/{name}/"
-    if environ["GITHUB_EVENT_NAME"] == "push" and not any(
-            p.startswith((prefix, "modules/")) for p in changed):
-        return "unaffected"
     require(current() == head, "stale main")
     require(not git("status", "--porcelain", "--untracked-files=no"), "modified checkout")
+    main = head
     apply = environ["APPLY"] == "true"
-    intent = dict(stack=name, head=head, base=base, artifact=pin(stack), apply=apply)
-    def adapter(operation, payload):
-        return command([str(source / "delivery" / "stack"), operation], source,
-                       environ, canonical(payload))
-    # The consumer owns evidence verification, policy, approvals and scoped exchange.
-    grant = json.loads(adapter("prepare", intent))
-    require(grant["intent"] == intent and grant["mode"] in ("automatic", "reviewed"),
-            "mismatched authorization")
-    if intent["artifact"]:
-        require(grant["verified"] == intent["artifact"], "unverified artifact")
-    if grant["mode"] == "automatic":
-        require(intent["artifact"] and changed == [prefix + "release-pin.json"],
-                "automatic integration requires a pin-only change")
-    require(isinstance(grant["environment"], dict)
-            and all(re.fullmatch(r"[A-Z_][A-Za-z0-9_]*", key) and
-                    key not in {"PATH", "HOME", "TF_WORKSPACE", "TF_CLI_CONFIG_FILE"}
-                    and not key.startswith(("TF_CLI_ARGS", "LD_", "DYLD_", "ACTIONS_", "GITHUB_"))
-                    for key in grant["environment"]), "unexpected credential environment")
-    def fresh():
-        require(type(grant["expires"]) is int and grant["expires"] > time.time() + 60,
-                "insufficient credential lifetime")
-        require(current() == head, "stale main")
-    fresh()
-    with tempfile.TemporaryDirectory(prefix="stack-cd-") as directory:
-        saved = Path(directory) / "plan"
-        env = {**clean, **grant["environment"], "TF_IN_AUTOMATION": "1",
-               "TF_INPUT": "0", "TF_DATA_DIR": str(Path(directory) / "data")}
-        def tofu(*args):
-            return command([binary, *args], root, env)
-        tofu("init", "-lockfile=readonly", "-input=false")
-        tofu("validate")
-        tofu("plan", "-input=false", LOCK_TIMEOUT, f"-out={saved}")
-        checksum = hashlib.sha256(saved.read_bytes()).digest()
-        plan = json.loads(tofu("show", "-json", str(saved)))
-        changes = effects(plan)
+    with revisions(source, environ, git, head, stack, preview, inspect_review) as (base, head, changed):
+        if changed is None:
+            return "unaffected"
+        intent = dict(stack=name, head=head, base=base, artifact=pin(stack), apply=apply)
+        def adapter(operation, payload):
+            return command([str(source / "delivery" / "stack"), operation], source,
+                           environ, canonical(payload))
+        # The consumer owns evidence verification, policy, approvals and scoped exchange.
+        grant = json.loads(adapter("prepare", intent))
+        require(grant["intent"] == intent and grant["mode"] in ("automatic", "reviewed"),
+                "mismatched authorization")
+        if preview is not None:
+            require(grant["mode"] == "automatic", "preview requires automatic release policy")
+        if intent["artifact"]:
+            require(grant["verified"] == intent["artifact"], "unverified artifact")
         if grant["mode"] == "automatic":
-            check_hooks(plan, grant["markers"], grant.get("createOnly"))
-            automatic(changes, grant["markers"])
-        review = dict(intent=intent, effects=changes, mode=grant["mode"])
-        decision = json.loads(adapter("review", review))
-        require(decision == {"approved": hashlib.sha256(canonical(review)).hexdigest()},
-                "unapproved plan")
-        if not apply:
-            return "planned"
+            require(intent["artifact"] and changed == [f"stacks/{name}/release-pin.json"],
+                    "automatic integration requires a pin-only change")
+        require(isinstance(grant["environment"], dict)
+                and all(re.fullmatch(r"[A-Z_][A-Za-z0-9_]*", key) and
+                        key not in {"PATH", "HOME", "TF_WORKSPACE", "TF_CLI_CONFIG_FILE"}
+                        and not key.startswith(("TF_CLI_ARGS", "LD_", "DYLD_", "ACTIONS_", "GITHUB_"))
+                        for key in grant["environment"]), "unexpected credential environment")
+        def fresh():
+            require(type(grant["expires"]) is int and grant["expires"] > time.time() + 60,
+                    "insufficient credential lifetime")
+            require(current() == main, "stale main")
         fresh()
-        require(hashlib.sha256(saved.read_bytes()).digest() == checksum, "changed saved plan")
-        tofu("apply", "-input=false", LOCK_TIMEOUT, str(saved))
-        adapter("readback", intent)
-        return "verified"
+        with tempfile.TemporaryDirectory(prefix="stack-cd-") as directory:
+            saved = Path(directory) / "plan"
+            env = {**clean, **grant["environment"], "TF_IN_AUTOMATION": "1",
+                   "TF_INPUT": "0", "TF_DATA_DIR": str(Path(directory) / "data")}
+            def tofu(*args):
+                return command([binary, *args], root, env)
+            tofu("init", "-lockfile=readonly", "-input=false")
+            tofu("validate")
+            tofu("plan", "-input=false", LOCK_TIMEOUT, f"-out={saved}")
+            checksum = hashlib.sha256(saved.read_bytes()).digest()
+            plan = json.loads(tofu("show", "-json", str(saved)))
+            changes = effects(plan)
+            if grant["mode"] == "automatic":
+                check_hooks(plan, grant["markers"], grant.get("createOnly"))
+                automatic(changes, grant["markers"])
+            review = dict(intent=intent, effects=changes, mode=grant["mode"])
+            decision = json.loads(adapter("review", review))
+            require(decision == {"approved": hashlib.sha256(canonical(review)).hexdigest()},
+                    "unapproved plan")
+            if inspect_review is not None:
+                require(inspect_review(canonical(review)) is True, "consumer rejected plan comparison")
+                fresh()
+            if not apply:
+                return "planned"
+            fresh()
+            require(hashlib.sha256(saved.read_bytes()).digest() == checksum, "changed saved plan")
+            tofu("apply", "-input=false", LOCK_TIMEOUT, str(saved))
+            adapter("readback", intent)
+            return "verified"
 
 
 if __name__ == "__main__":

@@ -142,7 +142,8 @@ resource "terraform_data" "second" {
         self.change_network()
         self.assertEqual(self.run_stack(), "verified")
         with (self.root / "terraform.tfstate").open("r+") as state:
-            fcntl.flock(state, fcntl.LOCK_EX)
+            # OpenTofu uses POSIX record locks. Linux flock locks are independent.
+            fcntl.lockf(state, fcntl.LOCK_EX | fcntl.LOCK_NB)
             with mock.patch.object(cd, "LOCK_TIMEOUT", "-lock-timeout=0s"), self.assertRaises(cd.Refused):
                 self.run_stack()
         self.assertEqual(self.run_stack(), "verified")

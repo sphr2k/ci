@@ -65,7 +65,9 @@ and exact version. It runs the Go source checks, then creates
 provider ZIPs for macOS arm64, Linux amd64 and Linux arm64 in an OpenTofu OCI
 index. PR runs produce a workflow artifact with a read-only token. The
 protected-main publisher downloads the archive without checking out caller
-source, publishes an attested GHCR candidate, then assigns the version tag.
+source and checks the candidate digest against the downloaded OCI layout.
+It signs the provider index with GitHub TSA and reads its GHCR provenance
+back for the exact source, workflow and attempt before assigning the version tag.
 Existing version tags must resolve to the same digest. The caller owns package
 visibility and consumers pin their provider version and lock-file checksums.
 

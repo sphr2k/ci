@@ -12,7 +12,16 @@ if [[ $GITHUB_REF != refs/heads/main ]]; then
   [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/tags/v* &&
      $workflow == sphr2k/ci/.github/workflows/go-cli.yml ]] || exit 1
 fi
-[[ $GITHUB_EVENT_NAME == push || $GITHUB_EVENT_NAME == workflow_dispatch ]] || exit 1
+case $GITHUB_EVENT_NAME in
+  push|workflow_dispatch) ;;
+  schedule)
+    case $workflow in
+      sphr2k/ci/.github/workflows/go-cli.yml|sphr2k/ci/.github/workflows/go-oci.yml|sphr2k/ci/.github/workflows/go-product.yml) ;;
+      sphr2k/ci/.github/workflows/release-finalize.yml|"$GITHUB_REPOSITORY/.github/workflows/release-installer-proof.yml") ;;
+      *) exit 1 ;;
+    esac ;;
+  *) exit 1 ;;
+esac
 [[ $revision =~ ^[0-9a-f]{40}$ ]] || exit 1
 if [[ $workflow != sphr2k/ci/.github/workflows/*.yml ]]; then
   [[ $workflow == "$GITHUB_REPOSITORY/.github/workflows/release-installer-proof.yml" &&

@@ -1,0 +1,87 @@
+"""Qualify prebuilt OCI packages without executing or rebuilding their contents."""
+import base64
+import hashlib
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+import continuous as release
+import oci_record
+from finalize import DIGEST, require, require_main_ancestor
+
+
+WORKFLOW = "sphr2k/ci/.github/workflows/qualify-continuous.yml"
+
+
+def verify_blobs(image, manifest):
+    layers = manifest["layers"]
+    require(isinstance(layers, list) and layers, "expected package layers")
+    with tempfile.TemporaryDirectory() as directory:
+        for index, blob in enumerate([manifest["config"], *layers]):
+            digest, size = blob["digest"], blob["size"]
+            require(release.matches(DIGEST, digest) and type(size) is int and size >= 0
+                    and not blob.get("urls"), "invalid package descriptor")
+            if "data" in blob:
+                data = base64.b64decode(blob["data"], validate=True)
+                require(len(data) == size and oci_record.digest_of(data) == digest, "invalid embedded blob")
+                continue
+            path = Path(directory) / str(index)
+            subprocess.run(["oras", "blob", "fetch", "--output", str(path), f"{image}@{digest}"],
+                           check=True, stdout=subprocess.DEVNULL, timeout=180)
+            with path.open("rb") as stream:
+                require(path.stat().st_size == size and
+                        "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest() == digest,
+                        "package blob differs from descriptor")
+            path.unlink()
+
+
+def qualify(repo, record, policy):
+    release.validate_record(repo, record, policy)
+    source = release.require_public_main(repo)
+    signer = record["qualification"]
+    require(source == record["sourceRevision"] and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
+            and os.environ["GITHUB_EVENT_NAME"] in ("push", "workflow_dispatch")
+            and os.environ["QUALIFIER_WORKFLOW"] == WORKFLOW
+            and signer == dict(workflow=WORKFLOW, revision=os.environ["QUALIFIER_SHA"],
+                               runId=os.environ["GITHUB_RUN_ID"], runAttempt=os.environ["GITHUB_RUN_ATTEMPT"]),
+            "unexpected qualification context")
+    require_main_ancestor(repo, source, require_tip=True)
+    results = []
+    previous = None
+    image = oci_record.repository(repo)
+    for name, artifact in record["artifacts"].items():
+        spec = policy["components"][name]
+        package = artifact["repository"]
+        require(spec["kind"] == "oci" and package.startswith(f"ghcr.io/{repo.lower()}/")
+                and spec["qualificationTests"] == ["oci-inventory"]
+                and spec["reuseTests"] in ([], ["oci-previous-release"]),
+                "unsupported package qualification")
+        tests = ["oci-inventory"]
+        original = artifact["build"]["sourceRevision"]
+        if original != source:
+            if previous is None:
+                prior_digest = oci_record.resolve(image, "main")
+                require(prior_digest is not None, "reuse requires a prior release")
+                previous = release.verified_record(repo, prior_digest, policy, predecessor=True)
+                require(release.is_ancestor(repo, previous["sourceRevision"], source), "stale release base")
+            require(previous["artifacts"].get(name) == artifact and
+                    release.is_ancestor(repo, original, source), "unverified reuse identity")
+            tests.append("oci-previous-release")
+        manifest = release.verify_oci_artifact(repo, artifact, spec)
+        verify_blobs(package, manifest)
+        results.append((package, artifact["digest"], tests))
+
+    # Never sign a partial inventory or label an unexecuted caller test as passing.
+    require(len({(p, d) for p, d, _ in results}) == len(results), "duplicate component subject")
+    require_main_ancestor(repo, source, require_tip=True)
+    if previous is not None:
+        require(oci_record.resolve(image, "main") == prior_digest, "prior release changed")
+    for package, digest, tests in results:
+        release.sign_result(package, digest, signer, release.test_predicate(repo, source, signer, tests))
+        release.verify_test(repo, source, signer, package, digest, tests)
+
+
+if __name__ == "__main__":
+    qualify(os.environ["GITHUB_REPOSITORY"], release.read_record(os.environ["RELEASE_RECORD"].encode()),
+            release.read_record(os.environ["RELEASE_POLICY"].encode()))

@@ -1,0 +1,63 @@
+name: Qualify a continuous OCI release
+on:
+  workflow_call:
+    inputs:
+      record:
+        type: string
+        required: true
+      policy:
+        type: string
+        required: true
+    outputs:
+      digest:
+        value: ${{ jobs.qualify.outputs.digest }}
+permissions: {}
+jobs:
+  qualify:
+    if: >-
+      github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    concurrency:
+      group: oci-continuous-release-main
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      digest: ${{ steps.stage.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh gh oras
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
+      - id: stage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_POLICY: ${{ inputs.policy }}
+          RELEASE_RECORD: ${{ inputs.record }}
+          QUALIFIER_SHA: ${{ job.workflow_sha }}
+          QUALIFIER_WORKFLOW: ${{ job.workflow_repository }}/${{ job.workflow_file_path }}
+        run: |
+          set -euo pipefail
+          python3 -B .ci/scripts/release/qualify.py
+          printf '%s' "$RELEASE_RECORD" > "$RUNNER_TEMP/record.json"
+          printf '%s' "$RELEASE_POLICY" > "$RUNNER_TEMP/policy.json"
+          result=$(python3 -B .ci/scripts/release/continuous.py --repository "$GITHUB_REPOSITORY" \
+            --policy "$RUNNER_TEMP/policy.json" stage --record "$RUNNER_TEMP/record.json")
+          printf 'digest=%s\n' "$(jq -er .digest <<< "$result")" >> "$GITHUB_OUTPUT"

@@ -63,7 +63,18 @@ python3 scripts/release/continuous.py --repository owner/service --policy policy
   stage --record release.json
 ```
 
-The command returns the digest only after verifying the attached qualification from the registry. Retrying the same invocation can attach another equivalent signature. A different payload at the staging tag fails closed. No workflow calls this command by default. Keep activation separate until the publishing family has compatible readers and independent live acceptance.
+The command returns the digest only after verifying the attached qualification from the registry. Retrying the same invocation can attach another equivalent signature. A different payload at the staging tag fails closed. The optional [OCI qualifier](../.github/workflows/qualify-continuous.yml) runs this command only after it verifies and signs the entire component set. No application caller is enabled here.
+
+### OCI qualification
+
+Call the qualifier at a reviewed commit with JSON strings `record` and `policy` from protected main. Keep the approved policy independent of the proposed record. The current qualification invocation must identify this exact reusable workflow, revision, run and attempt. Give the job contents read, package write and OIDC permission. This path accepts public protected-main callers on standard hosted runners. It checks out only shared CI and runs no caller commands. It returns a staged `digest` for the separate promotion job.
+
+Each package must be under `ghcr.io/<owner>/<repo>/`. The built-in qualifier supports only the following test claims.
+
+- `qualificationTests: ["oci-inventory"]` requires the exact configured set, distinct subjects, verified original build evidence and byte verification of every package manifest, config and layer. Embedded OCI descriptor data is decoded and hashed. The workflow never unpacks or executes package contents.
+- `reuseTests: ["oci-previous-release"]` additionally requires the same component descriptor, including its original build invocation, in the authenticated prior main release. The prior release and original source must be ancestors. A missing or changed predecessor blocks reuse. An empty reuse list disallows reused builds.
+
+The producer owns build-key selection, application tests and evidence at the original build. These checks do not prove application compatibility, cache-key equivalence, or a fresh build of reused bytes. Do not assign arbitrary test names to the qualifier. A failure during signing can leave some attached results. Without the verified staged record they authorize no channel update. Keep activation separate until readers and live acceptance are ready.
 
 Once an approved signer provides that digest and consumer readers are ready, the pinned `release-continuous.yml` workflow takes the `record-digest` and reviewed `policy` JSON inputs. The workflow verifies the record, components and current protected-main tip before publishing. It grants no OIDC signing permission, checks out only shared CI, executes no caller code and needs no deployment credentials. The caller must grant package write access to the release package. Initial activation and actual GHCR readback remain acceptance work in [#98](https://github.com/sphr2k/ci/issues/98).
 

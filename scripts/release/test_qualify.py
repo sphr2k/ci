@@ -103,7 +103,7 @@ class Qualification(unittest.TestCase):
 class Assessment(unittest.TestCase):
     def test_scanner_receives_only_inventory_and_database(self):
         with tempfile.TemporaryDirectory() as db, patch.dict(os.environ, GRYPE_DB_CACHE_DIR=db, GH_TOKEN="fixture"):
-            report = {"descriptor": {"name": "grype", "db": {"status": {"valid": True}}}, "matches": []}
+            report = {"descriptor": {"name": "grype", "version": "0.122.1", "db": {"status": {"valid": True}}}, "matches": []}
 
             def run(args, cwd, env, **kwargs):
                 self.assertEqual(args[1:4], ["sbom:inventory.json", "--fail-on", "high"])
@@ -115,7 +115,7 @@ class Assessment(unittest.TestCase):
             with patch.object(subprocess, "run", side_effect=run):
                 qualify.assess_inventory(b"verified")
                 for change in ({"matches": [{"vulnerability": {"severity": "High"}}]},
-                               {"ignoredMatches": [{}]}, {"descriptor": {"name": "grype", "db": {"status": {"valid": False}}}}):
+                               {"ignoredMatches": [{}]}, {"descriptor": {"name": "grype", "version": "0.122.1", "db": {"status": {"valid": False}}}}):
                     with patch.dict(report, change), self.assertRaises(ValueError):
                         qualify.assess_inventory(b"verified")
             for code in (1, 2):

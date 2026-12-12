@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -52,9 +53,14 @@ def assess_inventory(spdx):
         scanner = report["descriptor"]
         status = scanner["db"]["status"]
         require(scanner["name"] == "grype" and status["valid"] is True and
+                re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", scanner["version"]) and
                 isinstance(report["matches"], list) and not report.get("ignoredMatches") and
                 all(match["vulnerability"]["severity"].lower() not in ("critical", "high")
                     for match in report["matches"]), "invalid or failing inventory assessment")
+        canonical = json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
+        return {"result": "PASSED", "threshold": "high", "scanner": "grype@" + scanner["version"],
+                "sbomSha256": hashlib.sha256(spdx).hexdigest(),
+                "reportSha256": hashlib.sha256(canonical).hexdigest()}
 
 
 def qualify(repo, record, policy):

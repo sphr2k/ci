@@ -64,6 +64,18 @@ def payload(image, digest):
     return data
 
 
+def prepare_layout(root, layout, data):
+    from finalize import require
+    require(0 < len(data) <= MAX_RECORD, "release record is too large")
+    (root / TITLE).write_bytes(data)
+    exported = root / "manifest.json"
+    subprocess.run(["oras", "push", "--oci-layout", "--artifact-type", ARTIFACT_TYPE,
+                    "--annotation", "org.opencontainers.image.created=1970-01-01T00:00:00Z",
+                    "--export-manifest", str(exported), f"{layout}:record", f"{TITLE}:application/json"],
+                   cwd=root, check=True, stdout=subprocess.DEVNULL)
+    return digest_of(exported.read_bytes())
+
+
 def read(repo, version, source, trusted_revisions=None):
     from finalize import REVISION, require, require_main_ancestor
     image = repository(repo)
@@ -93,18 +105,6 @@ def read(repo, version, source, trusted_revisions=None):
     else:
         signature(image, digest, repo, source, signer)
     return data
-
-
-def prepare_layout(root, layout, data):
-    from finalize import require
-    require(0 < len(data) <= MAX_RECORD, "release record is too large")
-    (root / TITLE).write_bytes(data)
-    exported = root / "manifest.json"
-    subprocess.run(["oras", "push", "--oci-layout", "--artifact-type", ARTIFACT_TYPE,
-                    "--annotation", "org.opencontainers.image.created=1970-01-01T00:00:00Z",
-                    "--export-manifest", str(exported), f"{layout}:record", f"{TITLE}:application/json"],
-                   cwd=root, check=True, stdout=subprocess.DEVNULL)
-    return digest_of(exported.read_bytes())
 
 
 def publish(repo, version, source, signer, path):

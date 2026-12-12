@@ -16,7 +16,6 @@ jobs:
       contents: {% if profile == "cli" %}write{% else %}read{% endif %}
       packages: write
       id-token: write
-      attestations: write
 {% if profile == "cli" %}
     uses: sphr2k/ci/.github/workflows/go-cli.yml@{{ ci_ref }}
     with:

@@ -4,7 +4,11 @@
 
 GitHub-hosted Actions and GHCR are the initial execution and artifact platform. The shared core owns immutable artifact identities, evidence generation, verification and release policy. Language adapters own compilation, native tests, lint, dependency analysis and package-specific build inputs. Go uses mise locally, native Go, gotestsum, golangci-lint, govulncheck and ko. TypeScript is a later adapter; no Node implementation is implied.
 
-Use standard upstream tools: actions/attest for SLSA v1 and in-toto predicates; Cosign keyless image signing; Syft SPDX 2.3; Grype for vulnerability assessment; crane for OCI discovery/promotion; gh attestation verify and small jq/OPA policy for verified claims. GoReleaser for future standalone CLI artifacts, not required for OCI. No custom runner, signing stack or OCI assembler.
+The locked `@actions/attest` toolkit generates signed evidence with GitHub
+OIDC. ORAS publishes and discovers GHCR referrers. GitHub CLI verifies the
+bundles before local policy evaluates the claims. Syft generates SPDX 2.3
+and Grype evaluates vulnerabilities. GoReleaser packages CLI archives.
+See [ADR-002](adr/002-evidence.md) and [ADR-004](adr/004-cli-oci.md).
 
 ## Workflow API
 
@@ -67,7 +71,9 @@ and exact version. It runs the Go source checks, then creates
 provider ZIPs for macOS arm64, Linux amd64 and Linux arm64 in an OpenTofu OCI
 index. PR runs produce a workflow artifact with a read-only token. The
 protected-main publisher downloads the archive without checking out caller
-source, publishes an attested GHCR candidate, then assigns the version tag.
+source and checks the candidate digest against the downloaded OCI layout.
+It signs the provider index with GitHub TSA and reads its GHCR provenance
+back for the exact source, workflow and attempt before assigning the version tag.
 Existing version tags must resolve to the same digest. The caller owns package
 visibility and consumers pin their provider version and lock-file checksums.
 

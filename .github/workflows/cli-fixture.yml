@@ -1,0 +1,28 @@
+name: Sign a synthetic CLI index for installer acceptance
+on:
+  workflow_call:
+permissions: {}
+jobs:
+  fixture:
+    if: github.repository == 'sphr2k/ci' && github.event_name == 'push' && github.ref == 'refs/heads/probe/cli-evidence'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+      - run: scripts/install-tools.sh oras
+      - run: npm ci --prefix experiments/registry --ignore-scripts --no-audit
+      - env:
+          TOKEN: ${{ github.token }}
+        run: echo "$TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - working-directory: experiments/registry
+        run: bash cli-fixture.sh

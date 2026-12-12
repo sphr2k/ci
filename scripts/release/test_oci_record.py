@@ -56,3 +56,20 @@ class OCIReleaseRecordTest(unittest.TestCase):
         with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", prefix + "forbidden\n")):
             with self.assertRaisesRegex(RuntimeError, "forbidden"):
                 oci_record.resolve(image, VERSION)
+
+    def test_registry_transport_never_retries_with_a_legacy_signature(self):
+        record = {"version": VERSION, "sourceRevision": SOURCE, "sourceRef": "refs/heads/main",
+                  "recordSigner": SHARED, "evidence": {"transport": "ghcr-v1", "runId": "123", "runAttempt": "1"}}
+        with (
+            patch.object(oci_record, "resolve", return_value="sha256:" + "a" * 64),
+            patch.object(oci_record, "payload", side_effect=lambda *a: json.dumps(record).encode()),
+            patch.object(oci_record, "signature") as legacy,
+            patch("finalize.command", side_effect=subprocess.CalledProcessError(1, "gh")) as verify,
+        ):
+            with self.assertRaises(subprocess.CalledProcessError):
+                oci_record.read(REPO, VERSION, SOURCE, {SHARED})
+            self.assertIn(oci_record.SIGNER, verify.call_args.args)
+            record["evidence"]["transport"] = "unknown"
+            with self.assertRaisesRegex(ValueError, "unsupported evidence"):
+                oci_record.read(REPO, VERSION, SOURCE, {SHARED})
+            legacy.assert_not_called()

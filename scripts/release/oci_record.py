@@ -82,7 +82,16 @@ def read(repo, version, source, trusted_revisions=None):
         require_main_ancestor("sphr2k/ci", signer)
     else:
         require(signer in trusted_revisions, "untrusted OCI record signer revision")
-    signature(image, digest, repo, source, signer)
+    transport = record.get("evidence", {}).get("transport", "legacy")
+    require(transport in ("legacy", "ghcr-v1"), "unsupported evidence transport")
+    if transport == "ghcr-v1":
+        from finalize import command, SCRIPTS
+        command("python3", str(SCRIPTS / "registry_verify.py"), "--oci", f"{image}@{digest}",
+                "--repo", repo, "--ref", "refs/heads/main", "--source", source,
+                "--workflow", SIGNER, "--revision", signer,
+                "--run", record["evidence"]["runId"], "--attempt", record["evidence"]["runAttempt"])
+    else:
+        signature(image, digest, repo, source, signer)
     return data
 
 

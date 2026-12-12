@@ -117,6 +117,8 @@ def validate_record(record, repo, version, source, signer_revisions, binary):
             isinstance(record["breaking"], bool), "invalid release identity")
     previous = record["previousVersion"]
     require(previous is None or VERSION.fullmatch(previous), "invalid previous release version")
+    require(record["evidence"].get("transport", "legacy") in ("legacy", "ghcr-v1"),
+            "unsupported evidence transport")
     for key in ("runId", "runAttempt"):
         checked_number(record["evidence"][key])
     require(record["evidence"].get("cliQualification", "native") in ("native", "archives"),
@@ -162,6 +164,7 @@ def verify_artifacts(repo, record, output=None, cli_archives=None):
     environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_SHA=record["sourceRevision"],
                        GITHUB_REF=record["sourceRef"], GITHUB_RUN_ID=record["evidence"]["runId"],
                        GITHUB_RUN_ATTEMPT=record["evidence"]["runAttempt"],
+                       EVIDENCE_TRANSPORT=record["evidence"].get("transport", "legacy"),
                        CLI_QUALIFICATION=record["evidence"].get("cliQualification", "native"),
                        RELEASE_CLI_ARCHIVES=str(cli_archives.resolve()) if cli_archives else "")
 

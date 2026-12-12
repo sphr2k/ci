@@ -7,9 +7,17 @@ workflow=${3:?workflow}
 revision=${4:?revision}
 type=${5:-https://slsa.dev/provenance/v1}
 predicate=${6:-}
-[[ $GITHUB_REF == refs/heads/main && $GITHUB_REF_PROTECTED == true ]] || exit 1
+[[ $GITHUB_REF_PROTECTED == true ]] || exit 1
+if [[ $GITHUB_REF != refs/heads/main ]]; then
+  [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/tags/v* &&
+     $workflow == sphr2k/ci/.github/workflows/go-cli.yml ]] || exit 1
+fi
 [[ $GITHUB_EVENT_NAME == push || $GITHUB_EVENT_NAME == workflow_dispatch ]] || exit 1
-[[ $revision =~ ^[0-9a-f]{40}$ && $workflow == sphr2k/ci/.github/workflows/*.yml ]] || exit 1
+[[ $revision =~ ^[0-9a-f]{40}$ ]] || exit 1
+if [[ $workflow != sphr2k/ci/.github/workflows/*.yml ]]; then
+  [[ $workflow == "$GITHUB_REPOSITORY/.github/workflows/release-installer-proof.yml" &&
+     $revision == "$GITHUB_SHA" && $target == --file && $type == https://sphr2k.github.io/ci/installer-result/v1 ]] || exit 1
+fi
 [[ -z $predicate || $predicate == /* ]] || exit 1
 base=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)

@@ -43,8 +43,13 @@ to completed platform and index evidence and require the finalizer's verificatio
 before reservation or publication. Standalone builders always verify before
 making their verified outputs available or promoting an alias.
 
-Set `reuse-source-checks: false` on `go-product.yml` to run race and static
-analysis afresh. The online vulnerability check always runs.
+The registry-native finalizer requires `oci-only`, `oci-record` and
+`registry-only-record` together. Pin all build and finalizer calls to the same
+revision. Finish pending legacy reservations at their original pin first.
+The finalizer signs the digest-addressed record before draft creation. A retry
+checks the original stage and invocation before promoting the version tag.
+The compatibility input `reuse-source-checks` no longer enables PR proof reuse.
+All three suites run on the current source, including on protected main.
 
 Go source checks run the race suite and static analysis on separate runners.
 GitHub caches reuse downloaded modules and Go compilation outputs. The race

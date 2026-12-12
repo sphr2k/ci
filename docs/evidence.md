@@ -39,18 +39,13 @@ A consumer verifies both attestations against the expected caller repository, pr
 - https://docs.sigstore.dev/
 
 
-## Cross-run Go source checks
+## Go source checks
 
-The coordinated Go workflow may reuse race and static-analysis checks from the
-merged pull request only when GitHub attestation verification authenticates the
-trusted reusable workflow and exact run attempt, and the proof's tested Git
-tree, module directory, checker revision and GitHub-hosted runner image match
-the protected-main inputs. The checker revision pins the workflow, toolchain
-and locked tool inputs. Checks run without checkout Git metadata or event-specific
-environment variables, so the squash commit identity cannot alter their inputs. Proof from an unavailable, foreign, mismatched or
-untrusted run causes both source checks to execute again. Fork PRs and private
-repositories use the normal checks until they have an equivalent supported
-proof path. The online vulnerability check always executes on the current run.
+Race, static analysis and online vulnerability checks execute on each run.
+The isolated protected-main release job signs the run, attempt, source SHA and
+module directory as `go-source-check.txt` only after all three pass. Builders
+verify that exact file through GHCR before signing artifacts. PRs never publish
+source proofs or gain package write permission for cross-run reuse.
 This source proof is separate from OCI artifact and release provenance.
 
 ## Coordinated candidate preparation

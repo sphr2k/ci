@@ -200,6 +200,17 @@ class GenericOCIComponentTest(unittest.TestCase):
                                                f"{self.builder['workflow']}@{PIN}")
             build_tests.assert_called_once_with(REPO, SOURCE, self.builder, self.artifact["repository"],
                                                 self.artifact["digest"], ["package-tests"])
+            self.spec["qualificationTests"] = ["oci-inventory"]
+            with self.assertRaisesRegex(ValueError, "missing versioned package"):
+                continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+            sbom["packages"] = [{"name": "sample", "versionInfo": "1.0.0", "externalRefs": [
+                {"referenceType": "purl", "referenceLocator": "pkg:npm/sample@1.0.0"}]}]
+            vulnerability["sbomSha256"] = hashlib.sha256(
+                json.dumps(sbom, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+            with self.assertRaisesRegex(ValueError, "missing scanner"):
+                continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+            vulnerability.update(scanner="fixture", reportSha256="a" * 64)
+            continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
             vulnerability["sbomSha256"] = "0" * 64
             with self.assertRaisesRegex(ValueError, "component vulnerability policy mismatch"):
                 continuous.verify_oci_artifact(REPO, self.artifact, self.spec)

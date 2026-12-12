@@ -168,13 +168,25 @@ def verify_oci_artifact(repo, artifact, spec):
     for predicate, certificate in verified_predicates(repo, source, signer, image, digest, PROVENANCE):
         evidence.verify_provenance(predicate, certificate, repo, source, f"{signer['workflow']}@{signer['revision']}")
     verify_test(repo, source, signer, image, digest, spec["buildTests"])
+    inventory = "oci-inventory" in spec["qualificationTests"]
     sboms = set()
     for predicate, _ in verified_predicates(repo, source, signer, image, digest, SBOM):
         finalize.require(predicate.get("spdxVersion") == "SPDX-2.3", "unexpected component SBOM version")
+        if inventory:
+            finalize.require(any(
+                isinstance(package.get("versionInfo"), str) and package["versionInfo"].strip()
+                and any(ref.get("referenceType") == "purl" and ref.get("referenceLocator", "").startswith("pkg:")
+                        for ref in package.get("externalRefs", []))
+                for package in predicate.get("packages", [])
+            ), "missing versioned package inventory")
         canonical = json.dumps(predicate, sort_keys=True, separators=(",", ":")).encode()
         sboms.add(hashlib.sha256(canonical).hexdigest())
     finalize.require(len(sboms) == 1, "conflicting component SBOM evidence")
     for predicate, _ in verified_predicates(repo, source, signer, image, digest, VULNERABILITY):
+        if inventory:
+            finalize.require(isinstance(predicate.get("scanner"), str) and predicate["scanner"].strip()
+                             and re.fullmatch(r"[a-f0-9]{64}", predicate.get("reportSha256", "")),
+                             "missing scanner or report digest")
         finalize.require(predicate.get("result") == "PASSED" and predicate.get("threshold") == "high" and
                          predicate.get("sbomSha256") in sboms, "component vulnerability policy mismatch")
     return manifest

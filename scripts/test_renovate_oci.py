@@ -50,6 +50,7 @@ class ScheduledDiscovery(unittest.TestCase):
                 self.assertEqual(cfg["repositories"], ["example/project"])
                 self.assertEqual(cfg.get("dryRun"), "full" if dry == "true" else None)
                 self.assertEqual(cfg["requireConfig"], "ignored")
+                self.assertTrue(cfg["exitCodeForErrors"])
                 self.assertFalse(cfg["automerge"] or cfg["allowScripts"] or cfg["allowedCommands"])
                 rule, = cfg["hostRules"]
                 self.assertEqual(rule["password"], "fixture-reader")

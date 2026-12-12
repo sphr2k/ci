@@ -58,7 +58,7 @@ def installation(env, repo):
 def config(repo, reader, dry_run):
     # Only the GHCR main pin format is enabled in the privileged writer.
     return {
-        "platform": "github", "repositories": [repo], "autodiscover": False,
+        "platform": "github", "repositories": [repo], "autodiscover": False, "exitCodeForErrors": True,
         "onboarding": False, "requireConfig": "ignored", "inheritConfig": False,
         "automerge": False, "dependencyDashboard": {"enabled": False}, "fetchChangeLogs": "off",
         "allowPlugins": False, "allowScripts": False, "allowedCommands": [],

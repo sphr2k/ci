@@ -12,14 +12,14 @@ for file in "${files[@]}"; do
   oras push "$tag" "$file"
   subject="$repo@$(oras resolve "$tag")"
   type=application/vnd.dev.sigstore.bundle.v0.3+json
-  oras attach --artifact-type "$type" "$subject" "$file.bundle:$type"
+  oras attach --artifact-type "$type" "$subject" "$file.bundle.json:$type"
   digest=$(oras discover --format json "$subject" |
     jq -er --arg t "$type" '[.referrers[] | select(.artifactType==$t)] | if length==1 then .[0].digest else error("ambiguous evidence") end')
   echo "$file $subject $digest"
   oras pull "$subject" -o readback
   oras pull "$repo@$digest" -o readback
   cmp "$file" "readback/$file"
-  cmp "$file.bundle" "readback/$file.bundle"
+  cmp "$file.bundle.json" "readback/$file.bundle.json"
 done
 cd readback
 export GH_CONFIG_DIR="$RUNNER_TEMP/empty-gh"
@@ -31,11 +31,11 @@ verify() {
   gh attestation verify "$1" --bundle "$2" "${policy[@]}" --format json > verified.json
 }
 for file in "${files[@]}"; do
-  verify "$file" "$file.bundle"
+  verify "$file" "$file.bundle.json"
   jq -e --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT" \
     '.[0].verificationResult.statement.predicate.runDetails.metadata.invocationId == $run' verified.json
 done
-jq 'del(.verificationMaterial.timestampVerificationData)' source.json.bundle > missing.bundle
+jq 'del(.verificationMaterial.timestampVerificationData)' source.json.bundle.json > missing.bundle.json
 if verify source.json missing.bundle; then exit 1; fi
 if verify source.json qualification.json.bundle; then exit 1; fi
 policy+=(--cert-oidc-issuer https://invalid.example)

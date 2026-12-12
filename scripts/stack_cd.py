@@ -171,6 +171,7 @@ def deploy(source, environ, current, *, preview=None, inspect_review=None):
     roots = [p for p in (stack, stack / "tofu") if (p / ".terraform.lock.hcl").is_file()]
     require(len(roots) == 1, "missing or ambiguous stack root")
     root = roots[0]
+    require(not os.path.lexists(root / "errored.tfstate"), "unresolved local recovery state")
     binary = shutil.which("tofu", path=environ["PATH"])
     require(binary, "OpenTofu unavailable")
     lock = root / ".terraform.lock.hcl"

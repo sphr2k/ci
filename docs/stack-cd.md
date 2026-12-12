@@ -95,3 +95,18 @@ main checkout call deploy without preview and with a callback comparing the
 approved and replanned effects and tree. A mismatch stops before apply. A
 failed or interrupted job needs a fresh review. The standalone workflow still
 delegates approval to the main adapter. Nothing here grants merge authority.
+
+## State persistence failure
+
+A backend can refuse the state write after a resource operation succeeds.
+The loopback HTTP test seeds an existing state, refuses the next write,
+checks unlock and inspects OpenTofu's local recovery snapshot. It compares
+the lineage, serial and resource inventory before restoring that synthetic
+snapshot without force. A fresh plan must have no changes.
+
+An existing `errored.tfstate` blocks a new run in the same root. An ephemeral
+runner may disappear with the file. Its absence cannot establish recovery.
+Stop further applies after a failed write. Inspect protected backend versions,
+lock ownership, operation receipts and live resources before reviewed
+reconciliation. Never publish a recovery snapshot as a workflow artifact.
+The loopback test does not establish recovery on a remote production backend.

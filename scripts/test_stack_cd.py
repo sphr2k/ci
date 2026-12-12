@@ -150,6 +150,105 @@ resource "terraform_data" "second" {
         self.commit()
         self.assertEqual(self.run_stack(APPLY="false"), "planned")
 
+    def test_failed_backend_write(self):
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+
+        # No provider, existing backend, or external network. Lose persistence
+        # only once the local create hook has produced an observable effect.
+        marker = self.root / "created"
+        remote = dict(state=None, locked=False, reject=True, failures=0, unlocks=0)
+
+        class Backend(BaseHTTPRequestHandler):
+            def log_message(self, *args):
+                pass
+
+            def do_GET(self):
+                self.send_response(200 if remote["state"] else 404)
+                self.end_headers()
+                if remote["state"]:
+                    self.wfile.write(remote["state"])
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"]))
+                path = self.path.split("?")[0]
+                status = 200
+                if path == "/lock" and not remote["locked"]:
+                    remote["locked"] = True
+                elif path == "/unlock" and remote["locked"]:
+                    remote["locked"] = False
+                    remote["unlocks"] += 1
+                elif path == "/state" and remote["locked"]:
+                    if marker.exists() and remote["reject"]:
+                        remote["failures"] += 1
+                        status = 403
+                    else:
+                        remote["state"] = body
+                else:
+                    status = 400
+                self.send_response(status)
+                self.end_headers()
+
+        server = HTTPServer(("127.0.0.1", 0), Backend)
+        self.addCleanup(server.server_close)
+        thread = Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        url = f"http://127.0.0.1:{server.server_port}"
+        (self.root / "main.tf").write_text('''terraform {
+  backend "http" {
+    address = "URL/state"
+    lock_address = "URL/lock"
+    unlock_address = "URL/unlock"
+    lock_method = "POST"
+    unlock_method = "POST"
+    retry_max = 0
+  }
+}
+resource "terraform_data" "existing" { input = "seed" }
+resource "terraform_data" "created" {
+  input = "secret-canary"
+  provisioner "local-exec" {
+    command = "echo created >> created"
+  }
+}
+'''.replace("URL", url))
+        config = self.root / "main.tf"
+        complete = config.read_text()
+        config.write_text(complete.split('resource "terraform_data" "created"')[0])
+        for args in (["init", "-lockfile=readonly"], ["apply", "-auto-approve"]):
+            subprocess.run(["tofu", *args], cwd=self.root, env=self.env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=True, timeout=30)
+        original = json.loads(remote["state"])
+        self.assertEqual(original["resources"][0]["name"], "existing")
+        config.write_text(complete)
+        self.commit()
+        with self.assertRaisesRegex(cd.Refused, "tofu failed during apply") as failure:
+            self.run_stack()
+        self.assertNotIn("secret-canary", str(failure.exception))
+        self.assertNotIn("readback", (self.source / "calls").read_text())
+        self.assertGreater(remote["failures"], 0)
+        self.assertFalse(remote["locked"])
+        self.assertGreaterEqual(remote["unlocks"], 2)
+        self.assertEqual(marker.read_text(), "created\n")
+        recovery = self.root / "errored.tfstate"
+        snapshot = json.loads(recovery.read_bytes())
+        self.assertEqual([r["name"] for r in snapshot["resources"]], ["created", "existing"])
+        self.assertEqual(json.loads(remote["state"]), original)
+        self.assertEqual(snapshot["lineage"], original["lineage"])
+        self.assertGreater(snapshot["serial"], original["serial"])
+        with self.assertRaisesRegex(cd.Refused, "unresolved local recovery"):
+            self.run_stack()
+        # A reviewed test-only restore. Never perform this automatically in CD.
+        remote["reject"] = False
+        for args in (["init", "-lockfile=readonly"], ["state", "push", "errored.tfstate"],
+                     ["plan", "-detailed-exitcode"]):
+            subprocess.run(["tofu", *args], cwd=self.root, env=self.env, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL, check=True, timeout=30)
+        self.assertEqual(json.loads(remote["state"])["lineage"], snapshot["lineage"])
+        self.assertFalse(remote["locked"])
+        self.assertEqual(marker.read_text(), "created\n")
+
     def test_state_lock(self):
         self.change_network()
         self.assertEqual(self.run_stack(), "verified")

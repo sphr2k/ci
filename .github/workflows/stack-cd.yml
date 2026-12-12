@@ -1,0 +1,55 @@
+name: OpenTofu stack
+on:
+  workflow_call:
+    inputs:
+      stack:
+        type: string
+        required: true
+      apply:
+        type: boolean
+        default: false
+permissions: {}
+jobs:
+  stack:
+    if: >-
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    concurrency:
+      group: stack-cd-${{ inputs.stack }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      pull-requests: read
+      packages: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - working-directory: .ci
+        run: |
+          mise trust
+          mise install --locked opentofu
+          dirname "$(mise which tofu)" >> "$GITHUB_PATH"
+      - name: Verify stack and plan, optionally apply and read back
+        env:
+          GH_TOKEN: ${{ github.token }}
+          STACK: ${{ inputs.stack }}
+          APPLY: ${{ inputs.apply }}
+          BASE: ${{ github.event.before || '' }}
+        run: python3 -I .ci/scripts/stack_cd.py

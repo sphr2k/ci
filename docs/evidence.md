@@ -90,9 +90,13 @@ a managed attestation lookup. The release API, immutable tag and protected
 ancestry checks still apply. No download error selects another release path.
 
 When installer qualification is required for `ghcr-v1`, the local installer
-workflow at the release source must attest the exact record bytes in GHCR.
-The release invocation and attempt, version, commit, CLI digest and passing
-result must all match. Conflicting results for that invocation fail closed.
+workflow must attest the exact record bytes in GHCR. The signed predicate
+identifies the original publication run and attempt, version, source, CLI
+digest and passing result. It also names the qualification revision and
+invocation URI, which must match the verified certificate. A retry can use
+another attempt or run. A later source must descend from the release on
+protected main and have the identical installer workflow blob. Conflicting
+results fail closed. Never change the release record to retry installation.
 
 Coordinated platform scans may restore an already prepared Grype database
 from the repository's protected-main cache. The key includes the current

@@ -90,3 +90,5 @@ Artifacts expire after seven days; OCI upload/import belongs to the consumer.
 A successful media build is not a cloud-boot claim or an additional consumer
 image promotion gate. Disk size must accommodate the selected image and slots;
 AuroraBoot can reject insufficient space even within the input bounds.
+
+See [stack delivery](stack-cd.md) for the reusable OpenTofu execution contract and consumer-owned approval boundary.

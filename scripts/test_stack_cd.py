@@ -1,0 +1,218 @@
+import contextlib
+import fcntl
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+from unittest import mock
+
+import stack_cd as cd
+
+
+OLD = "sha256:" + "1" * 64
+NEW = "sha256:" + "2" * 64
+REF = "registry.example/test/service:main@"
+# Consumer policy fixture. It only trusts the single expected artifact.
+ADAPTER = '''#!/usr/bin/env python3
+import hashlib, json, os, sys, time
+args = json.load(sys.stdin)
+step = sys.argv[1]
+with open("calls", "a") as out:
+    print(step, file=out)
+if step == "prepare":
+    artifact = args["artifact"]
+    if artifact and artifact != "registry.example/test/service:main@sha256:" + "2" * 64:
+        sys.exit(1)
+    print(json.dumps(dict(intent=args, mode=os.getenv("MODE", "reviewed"),
+        markers={"terraform_data.release": "sha256:" + "2"*64},
+        expires=int(time.time()) + int(os.getenv("TTL", 300)),
+        verified=None if os.getenv("UNVERIFIED") else artifact, environment={})))
+elif step == "review":
+    expected = hashlib.sha256(json.dumps(args, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    print(json.dumps({"approved": os.getenv("REVIEW", expected)}))
+elif step == "readback":
+    if os.getenv("FAILED_HEALTH") or not os.path.isfile("stacks/"+args["stack"]+"/terraform.tfstate"):
+        sys.exit(1)
+else:
+    sys.exit(1)
+'''
+
+
+class Stack(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.source = Path(tmp.name).resolve()
+        self.env = dict(PATH=os.environ["PATH"], HOME=str(self.source),
+                        GITHUB_EVENT_NAME="push", RUNNER_ENVIRONMENT="github-hosted",
+                        GITHUB_REF="refs/heads/main", APPLY="true", STACK="network")
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "test@example.org")
+        self.git("config", "user.name", "test")
+        adapter = self.source / "delivery/stack"
+        adapter.parent.mkdir()
+        adapter.write_text(ADAPTER)
+        adapter.chmod(0o700)
+        self.root = self.source / "stacks/network"
+        self.app = self.source / "stacks/service"
+        for root in (self.root, self.app):
+            root.mkdir(parents=True)
+            (root / ".terraform.lock.hcl").touch()
+        (self.source / "README").touch()
+        self.commit()
+
+    def git(self, *args):
+        return subprocess.check_output(["git", *args], cwd=self.source, env=self.env).decode().strip()
+
+    def commit(self):
+        self.git("add", "stacks", "delivery", "README", ":!*.tfstate*", ":!**/.terraform/**")
+        self.git("commit", "-qm", "fixture")
+        self.env["GITHUB_SHA"] = self.git("rev-parse", "HEAD")
+        self.env["BASE"] = self.git("rev-parse", "HEAD^") if self.git("rev-list", "--count", "HEAD") != "1" else ""
+
+    def run_stack(self, **kw):
+        return cd.deploy(self.source, {**self.env, **kw}, lambda: self.env["GITHUB_SHA"])
+
+    def change_network(self):
+        (self.root / "main.tf").write_text('resource "terraform_data" "network" { input = "secret-canary" }\n')
+        self.commit()
+
+    def test_context(self):
+        self.change_network()
+        for key, value in (("GITHUB_REF", "refs/heads/topic"), ("BASE", "a"*40),
+                           ("GITHUB_SHA", "b"*40), ("GITHUB_EVENT_NAME", "pull_request_target"),
+                           ("GITHUB_EVENT_NAME", "pull_request"), ("RUNNER_ENVIRONMENT", "self-hosted"),
+                           ("STACK", "../other")):
+            with self.subTest(key=key), self.assertRaises(cd.Refused):
+                self.run_stack(**{key: value})
+        self.assertFalse((self.source / "calls").exists())
+
+    def test_infrastructure(self):
+        self.change_network()
+        self.assertEqual(self.run_stack(STACK="service"), "unaffected")
+        self.assertFalse((self.source / "calls").exists())
+        with self.assertRaises(cd.Refused):
+            self.run_stack(TTL="1")
+        with self.assertRaises(cd.Refused):
+            self.run_stack(REVIEW="changed")
+        self.assertEqual(self.run_stack(APPLY="false"), "planned")
+        self.assertFalse((self.root / "terraform.tfstate").exists())
+        self.assertEqual(self.run_stack(), "verified")
+        self.assertFalse((self.app / "terraform.tfstate").exists())
+        with self.assertRaisesRegex(cd.Refused, "readback"):
+            self.run_stack(FAILED_HEALTH="yes")
+        self.assertEqual(self.run_stack(), "verified")
+
+    def test_interrupted_apply_and_recovery(self):
+        config = self.root / "main.tf"
+        config.write_text('''resource "terraform_data" "first" { input = "secret-canary" }
+resource "terraform_data" "second" {
+  depends_on = [terraform_data.first]
+  provisioner "local-exec" {
+    command = "echo secret-canary >&2 && exit 1"
+  }
+}
+''')
+        self.commit()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output):
+            with self.assertRaisesRegex(cd.Refused, "apply") as caught:
+                self.run_stack()
+        self.assertNotIn("secret-canary", output.getvalue() + str(caught.exception))
+        self.assertNotIn("readback", (self.source / "calls").read_text())
+        def first_id():
+            state = json.loads((self.root / "terraform.tfstate").read_bytes())
+            return next(r for r in state["resources"] if r["name"] == "first")["instances"][0]["attributes"]["id"]
+        prior = first_id()
+        config.write_text(config.read_text().replace("exit 1", "exit 0"))
+        self.commit()
+        self.assertEqual(self.run_stack(), "verified")
+        self.assertEqual(first_id(), prior)
+
+    def test_untracked_lock(self):
+        self.change_network()
+        self.git("rm", "--cached", "stacks/network/.terraform.lock.hcl")
+        with self.assertRaisesRegex(cd.Refused, "ls-files"):
+            self.run_stack()
+
+    def test_state_lock(self):
+        self.change_network()
+        self.assertEqual(self.run_stack(), "verified")
+        with (self.root / "terraform.tfstate").open("r+") as state:
+            fcntl.flock(state, fcntl.LOCK_EX)
+            with mock.patch.object(cd, "LOCK_TIMEOUT", "-lock-timeout=0s"), self.assertRaises(cd.Refused):
+                self.run_stack()
+        self.assertEqual(self.run_stack(), "verified")
+
+    def test_stale_and_tampered(self):
+        self.change_network()
+        current = mock.Mock(side_effect=[self.env["GITHUB_SHA"]]*2 + ["stale"])
+        with self.assertRaisesRegex(cd.Refused, "stale main"):
+            cd.deploy(self.source, self.env, current)
+        real = cd.command
+        def tamper(args, *rest):
+            result = real(args, *rest)
+            if args[1] == "show":
+                Path(args[-1]).write_bytes(b"replacement")
+            return result
+        with mock.patch.object(cd, "command", tamper), self.assertRaisesRegex(cd.Refused, "changed saved plan"):
+            self.run_stack()
+        self.assertFalse((self.root / "terraform.tfstate").exists())
+
+    def test_release(self):
+        self.env.update(STACK="service", MODE="automatic")
+        pin = self.app / "release-pin.json"
+        pin.write_text(json.dumps({"artifact": REF + OLD}))
+        (self.app / "main.tf").write_text('''resource "terraform_data" "release" {
+  triggers_replace = [split("@", jsondecode(file("release-pin.json")).artifact)[1], "binding"]
+}
+''')
+        self.commit()
+        for args in (["init", "-lockfile=readonly"], ["apply", "-auto-approve"]):
+            subprocess.run(["tofu", *args], cwd=self.app, env=self.env, stdout=subprocess.DEVNULL, check=True)
+        for ref in (REF[:-1], REF + OLD, REF + NEW):
+            pin.write_text(json.dumps({"artifact": ref}))
+            self.commit()
+            if ref != REF + NEW:
+                with self.assertRaises(cd.Refused):
+                    self.run_stack()
+        with self.assertRaisesRegex(cd.Refused, "unverified"):
+            self.run_stack(UNVERIFIED="1")
+        self.assertEqual(self.run_stack(), "verified")
+        before = (self.app / "terraform.tfstate").read_bytes()
+        self.assertEqual(self.run_stack(), "verified")
+        self.assertEqual(before, (self.app / "terraform.tfstate").read_bytes())
+        state = json.loads((self.app / "terraform.tfstate").read_bytes())
+        self.assertEqual(state["resources"][0]["instances"][0]["attributes"]["triggers_replace"]["value"][0], NEW)
+        self.assertFalse((self.root / "terraform.tfstate").exists())
+
+    def test_provisioners_need_consumer_approval(self):
+        pin = self.app / "release-pin.json"
+        pin.write_text(json.dumps({"artifact": REF + NEW}))
+        (self.app / "main.tf").write_text('''resource "terraform_data" "release" {
+  triggers_replace = ["initial"]
+  provisioner "local-exec" {
+    when = destroy
+    command = "exit 1"
+  }
+}
+''')
+        self.commit()
+        pin.write_text(json.dumps({"artifact": REF + OLD}))
+        self.commit()
+        pin.write_text(json.dumps({"artifact": REF + NEW}))
+        self.commit()
+        with self.assertRaisesRegex(cd.Refused, "unreviewed marker provisioner"):
+            self.run_stack(STACK="service", MODE="automatic")
+
+    def test_unknown_drift_and_deletion(self):
+        for change in ({"resource_drift": [1], "resource_changes": []},
+                       {"resource_drift": [], "resource_changes": [{"address":"other","change":{"actions":["delete"]}}]}):
+            with self.assertRaises(cd.Refused):
+                cd.automatic(dict(output_changes={}, **change), {"terraform_data.release": NEW})
+        self.assertTrue(cd.unknown([False, {"value": True}]))
+        with self.assertRaises(cd.Refused):
+            cd.effects({"errored": False, "format_version": "1.2", "checks":[{"status":"unknown"}]})

@@ -4,6 +4,12 @@ cd "$(dirname "$0")/.."
 mise trust
 mise install --locked "$@"
 for tool in "$@"; do
-  dirname "$(mise which "$tool")" >> "${GITHUB_PATH:?}"
+  binary="$tool"
+  if [[ "$tool" == opentofu ]]; then
+    binary=tofu
+  fi
+  path="$(mise which "$binary")"
+  [[ "$path" == /* && -x "$path" ]]
+  dirname "$path" >> "${GITHUB_PATH:?}"
 done
 

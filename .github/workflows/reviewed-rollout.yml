@@ -2,6 +2,10 @@ name: Reviewed stack rollout
 on:
   workflow_call:
     inputs:
+      exact_source:
+        description: Use the protected delivery-executor branch and the current main release pin
+        type: boolean
+        default: false
       stack:
         description: Stable concurrency key for the stack
         type: string
@@ -30,7 +34,10 @@ defaults:
     shell: bash
 jobs:
   rollout:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.private == true
+    if: >-
+      github.event_name == 'workflow_dispatch' && github.event.repository.private == true &&
+      ((!inputs.exact_source && github.ref == 'refs/heads/main') ||
+       (inputs.exact_source && github.ref == 'refs/heads/delivery-executor'))
     runs-on: ${{ inputs.runner_label }}
     timeout-minutes: 50
     concurrency:
@@ -74,6 +81,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GOTOOLCHAIN: local
+          DELIVERY_EXACT_SOURCE: ${{ inputs.exact_source }}
+          DELIVERY_STACK: ${{ inputs.stack }}
           DELIVERY_MODULE: ${{ inputs.module }}
           DELIVERY_CI_DIRECTORY: ${{ github.workspace }}/.ci
           DELIVERY_BROKER_ORIGIN: ${{ vars.DELIVERY_BROKER_ORIGIN }}

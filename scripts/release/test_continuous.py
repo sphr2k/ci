@@ -199,6 +199,8 @@ class GenericOCIComponentTest(unittest.TestCase):
             return self.raw
 
         def output(command, *, timeout=None):
+            if command[0] == "oras":
+                return oras(*command)
             self.assertEqual(command[:3], ["gh", "attestation", "verify"])
             self.assertIn("--deny-self-hosted-runners", command)
             self.assertEqual(command[command.index("--source-digest") + 1], SOURCE)

@@ -125,15 +125,17 @@ The loopback test does not establish recovery on a remote production backend.
 
 These are separate reusable workflows for stacks whose integrated delivery
 module implements its own saved-plan and readback policy. Use direct calls
-from separate private repository `workflow_dispatch` workflows on `main`.
+from separate private repository `workflow_dispatch` workflows. The default
+mode dispatches from `main`.
 Pin each `uses` to a reviewed full commit SHA. Keep production credentials and
 untrusted pull request validation in separate workflows.
 
 | Workflow | Inputs | Caller job permissions |
 | --- | --- | --- |
 | [Reviewed rollout](../.github/workflows/reviewed-rollout.yml) | Required `stack` and `module`. Optional `approved_effects` and `diagnostic_certificate`, both empty by default. | `contents: read`, `packages: read`, `id-token: write` |
-| [Stack readback](../.github/workflows/stack-readback.yml) | Required `module`. Optional boolean `inspect_state`, false by default. | `contents: read`, `id-token: write` |
+| [Stack readback](../.github/workflows/stack-readback.yml) | Required `module`. Required `stack` in exact-source mode. Optional boolean `inspect_state`, false by default. | `contents: read`, `id-token: write` |
 
+Both workflows accept the boolean `exact_source`, which defaults to false.
 Both workflows accept `runner_label` (default `ubuntu-24.04`) and
 `runner_environment` (default `github-hosted`; use `self-hosted` for a
 self-hosted runner). Set them in the reviewed caller workflow. Give the
@@ -147,8 +149,8 @@ by that key, with active jobs protected from cancellation and pending
 jobs subject to replacement. The backend still needs its own lock.
 
 `module` is a dotted Python name backed by a file in the consuming repo.
-The workflow checks out the dispatch SHA, compares it with the current
-main tip and invokes the module from the caller source root with Python's
+In default mode the workflow checks out the dispatch SHA, requires it to
+match the current main tip and invokes the module from the caller source root with Python's
 standard library. Inputs are passed as data. Both jobs expose `DELIVERY_BROKER_ORIGIN` from the optional
 caller repository variable of the same name.
 
@@ -163,7 +165,8 @@ caller repository variable of the same name.
   Recheck main immediately before apply. Keep plans, state and credentials
   local to the job.
 - Readback sets `DELIVERY_INSPECT_STATE` to `true` or `false`. Its module
-  uses its separately scoped, read-only provider credentials and writes
+  receives no `GH_TOKEN`. It uses separately scoped, read-only provider
+  credentials and writes
   a sanitized evidence object to `DELIVERY_READBACK_PATH`. Include
   `revision` equal to `GITHUB_SHA`. The workflow uploads that one JSON file
   as `stack-readback` for one day. Include only publishable observations.
@@ -183,3 +186,34 @@ of the integrated code and privileges. See [GitHub's OIDC claim reference](
 https://docs.github.com/en/actions/reference/security/oidc) and
 [OIDC with reusable workflows](
 https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-with-reusable-workflows).
+
+### Exact-source dispatch
+
+Set `exact_source: true` in the reviewed caller and dispatch only from
+`refs/heads/delivery-executor`. Forge must protect that branch and authorize the
+exact caller SHA for manual execution. Fix the reusable workflow SHA, module,
+stack and runner inputs in the reviewed caller. The job checks the literal ref
+and executes the dispatched caller checkout at `GITHUB_SHA`. The branch name
+alone does not establish Forge authorization.
+
+The preflight resolves current `main` separately using the job token and
+compares its complete Git tree to the dispatch tree. Both trees must contain
+`stacks/<stack>/release-pin.json` as a regular `100644` blob. Only that blob's
+contents may differ. The comparison includes Git modes and types. It uses
+the [GitHub Git trees API](https://docs.github.com/en/rest/git/trees#get-a-tree)
+and does not check out `main`.
+
+Only in this mode, the module receives `DELIVERY_DESIRED_SHA` with the
+resolved main SHA and `DELIVERY_PIN_PATH` with an absolute temporary file
+outside both checkouts. The file contains the exact main blob bytes, up to
+4096 bytes. Its JSON `artifact` value must end with `@sha256:<64 lowercase
+hex digits>`. Use this path as the release pin and verify the referenced
+release under the stack's policy.
+
+Exact-source readback must include `revision` equal to `GITHUB_SHA`,
+`desired_revision` equal to `DELIVERY_DESIRED_SHA`, and `release_digest`
+equal to the digest in the staged pin. Both jobs check that main still
+points to the resolved SHA immediately before and after the module runs.
+A mismatch fails the job and prevents readback publication. An effect
+already applied during the run can still require recovery. Keep the module's
+own pre-apply freshness check against `DELIVERY_DESIRED_SHA`.

@@ -21,14 +21,14 @@ class OCIReleaseRecordTest(unittest.TestCase):
         }).encode()
         digest = oci_record.digest_of(manifest)
         image = oci_record.repository(REPO)
-        with patch.object(subprocess, "check_output", side_effect=[manifest, data]) as fetch:
+        with patch.object(oci_record.oci_bundles, "oras", side_effect=[manifest, data]) as fetch:
             self.assertEqual(oci_record.payload(image, digest), data)
-            self.assertEqual(fetch.call_args_list[0].args[0][-1], f"{image}@{digest}")
-            self.assertEqual(fetch.call_args_list[1].args[0][-1], f"{image}@{layer_digest}")
-        with patch.object(subprocess, "check_output", side_effect=[manifest, b"other"]):
+            self.assertEqual(fetch.call_args_list[0].args[-1], f"{image}@{digest}")
+            self.assertEqual(fetch.call_args_list[1].args[-1], f"{image}@{layer_digest}")
+        with patch.object(oci_record.oci_bundles, "oras", side_effect=[manifest, b"other"]):
             with self.assertRaisesRegex(ValueError, "layer digest mismatch"):
                 oci_record.payload(image, digest)
-        with patch.object(subprocess, "check_output", return_value=b"other"):
+        with patch.object(oci_record.oci_bundles, "oras", return_value=b"other"):
             with self.assertRaisesRegex(ValueError, "manifest digest mismatch"):
                 oci_record.payload(image, digest)
 
@@ -51,11 +51,20 @@ class OCIReleaseRecordTest(unittest.TestCase):
     def test_only_exact_registry_not_found_allows_legacy_lookup(self):
         image = oci_record.repository(REPO)
         prefix = f"Error response from registry: failed to resolve digest: {image}:{VERSION}: "
-        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", prefix + "not found\n")):
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", (prefix + "not found\n").encode())):
             self.assertIsNone(oci_record.resolve(image, VERSION))
-        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", prefix + "forbidden\n")):
+        with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", (prefix + "forbidden\n").encode())):
             with self.assertRaisesRegex(RuntimeError, "forbidden"):
                 oci_record.resolve(image, VERSION)
+
+    def test_resolve_retries_a_transport_error(self):
+        image = oci_record.repository(REPO)
+        digest = "sha256:" + "a" * 64
+        with patch.object(oci_record.oci_bundles.time, "sleep"), patch.object(subprocess, "run", side_effect=[
+                subprocess.CompletedProcess([], 1, b"", b"Error: connect: connection refused"),
+                subprocess.CompletedProcess([], 0, digest.encode() + b"\n", b"")]) as run:
+            self.assertEqual(oci_record.resolve(image, VERSION), digest)
+            self.assertEqual(run.call_count, 2)
 
     def test_registry_transport_never_retries_with_a_legacy_signature(self):
         record = {"version": VERSION, "sourceRevision": SOURCE, "sourceRef": "refs/heads/main",

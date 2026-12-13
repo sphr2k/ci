@@ -295,9 +295,9 @@ class ReleaseTest(unittest.TestCase):
     def test_unknown_registry_error_never_means_missing_tag(self):
         artifact = {"repository": finalize.artifact_repository(REPO, "cli"), "digest": ROOTS["cli"]}
         with patch.object(finalize.subprocess, "run", return_value=subprocess.CompletedProcess(
-                [], 1, "", "unexpected status 403 Forbidden")):
+                [], 1, b"", b"unexpected status 403 Forbidden")):
             with self.assertRaisesRegex(RuntimeError, "403 Forbidden"):
                 finalize.alias_exists(artifact, VERSION)
         message = f"Error response from registry: failed to resolve digest: {artifact['repository']}:{VERSION}: not found\n"
-        with patch.object(finalize.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, "", message)):
+        with patch.object(finalize.subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", message.encode())):
             self.assertFalse(finalize.alias_exists(artifact, VERSION))

@@ -4,7 +4,11 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import oci_bundles
 
 ARTIFACT_TYPE = "application/vnd.sphr2k.release.v1+json"
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
@@ -25,12 +29,13 @@ def digest_of(data):
 def resolve(image, tag):
     from finalize import DIGEST, require
     ref = f"{image}:{tag}"
-    result = subprocess.run(["oras", "resolve", ref], check=False, capture_output=True, encoding="utf-8")
-    if result.returncode:
-        if result.stderr.strip() == f"Error response from registry: failed to resolve digest: {ref}: not found":
+    try:
+        digest = oci_bundles.oras("resolve", ref).decode().strip()
+    except subprocess.CalledProcessError as error:
+        stderr = error.stderr.decode().strip()
+        if stderr == f"Error response from registry: failed to resolve digest: {ref}: not found":
             return None
-        raise RuntimeError(f"cannot resolve OCI release record: {result.stderr.strip()}")
-    digest = result.stdout.strip()
+        raise RuntimeError(f"cannot resolve OCI release record: {stderr}") from error
     require(DIGEST.fullmatch(digest), "invalid OCI release record digest")
     return digest
 
@@ -47,7 +52,7 @@ def signature(image, digest, repo, source, signer_revision):
 def payload(image, digest):
     from finalize import DIGEST, require
     # Hash raw bytes to keep the resolved manifest and fetched layer bound.
-    raw = subprocess.check_output(["oras", "manifest", "fetch", f"{image}@{digest}"])
+    raw = oci_bundles.oras("manifest", "fetch", f"{image}@{digest}")
     require(digest_of(raw) == digest, "release record manifest digest mismatch")
     manifest = json.loads(raw)
     layers = manifest.get("layers", [])
@@ -59,7 +64,7 @@ def payload(image, digest):
             layer.get("annotations", {}).get("org.opencontainers.image.title") == TITLE and
             DIGEST.fullmatch(layer.get("digest", "")) and type(layer.get("size")) is int and
             0 < layer["size"] <= MAX_RECORD, "unexpected OCI release record layer")
-    data = subprocess.check_output(["oras", "blob", "fetch", "--output", "-", f"{image}@{layer['digest']}"])
+    data = oci_bundles.oras("blob", "fetch", "--output", "-", f"{image}@{layer['digest']}")
     require(len(data) == layer["size"] and digest_of(data) == layer["digest"], "release record layer digest mismatch")
     return data
 

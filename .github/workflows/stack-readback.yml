@@ -1,0 +1,66 @@
+name: Independent stack readback
+on:
+  workflow_call:
+    inputs:
+      module:
+        description: Python module in the integrated caller source
+        type: string
+        required: true
+      runner_label:
+        type: string
+        default: ubuntu-24.04
+      runner_environment:
+        type: string
+        default: github-hosted
+      inspect_state:
+        description: Request optional read-only state inventory
+        type: boolean
+        default: false
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  readback:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.event.repository.private == true
+    runs-on: ${{ inputs.runner_label }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Require immutable workflow and expected runner
+        env:
+          CALLABLE_REF: ${{ job.workflow_ref }}
+          CALLABLE_SHA: ${{ job.workflow_sha }}
+          EXPECTED_RUNNER: ${{ inputs.runner_environment }}
+          ACTUAL_RUNNER: ${{ runner.environment }}
+        run: |
+          [[ "$CALLABLE_SHA" =~ ^[a-f0-9]{40}$ && "$CALLABLE_REF" == *@"$CALLABLE_SHA" ]]
+          [[ "$EXPECTED_RUNNER" == "$ACTUAL_RUNNER" ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: source
+          persist-credentials: false
+      - name: Read live stack evidence
+        id: readback
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DELIVERY_MODULE: ${{ inputs.module }}
+          DELIVERY_BROKER_ORIGIN: ${{ vars.DELIVERY_BROKER_ORIGIN }}
+          DELIVERY_INSPECT_STATE: ${{ inputs.inspect_state }}
+        run: python3 -IB ../.ci/scripts/reviewed_delivery.py readback
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: stack-readback
+          path: ${{ steps.readback.outputs.path }}
+          if-no-files-found: error
+          retention-days: 1

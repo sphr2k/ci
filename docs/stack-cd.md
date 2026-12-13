@@ -120,3 +120,66 @@ Stop further applies after a failed write. Inspect protected backend versions,
 lock ownership, operation receipts and live resources before reviewed
 reconciliation. Never publish a recovery snapshot as a workflow artifact.
 The loopback test does not establish recovery on a remote production backend.
+
+## Reviewed rollout and independent readback
+
+These are separate reusable workflows for stacks whose integrated delivery
+module implements its own saved-plan and readback policy. Use direct calls
+from separate private repository `workflow_dispatch` workflows on `main`.
+Pin each `uses` to a reviewed full commit SHA. Keep production credentials and
+untrusted pull request validation in separate workflows.
+
+| Workflow | Inputs | Caller job permissions |
+| --- | --- | --- |
+| [Reviewed rollout](../.github/workflows/reviewed-rollout.yml) | Required `stack` and `module`. Optional `approved_effects` and `diagnostic_certificate`, both empty by default. | `contents: read`, `packages: read`, `id-token: write` |
+| [Stack readback](../.github/workflows/stack-readback.yml) | Required `module`. Optional boolean `inspect_state`, false by default. | `contents: read`, `id-token: write` |
+
+Both workflows accept `runner_label` (default `ubuntu-24.04`) and
+`runner_environment` (default `github-hosted`; use `self-hosted` for a
+self-hosted runner). Set them in the reviewed caller workflow. Give the
+privileged job a dedicated, trusted Linux runner with Git and Python 3.
+Restrict self-hosted runner access to trusted workflows and use ephemeral
+runners to avoid cross-job persistence. GitHub selects runners from the
+caller's available runner pool. The job checks the actual runner environment
+before checkout. Use the same lowercase `stack` slug for all rollouts that
+can modify the same state in the caller repository. GitHub serializes them
+by that key, with active jobs protected from cancellation and pending
+jobs subject to replacement. The backend still needs its own lock.
+
+`module` is a dotted Python name backed by a file in the consuming repo.
+The workflow checks out the dispatch SHA, compares it with the current
+main tip and invokes the module from the caller source root with Python's
+standard library. Inputs are passed as data. Both jobs expose `DELIVERY_BROKER_ORIGIN` from the optional
+caller repository variable of the same name.
+
+- Rollout sets `DELIVERY_APPROVED_EFFECTS` to a lowercase SHA-256 or the
+  empty string and passes the public diagnostic certificate via
+  `DELIVERY_DIAGNOSTIC_CERTIFICATE`. Exact versions of Go, OpenTofu, GH and
+  ORAS are installed from the called workflow's lockfile before caller
+  checkout. `DELIVERY_CI_DIRECTORY` points to that pinned CI checkout and
+  `GH_TOKEN` is the caller job token. The module owns release verification,
+  provider locks, plan-only behavior for empty approval, fresh effects
+  comparison, applying the same saved plan, live verification and recovery.
+  Recheck main immediately before apply. Keep plans, state and credentials
+  local to the job.
+- Readback sets `DELIVERY_INSPECT_STATE` to `true` or `false`. Its module
+  uses its separately scoped, read-only provider credentials and writes
+  a sanitized evidence object to `DELIVERY_READBACK_PATH`. Include
+  `revision` equal to `GITHUB_SHA`. The workflow uploads that one JSON file
+  as `stack-readback` for one day. Include only publishable observations.
+  Raw plans, raw state, credentials and secret values belong outside
+  the evidence object.
+
+The workflow trusts the consumer's integrated code and the selected runner.
+GitHub supplies job-wide OIDC access. Configure the credential broker to
+bind the issuer and exact audience, caller repository identity and visibility,
+`workflow_ref`, `ref`, `event_name` and `runner_environment`. Match
+`job_workflow_ref` to the exact reusable workflow path and pinned ref,
+and `job_workflow_sha` to the reviewed SHA. The caller workflow ref is
+distinct from the called workflow ref. Use separate grants for rollout
+and readback. The workflow's main-tip check provides freshness at module
+entry. Caller branch protection and the broker own independent authorization
+of the integrated code and privileges. See [GitHub's OIDC claim reference](
+https://docs.github.com/en/actions/reference/security/oidc) and
+[OIDC with reusable workflows](
+https://docs.github.com/en/actions/how-tos/secure-your-work/security-harden-deployments/oidc-with-reusable-workflows).

@@ -94,6 +94,12 @@ def confirmation_changes(plan, markers, confirmations):
                 and readback.get("action_reason") == "read_because_dependency_pending"
                 and not readback.get("previous_address") and not readback["change"].get("importing"),
                 "expected deferred readback after marker replacement")
+        checks = [check for check in plan.get("checks", [])
+                  if check.get("address", {}).get("to_display") == read]
+        require(len(checks) == 1 and checks[0]["status"] == "unknown"
+                and checks[0]["address"].get("kind") == "resource"
+                and checks[0]["address"].get("mode") == "data",
+                "missing deferred readback postcondition")
         read_change = readback["change"]
         require(read_change["actions"] == ["read"] and read_change["before"] is None
                 and read_change["after"] == {"program": spec["program"], "working_dir": None,

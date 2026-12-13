@@ -1,4 +1,5 @@
 import contextlib
+import copy
 import fcntl
 import io
 import json
@@ -363,6 +364,28 @@ resource "terraform_data" "created" {
         self.commit()
         with self.assertRaisesRegex(cd.Refused, "unreviewed marker provisioner"):
             self.run_stack(STACK="service", MODE="automatic")
+
+    def test_confirmation_only_admits_exact_digest_and_postcondition(self):
+        path = Path(__file__).resolve().parents[1] / "tests/fixtures/worker-confirmation-plan.json"
+        plan = json.loads(path.read_text())
+        marker = "terraform_data.release"
+        markers = {marker: "sha256:" + "b" * 64}
+        contract = {marker: {"module": "confirmation", "worker": "fixture",
+                             "program": ["/bin/sh", "./readback.sh"]}}
+
+        def validate(candidate):
+            admitted, deferred = cd.confirmation_changes(candidate, markers, contract)
+            cd.automatic(cd.effects(candidate, deferred), markers, admitted)
+
+        validate(plan)
+        candidate = copy.deepcopy(plan)
+        next(item for item in candidate["resource_changes"] if item["mode"] == "data")["change"]["after"]["query"]["digest"] = NEW
+        with self.assertRaisesRegex(cd.Refused, "unexpected readback query"):
+            validate(candidate)
+        candidate = copy.deepcopy(plan)
+        candidate["checks"] = [c for c in candidate["checks"] if c["status"] != "unknown"]
+        with self.assertRaisesRegex(cd.Refused, "missing deferred readback postcondition"):
+            validate(candidate)
 
     def test_unknown_drift_and_deletion(self):
         for change in ({"resource_drift": [1], "resource_changes": []},

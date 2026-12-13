@@ -194,10 +194,13 @@ class GenericOCIComponentTest(unittest.TestCase):
         uri = f"https://github.com/{REPO}/actions/runs/99/attempts/1"
         image, digest = self.artifact["repository"], self.artifact["digest"]
 
+        def oras(*command):
+            self.assertEqual(command[-1], f"{image}@{digest}")
+            return self.raw
+
         def output(command, *, timeout=None):
             if command[0] == "oras":
-                self.assertEqual(command[-1], f"{image}@{digest}")
-                return self.raw
+                return oras(*command)
             self.assertEqual(command[:3], ["gh", "attestation", "verify"])
             self.assertIn("--deny-self-hosted-runners", command)
             self.assertEqual(command[command.index("--source-digest") + 1], SOURCE)
@@ -216,6 +219,7 @@ class GenericOCIComponentTest(unittest.TestCase):
 
         with (
             patch.object(subprocess, "check_output", side_effect=output),
+            patch.object(continuous.registry_verify.oci, "oras", side_effect=oras),
             patch.object(continuous.registry_verify.oci, "bundles", return_value=[{}]) as bundles,
             patch.object(continuous.evidence, "verify_provenance") as provenance,
         ):

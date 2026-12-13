@@ -202,6 +202,7 @@ end)
 -- Exercise the real orchestration with mocked boundaries, including stop-on-failure.
 local discovery, referrer
 local calls, files, fail, raw_index, raw_manifest, cache_root, cached_bytes
+local transport_error, transport_failures
 package.loaded.env = {
     getenv = function()
         return cache_root
@@ -215,6 +216,10 @@ package.loaded.cmd = {
         end
         if fail and command:find(fail, 1, true) then
             error("fixture failure: " .. fail)
+        end
+        if transport_failures > 0 and command:find("oras ", 1, true) == 1 then
+            transport_failures = transport_failures - 1
+            error(transport_error)
         end
         if command:find('test -f "$CACHE"', 1, true) then
             assert(cached_bytes, "cache miss")
@@ -270,6 +275,7 @@ RUNTIME = { osType = "linux", archType = "amd64" }
 local oci = require("oci")
 local function setup()
     calls, files, fail = {}, {}, nil
+    transport_error, transport_failures = nil, 0
     cache_root, cached_bytes = nil, nil
     local media = "application/vnd.dev.sigstore.bundle.v0.3+json"
     discovery = { digest = digest, referrers = { child } }
@@ -436,5 +442,66 @@ test("each verification owns its cache", function()
     local ctx = setup()
     oci.install(ctx)
     assert(calls[command_index("gh attestation verify")].env.XDG_CACHE_HOME == ctx.download_path .. "/gh-cache")
+end)
+local function count_calls(pattern)
+    local total = 0
+    for _, call in ipairs(calls) do
+        if call.command:find(pattern, 1, true) then
+            total = total + 1
+        end
+    end
+    return total
+end
+test("registry transport errors are retried", function()
+    for _, message in ipairs({
+        'Error: Get "https://registry.example/v2/": dial tcp 192.0.2.1:443: connect: connection refused',
+        "Error: read: connection reset by peer",
+        "Error: dial tcp 192.0.2.1:443: i/o timeout",
+        "Error: response status code 503: Service Unavailable",
+    }) do
+        local ctx = setup()
+        transport_error, transport_failures = message, 2
+        oci.install(ctx)
+        assert(count_calls("oras resolve") == 3 and count_calls("sleep 3") == 2)
+        assert(calls[#calls].command == "publish")
+    end
+    local ctx = setup()
+    transport_error, transport_failures = "Error: connect: connection refused", 2
+    oci.list_versions(ctx)
+    assert(count_calls("oras repo tags") == 3)
+end)
+test("a persistent transport error fails after three attempts", function()
+    local ctx = setup()
+    transport_error, transport_failures = "Error: connect: connection refused", 3
+    rejects("connection refused", function()
+        oci.install(ctx)
+    end)
+    assert(count_calls("oras resolve") == 3)
+end)
+test("registry and verification failures are not retried", function()
+    for _, message in ipairs({ "Error: response status code 404: manifest unknown", "Error: unauthorized" }) do
+        local ctx = setup()
+        transport_error, transport_failures = message, 1
+        rejects(message, function()
+            oci.install(ctx)
+        end)
+        assert(count_calls("oras ") == 1 and count_calls("sleep") == 0)
+    end
+    local ctx = setup()
+    fail = "gh attestation verify"
+    rejects("no verified SLSA provenance", function()
+        oci.install(ctx)
+    end)
+    assert(count_calls("gh attestation verify") == 1 and count_calls("sleep") == 0)
+    ctx = setup()
+    files = setmetatable({}, {
+        __newindex = function(t, k, v)
+            rawset(t, k, k:match("/manifest.json$") and "corrupt" or v)
+        end,
+    })
+    rejects("download digest mismatch", function()
+        oci.install(ctx)
+    end)
+    assert(count_calls("oras manifest fetch") == 3 and count_calls("sleep") == 0)
 end)
 print("1.." .. count)

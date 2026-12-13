@@ -46,11 +46,83 @@ def pin(root):
     return record["artifact"]
 
 
-def effects(plan):
+def confirmation_changes(plan, markers, confirmations):
+    """Recognize only the metadata pair attached to a changed release marker."""
+    if not confirmations:
+        return set(), set()
+    require(isinstance(confirmations, dict) and confirmations.keys() <= markers.keys(),
+            "unexpected confirmation contract")
+    resources = {resource["address"]: resource for resource in plan["resource_changes"]}
+    admitted = set()
+    deferred = set()
+    for marker, spec in confirmations.items():
+        require(set(spec) == {"module", "worker", "program"}, "invalid confirmation contract")
+        module = spec["module"]
+        require(re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", module)
+                and isinstance(spec["program"], list) and spec["program"]
+                and all(isinstance(arg, str) and arg for arg in spec["program"]),
+                "invalid readback program")
+        prefix = "module." + module
+        read = prefix + ".data.external.active"
+        state = prefix + ".terraform_data.confirmed"
+        require(read not in admitted and state not in admitted, "duplicate confirmation address")
+        declaration = plan["configuration"]["root_module"]["module_calls"][module]
+        require(declaration.get("depends_on") == [marker.split("[", 1)[0]],
+                "readback must follow its release marker")
+        definitions = {item["address"]: item for item in declaration["module"]["resources"]}
+        require(set(definitions) == {"data.external.active", "terraform_data.confirmed"}
+                and not any(item.get("provisioners") for item in definitions.values()),
+                "unexpected confirmation module resources")
+        trigger = resources[marker]["change"]
+        readback = resources.get(read)
+        confirmation = resources[state]
+        require(confirmation["mode"] == "managed" and confirmation["type"] == "terraform_data"
+                and confirmation["provider_name"] == "terraform.io/builtin/terraform"
+                and not confirmation.get("previous_address") and not confirmation["change"].get("importing"),
+                "unexpected confirmation resource")
+        change = confirmation["change"]
+        if trigger["actions"] == ["no-op"]:
+            require(readback is None or readback["change"]["actions"] == ["no-op"],
+                    "unexpected read after unchanged release")
+            require(change["actions"] == ["no-op"]
+                    and change["after"]["output"]["digest"] == markers[marker],
+                    "unexpected confirmation change on unchanged release")
+            continue
+        require(trigger["actions"] == ["delete", "create"] and readback is not None
+                and readback["mode"] == "data" and readback["type"] == "external"
+                and readback["provider_name"] == "registry.opentofu.org/hashicorp/external"
+                and readback.get("action_reason") == "read_because_dependency_pending"
+                and not readback.get("previous_address") and not readback["change"].get("importing"),
+                "expected deferred readback after marker replacement")
+        read_change = readback["change"]
+        require(read_change["actions"] == ["read"] and read_change["before"] is None
+                and read_change["after"] == {"program": spec["program"], "working_dir": None,
+                                             "query": {"digest": markers[marker], "worker": spec["worker"]}}
+                and read_change["after_unknown"] == {"id": True, "program": [False] * len(spec["program"]),
+                                                     "query": {}, "result": True},
+                "unexpected readback query or computed fields")
+        previous, after = change["before"], change["after"]
+        require(change["actions"] == ["update"]
+                and previous["input"] == previous["output"]
+                and set(previous["input"]) == {"digest", "version_id"}
+                and previous["input"]["digest"] == trigger["before"]["triggers_replace"][0]
+                and previous["triggers_replace"] is None
+                and after == {"id": previous["id"], "input": {}, "triggers_replace": None}
+                and change["after_unknown"] == {"input": {"digest": True, "version_id": True}, "output": True},
+                "unexpected confirmation state update")
+        admitted.update((read, state))
+        deferred.add(read)
+    return admitted, deferred
+
+
+def effects(plan, deferred=()):
     require(plan["format_version"].startswith("1.") and plan["errored"] is False
             and not plan.get("deferred_changes") and plan.get("complete", True),
             "incomplete plan")
-    require(all(check["status"] == "pass" for check in plan.get("checks", [])),
+    require(all(check["status"] == "pass" or
+                (check["status"] == "unknown" and check.get("address", {}).get("to_display") in deferred
+                 and check["address"].get("kind") == "resource" and check["address"].get("mode") == "data")
+                for check in plan.get("checks", [])),
             "unresolved precondition or check")
     return {name: plan.get(name, default) for name, default in (
         ("resource_changes", []), ("resource_drift", []), ("output_changes", {}))}
@@ -69,7 +141,7 @@ def check_hooks(plan, markers, create_only):
                     "unreviewed marker provisioner")
 
 
-def automatic(changes, markers):
+def automatic(changes, markers, admitted=()):
     """Only the first trigger (component digest) may change on local markers."""
     require(markers and not changes["resource_drift"], "missing releases or drift")
     require(all(c["actions"] == ["no-op"] for c in changes["output_changes"].values()),
@@ -79,6 +151,8 @@ def automatic(changes, markers):
         change = resource["change"]
         require(not resource.get("previous_address") and not change.get("importing"),
                 "unexpected move or import")
+        if resource["address"] in admitted:
+            continue
         if change["actions"] == ["no-op"]:
             # A retry after a completed apply must still check the expected target.
             if resource["address"] in pending:
@@ -227,10 +301,13 @@ def deploy(source, environ, current, *, preview=None, inspect_review=None):
             tofu("plan", "-input=false", LOCK_TIMEOUT, f"-out={saved}")
             checksum = hashlib.sha256(saved.read_bytes()).digest()
             plan = json.loads(tofu("show", "-json", str(saved)))
-            changes = effects(plan)
             if grant["mode"] == "automatic":
+                admitted, deferred = confirmation_changes(plan, grant["markers"], grant.get("confirmations"))
+                changes = effects(plan, deferred)
                 check_hooks(plan, grant["markers"], grant.get("createOnly"))
-                automatic(changes, grant["markers"])
+                automatic(changes, grant["markers"], admitted)
+            else:
+                changes = effects(plan)
             review = dict(intent=intent, effects=changes, mode=grant["mode"])
             decision = json.loads(adapter("review", review))
             require(decision == {"approved": hashlib.sha256(canonical(review)).hexdigest()},

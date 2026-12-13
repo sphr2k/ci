@@ -73,7 +73,7 @@ def artifact_repository(repo, kind):
 
 
 def load_index(repository, digest, kind, version, revision):
-    index = json.loads(command("oras", "manifest", "fetch", f"{repository}@{digest}"))
+    index = json.loads(oci_record.oci_bundles.oras("manifest", "fetch", f"{repository}@{digest}"))
     require(index.get("schemaVersion") == 2 and index.get("mediaType") == INDEX_TYPE,
             "expected an OCI index")
     annotations = index.get("annotations", {})
@@ -191,7 +191,7 @@ def fetch_archives(record, binary, directory):
 
     def fetch(platform_entry):
         platform, digest = platform_entry
-        manifest = json.loads(command("oras", "manifest", "fetch", f"{repository}@{digest}"))
+        manifest = json.loads(oci_record.oci_bundles.oras("manifest", "fetch", f"{repository}@{digest}"))
         layers = manifest.get("layers", [])
         require(manifest.get("artifactType") == "application/vnd.mise.tool.v1" and len(layers) == 1,
                 "invalid CLI archive manifest")
@@ -202,7 +202,7 @@ def fetch_archives(record, binary, directory):
                 0 < layer.get("size", 0) <= 128 * 1024 * 1024 and DIGEST.fullmatch(layer["digest"]),
                 "invalid CLI archive layer")
         path = directory / name
-        command("oras", "blob", "fetch", "--output", str(path), f"{repository}@{layer['digest']}", capture=False)
+        oci_record.oci_bundles.oras("blob", "fetch", "--output", str(path), f"{repository}@{layer['digest']}")
         digest = sha256(path)
         require(path.stat().st_size == layer["size"] and digest == layer["digest"], "CLI bytes do not match OCI")
         return name, digest
@@ -218,14 +218,16 @@ def fetch_archives(record, binary, directory):
 def alias_exists(artifact, version):
     repository, digest = artifact["repository"], artifact["digest"]
     ref = f"{repository}:{version}"
-    lookup = subprocess.run(["oras", "resolve", ref], check=False, capture_output=True, encoding="utf-8")
-    if lookup.returncode != 0:
+    try:
+        resolved = oci_record.oci_bundles.oras("resolve", ref).decode().strip()
+    except subprocess.CalledProcessError as error:
         # ORAS 1.4 reports Distribution's HTTP 404 this way. An untagged
         # repository may itself return 404 on tags/list, even with digest data.
-        if lookup.stderr.strip() == f"Error response from registry: failed to resolve digest: {ref}: not found":
+        stderr = error.stderr.decode().strip()
+        if stderr == f"Error response from registry: failed to resolve digest: {ref}: not found":
             return False
-        raise RuntimeError(f"cannot verify existing OCI tag {ref}: {lookup.stderr.strip()}")
-    require(lookup.stdout.strip() == digest, f"immutable OCI release tag conflict in {repository}")
+        raise RuntimeError(f"cannot verify existing OCI tag {ref}: {stderr}") from error
+    require(resolved == digest, f"immutable OCI release tag conflict in {repository}")
     return True
 
 

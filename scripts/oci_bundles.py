@@ -36,7 +36,7 @@ def oras(*args):
         if result.returncode == 0:
             return result.stdout
         if attempt == ATTEMPTS or not TRANSPORT.search(result.stderr) or deadline - time.monotonic() < DELAY + 1:
-            raise subprocess.CalledProcessError(result.returncode, result.args)
+            raise subprocess.CalledProcessError(result.returncode, result.args, stderr=result.stderr)
         print(f"OCI {args[0]} transport error, retrying ({attempt}/{ATTEMPTS - 1})", file=sys.stderr)
         time.sleep(DELAY)
 

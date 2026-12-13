@@ -11,6 +11,29 @@ local function run(command, env)
     return cmd.exec(command, { env = env, timeout = 120 })
 end
 
+-- Registry reads retry transport errors only. Failed digest, size and
+-- attestation checks are raised outside this function and fail at once.
+local function oras(command, env)
+    local started = os.time()
+    for attempt = 1, 3 do
+        local ok, result = pcall(run, "oras " .. command, env)
+        if ok then
+            return result
+        end
+        local message = tostring(result):lower()
+        local transport = message:find("connection refused", 1, true)
+            or message:find("connection reset", 1, true)
+            or message:find("timeout", 1, true)
+            or message:find("timed out", 1, true)
+            or message:find("deadline exceeded", 1, true)
+            or message:find("status code 5%d%d")
+        if attempt == 3 or not transport or os.time() - started > 180 then
+            error(result, 0)
+        end
+        run("sleep 3")
+    end
+end
+
 local function hash(path)
     local command = RUNTIME.osType == "darwin" and 'shasum -a 256 "$FILE"' or 'sha256sum "$FILE"'
     local result = run(command, { FILE = path }):match("^(%x+)")
@@ -42,7 +65,7 @@ local function archive_blob(repository, descriptor, destination)
             return
         end
     end
-    run('oras blob fetch --plain-http=false --output "$FILE" "$REF"', {
+    oras('blob fetch --plain-http=false --output "$FILE" "$REF"', {
         FILE = destination,
         REF = repository .. "@" .. descriptor.digest,
     })
@@ -69,8 +92,8 @@ local function archive_blob(repository, descriptor, destination)
 end
 
 local function manifest(repository, digest, path, descriptor)
-    run(
-        'oras manifest fetch --plain-http=false --output "$FILE" "$REF"',
+    oras(
+        'manifest fetch --plain-http=false --output "$FILE" "$REF"',
         { FILE = path, REF = repository .. "@" .. digest }
     )
     if descriptor then
@@ -88,8 +111,8 @@ local provenance = "https://slsa.dev/provenance/v1"
 
 local function verify(options, digest, path, index_path)
     local discovery = json.decode(
-        run(
-            'oras discover --plain-http=false --depth 1 --format json --artifact-type "$TYPE" "$REF"',
+        oras(
+            'discover --plain-http=false --depth 1 --format json --artifact-type "$TYPE" "$REF"',
             { TYPE = bundle_type, REF = options.repository .. "@" .. digest }
         )
     )
@@ -106,8 +129,8 @@ local function verify(options, digest, path, index_path)
             )
             local layer = contract.descriptor(referrer.layers[1], bundle_type, 16 * 1024 * 1024)
             local bundle = file.join_path(path, "bundle.json")
-            run(
-                'oras blob fetch --plain-http=false --output "$FILE" "$REF"',
+            oras(
+                'blob fetch --plain-http=false --output "$FILE" "$REF"',
                 { FILE = bundle, REF = options.repository .. "@" .. layer.digest }
             )
             check_file(bundle, layer)
@@ -135,7 +158,7 @@ end
 
 function M.list_versions(ctx)
     local options = contract.options(ctx.options, ctx.tool)
-    local tags = run('oras repo tags --plain-http=false "$REPOSITORY"', { REPOSITORY = options.repository })
+    local tags = oras('repo tags --plain-http=false "$REPOSITORY"', { REPOSITORY = options.repository })
     return versions.from_tags(tags, options.prefix)
 end
 
@@ -147,7 +170,7 @@ function M.install(ctx)
     assert(#tag <= 128, "OCI tag exceeds 128 characters")
     run('mkdir -p "$DIR"', { DIR = ctx.download_path })
 
-    local resolved = run('oras resolve --plain-http=false "$REF"', { REF = options.repository .. ":" .. tag }):match(
+    local resolved = oras('resolve --plain-http=false "$REF"', { REF = options.repository .. ":" .. tag }):match(
         "^%s*(sha256:%x+)%s*$"
     )
     local digest = contract.digest(resolved)

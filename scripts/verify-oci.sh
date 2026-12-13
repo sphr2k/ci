@@ -7,6 +7,8 @@ base=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cd "$work"
+# Registry reads retry transport errors only; see oras() in oci_bundles.py.
+oras() { python3 "$base/oci_bundles.py" --oras "$@"; }
 oras manifest fetch "$image@$root" > index.json
 # Inventory validation also rejects missing, duplicate or wrong platforms.
 python3 "$base/evidence.py" inventory "$kind" "$image" "$root" index.json >/dev/null

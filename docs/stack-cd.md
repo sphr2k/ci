@@ -60,7 +60,9 @@ separate environment and runs in the selected root.
    For a changed marker the workflow checks the dependent external read and
    the update of the existing confirmation state. The query must contain the
    verified target digest. The readback postcondition may resolve during
-   apply. A no-op release cannot change the confirmed state. Bootstrap and
+   apply. If a shared release marker also defers an unchanged Worker,
+   its query must bind the previous confirmed version ID and digest.
+   A no-op release cannot change the confirmed state. Bootstrap and
    unexpected version changes require review.
 3. `review` receives `intent`, `mode` and sensitive `effects` from the saved
    plan (resource changes, drift, output changes). Compare against approved

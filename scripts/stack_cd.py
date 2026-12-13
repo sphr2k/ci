@@ -67,7 +67,7 @@ def confirmation_changes(plan, markers, confirmations):
         state = prefix + ".terraform_data.confirmed"
         require(read not in admitted and state not in admitted, "duplicate confirmation address")
         declaration = plan["configuration"]["root_module"]["module_calls"][module]
-        require(declaration.get("depends_on") == [marker.split("[", 1)[0]],
+        require(declaration.get("depends_on") in ([marker], [marker.split("[", 1)[0]]),
                 "readback must follow its release marker")
         definitions = {item["address"]: item for item in declaration["module"]["resources"]}
         require(set(definitions) == {"data.external.active", "terraform_data.confirmed"}
@@ -81,14 +81,13 @@ def confirmation_changes(plan, markers, confirmations):
                 and not confirmation.get("previous_address") and not confirmation["change"].get("importing"),
                 "unexpected confirmation resource")
         change = confirmation["change"]
-        if trigger["actions"] == ["no-op"]:
-            require(readback is None or readback["change"]["actions"] == ["no-op"],
-                    "unexpected read after unchanged release")
+        unchanged = trigger["actions"] == ["no-op"]
+        if unchanged and (readback is None or readback["change"]["actions"] == ["no-op"]):
             require(change["actions"] == ["no-op"]
                     and change["after"]["output"]["digest"] == markers[marker],
                     "unexpected confirmation change on unchanged release")
             continue
-        require(trigger["actions"] == ["delete", "create"] and readback is not None
+        require((unchanged or trigger["actions"] == ["delete", "create"]) and readback is not None
                 and readback["mode"] == "data" and readback["type"] == "external"
                 and readback["provider_name"] == "registry.opentofu.org/hashicorp/external"
                 and readback.get("action_reason") == "read_because_dependency_pending"
@@ -100,14 +99,20 @@ def confirmation_changes(plan, markers, confirmations):
                 and checks[0]["address"].get("kind") == "resource"
                 and checks[0]["address"].get("mode") == "data",
                 "missing deferred readback postcondition")
+        previous, after = change["before"], change["after"]
+        query = {"digest": markers[marker], "worker": spec["worker"]}
+        if unchanged:
+            version = previous["input"]["version_id"]
+            require(re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", version),
+                    "invalid previous confirmation version")
+            query["version_id"] = version
         read_change = readback["change"]
         require(read_change["actions"] == ["read"] and read_change["before"] is None
                 and read_change["after"] == {"program": spec["program"], "working_dir": None,
-                                             "query": {"digest": markers[marker], "worker": spec["worker"]}}
+                                             "query": query}
                 and read_change["after_unknown"] == {"id": True, "program": [False] * len(spec["program"]),
                                                      "query": {}, "result": True},
                 "unexpected readback query or computed fields")
-        previous, after = change["before"], change["after"]
         require(change["actions"] == ["update"]
                 and previous["input"] == previous["output"]
                 and set(previous["input"]) == {"digest", "version_id"}

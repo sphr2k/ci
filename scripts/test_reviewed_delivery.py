@@ -38,6 +38,8 @@ class DeliveryFixture(unittest.TestCase):
             "DELIVERY_MODULE": "delivery.evidence",
             "DELIVERY_INSPECT_STATE": "true",
             "DELIVERY_APPROVED_EFFECTS": "",
+            "GITHUB_EVENT_NAME": "workflow_dispatch",
+            "GITHUB_REF": "refs/heads/main",
         }
 
 class ReviewedDeliveryTests(DeliveryFixture):
@@ -91,6 +93,13 @@ class ReviewedDeliveryTests(DeliveryFixture):
             self.assertEqual(reviewed_delivery.run("rollout", env), 0)
         self.assertEqual(invoke.call_args.args[0][-2:], ["-m", "delivery.evidence"])
         self.assertEqual(invoke.call_args.kwargs["env"]["DELIVERY_APPROVED_EFFECTS"], "b" * 64)
+
+    def test_default_mode_passes_the_verified_main_tip_to_the_caller(self):
+        with patch.object(reviewed_delivery, "current_main", return_value=self.revision), patch(
+            "reviewed_delivery.subprocess.check_output", return_value=self.revision + "\n"
+        ), patch("reviewed_delivery.subprocess.call", return_value=0) as invoke:
+            self.assertEqual(reviewed_delivery.run("rollout", self.env), 0)
+        self.assertEqual(invoke.call_args.kwargs["env"]["DELIVERY_DESIRED_SHA"], self.revision)
 
 
 class ExactSourceTests(DeliveryFixture):
@@ -241,6 +250,7 @@ class ExactSourceTests(DeliveryFixture):
         for overrides in (
             {"GITHUB_REF": "refs/heads/main"},
             {"GITHUB_EVENT_NAME": "pull_request"},
+            {"GITHUB_EVENT_NAME": "push"},
             {"DELIVERY_STACK": "../bad"},
         ):
             with self.subTest(overrides=overrides), self.assertRaisesRegex(ValueError, "delivery-executor"):
@@ -266,3 +276,38 @@ class ExactSourceTests(DeliveryFixture):
         self.objects[f"blobs/{oid}"] = self.pin + b"\n"
         with self.assertRaisesRegex(ValueError, "Invalid release pin blob"):
             reviewed_delivery.run("rollout", self.exact_env)
+
+
+class PushToMainTests(DeliveryFixture):
+    def setUp(self):
+        super().setUp()
+        self.addCleanup(patch.stopall)
+        patch.object(reviewed_delivery, "current_main", return_value=self.revision).start()
+        patch.object(reviewed_delivery.subprocess, "check_output", return_value=self.revision + "\n").start()
+        self.call = patch.object(reviewed_delivery.subprocess, "call", return_value=0).start()
+        self.env = self.env | {"GITHUB_EVENT_NAME": "push", "GITHUB_REF": "refs/heads/main"}
+
+    def test_push_to_main_runs_the_default_rollout_without_approval(self):
+        self.assertEqual(reviewed_delivery.run("rollout", self.env), 0)
+        self.call.assert_called_once()
+        self.assertEqual(self.call.call_args.kwargs["env"]["DELIVERY_APPROVED_EFFECTS"], "")
+
+    def test_push_to_another_ref_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "push is accepted only"):
+            reviewed_delivery.run("rollout", self.env | {"GITHUB_REF": "refs/heads/feature"})
+        self.call.assert_not_called()
+
+    def test_push_with_approved_effects_is_rejected(self):
+        with self.assertRaisesRegex(ValueError, "push is accepted only"):
+            reviewed_delivery.run("rollout", self.env | {"DELIVERY_APPROVED_EFFECTS": "b" * 64})
+        self.call.assert_not_called()
+
+    def test_push_is_rejected_for_readback(self):
+        with self.assertRaisesRegex(ValueError, "push is accepted only"):
+            reviewed_delivery.run("readback", self.env)
+        self.call.assert_not_called()
+
+    def test_other_events_are_rejected_in_default_mode(self):
+        with self.assertRaisesRegex(ValueError, "accepts only a dispatch or a push"):
+            reviewed_delivery.run("rollout", self.env | {"GITHUB_EVENT_NAME": "pull_request"})
+        self.call.assert_not_called()

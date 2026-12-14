@@ -147,10 +147,18 @@ def validate(env, mode):
         or not STACK.fullmatch(env["DELIVERY_STACK"])
     ):
         raise ValueError("Exact-source requires a delivery-executor dispatch and a stack slug")
+    if exact == "false":
+        event = env["GITHUB_EVENT_NAME"]
+        if event == "push" and (
+            mode != "rollout" or env["GITHUB_REF"] != "refs/heads/main" or env.get("DELIVERY_APPROVED_EFFECTS")
+        ):
+            raise ValueError("A push is accepted only for a rollout of main with no approval")
+        if event not in {"workflow_dispatch", "push"}:
+            raise ValueError("Default mode accepts only a dispatch or a push")
     desired = current_main(repository, env["GH_TOKEN"])
     if not SHA.fullmatch(desired) or (exact == "false" and revision != desired):
         raise ValueError("Dispatch revision must match the checkout and current main tip in default mode")
-    return desired if exact == "true" else None
+    return desired
 
 
 def run(mode, env):
@@ -158,7 +166,8 @@ def run(mode, env):
     child_env = dict(env)
     child_env.pop("DELIVERY_DESIRED_SHA", None)
     child_env.pop("DELIVERY_PIN_PATH", None)
-    if desired is None:
+    if env.get("DELIVERY_EXACT_SOURCE", "false") != "true":
+        child_env["DELIVERY_DESIRED_SHA"] = desired
         return invoke(mode, env, child_env)
 
     repository, token = env["GITHUB_REPOSITORY"], env["GH_TOKEN"]

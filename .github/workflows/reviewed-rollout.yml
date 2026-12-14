@@ -35,9 +35,11 @@ defaults:
 jobs:
   rollout:
     if: >-
-      github.event_name == 'workflow_dispatch' && github.event.repository.private == true &&
-      ((!inputs.exact_source && github.ref == 'refs/heads/main') ||
-       (inputs.exact_source && github.ref == 'refs/heads/delivery-executor'))
+      github.event.repository.private == true &&
+      ((github.event_name == 'workflow_dispatch' &&
+        ((!inputs.exact_source && github.ref == 'refs/heads/main') ||
+         (inputs.exact_source && github.ref == 'refs/heads/delivery-executor'))) ||
+       (github.event_name == 'push' && !inputs.exact_source && github.ref == 'refs/heads/main'))
     runs-on: ${{ inputs.runner_label }}
     timeout-minutes: 50
     concurrency:

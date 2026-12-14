@@ -18,9 +18,6 @@ STACK = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 MAX_PIN_BYTES = 4096
 MAX_READBACK_BYTES = 16 * 1024 * 1024
-# Gateway module output that reports the reviewed plan digest or an empty plan.
-UNCHANGED = "Gateway Worker components and serving versions unchanged"
-EFFECTS = re.compile(r"^Gateway reviewed effects SHA-256: ([a-f0-9]{64})$", re.MULTILINE)
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -133,9 +130,6 @@ def validate(env, mode):
         approved = env["DELIVERY_APPROVED_EFFECTS"]
         if approved and not re.fullmatch(r"[a-f0-9]{64}", approved):
             raise ValueError("Invalid approved effects digest")
-        auto = env.get("DELIVERY_AUTO_APPROVE", "false")
-        if auto not in {"true", "false"} or (auto == "true" and approved):
-            raise ValueError("Invalid auto-approve request")
 
     parts = module.split(".")
     if not Path(*parts).with_suffix(".py").is_file():
@@ -153,6 +147,14 @@ def validate(env, mode):
         or not STACK.fullmatch(env["DELIVERY_STACK"])
     ):
         raise ValueError("Exact-source requires a delivery-executor dispatch and a stack slug")
+    if exact == "false":
+        event = env["GITHUB_EVENT_NAME"]
+        if event == "push" and (
+            mode != "rollout" or env["GITHUB_REF"] != "refs/heads/main" or env.get("DELIVERY_APPROVED_EFFECTS")
+        ):
+            raise ValueError("A push is accepted only for a rollout of main with no approval")
+        if event not in {"workflow_dispatch", "push"}:
+            raise ValueError("Default mode accepts only a dispatch or a push")
     desired = current_main(repository, env["GH_TOKEN"])
     if not SHA.fullmatch(desired) or (exact == "false" and revision != desired):
         raise ValueError("Dispatch revision must match the checkout and current main tip in default mode")
@@ -181,43 +183,6 @@ def run(mode, env):
         return invoke(mode, env, child_env, desired, digest)
 
 
-def rollout_pass(env, child_env, command, desired, approved):
-    # One module run with its output echoed; main is rechecked around it in exact-source mode.
-    if desired is not None and current_main(env["GITHUB_REPOSITORY"], env["GH_TOKEN"]) != desired:
-        raise ValueError("Current main changed before delivery module execution")
-    lines = []
-    with subprocess.Popen(command, env={**child_env, "DELIVERY_APPROVED_EFFECTS": approved},
-                          stdout=subprocess.PIPE, text=True) as process:
-        for line in process.stdout:
-            print(line, end="", flush=True)
-            lines.append(line)
-        result = process.wait()
-    if desired is not None and current_main(env["GITHUB_REPOSITORY"], env["GH_TOKEN"]) != desired:
-        raise ValueError("Current main changed during delivery module execution")
-    return result, "".join(lines)
-
-
-def auto_approve(env, child_env, command, desired):
-    # Plan, apply the digest that plan reported, then require an empty second plan.
-    result, output = rollout_pass(env, child_env, command, desired, "")
-    if result:
-        return result
-    digests = EFFECTS.findall(output)
-    if not digests and UNCHANGED in output:
-        return 0
-    if len(digests) != 1:
-        raise ValueError("Plan must report exactly one effects digest")
-    result, _ = rollout_pass(env, child_env, command, desired, digests[0])
-    if result:
-        return result
-    result, output = rollout_pass(env, child_env, command, desired, "")
-    if result:
-        return result
-    if EFFECTS.search(output) or UNCHANGED not in output:
-        raise ValueError("Second plan must report no changes")
-    return 0
-
-
 def invoke(mode, env, child_env, desired=None, digest=None):
     command = [sys.executable, "-ESB", "-m", env["DELIVERY_MODULE"]]
     if mode == "readback":
@@ -225,8 +190,6 @@ def invoke(mode, env, child_env, desired=None, digest=None):
         directory = Path(tempfile.mkdtemp(prefix="stack-readback-", dir=env["RUNNER_TEMP"]))
         path = directory / "readback.json"
         child_env["DELIVERY_READBACK_PATH"] = str(path)
-    if mode == "rollout" and env.get("DELIVERY_AUTO_APPROVE") == "true":
-        return auto_approve(env, child_env, command, desired)
 
     if desired is not None and current_main(env["GITHUB_REPOSITORY"], env["GH_TOKEN"]) != desired:
         raise ValueError("Current main changed before delivery module execution")

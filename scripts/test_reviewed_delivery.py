@@ -266,3 +266,83 @@ class ExactSourceTests(DeliveryFixture):
         self.objects[f"blobs/{oid}"] = self.pin + b"\n"
         with self.assertRaisesRegex(ValueError, "Invalid release pin blob"):
             reviewed_delivery.run("rollout", self.exact_env)
+
+
+# Stands in for the caller module: plan prints a digest, apply requires that digest,
+# and FAKE_FIRST/FAKE_SECOND choose what each plan reports.
+FAKE_GATEWAY = r'''
+import os, pathlib, sys
+approval = os.environ["DELIVERY_APPROVED_EFFECTS"]
+calls = pathlib.Path("calls.txt")
+earlier = calls.read_text().splitlines() if calls.exists() else []
+with calls.open("a") as log:
+    print(approval or "plan", file=log)
+if approval:
+    if approval != "c" * 64:
+        sys.exit(3)
+    print("Gateway saved plan applied")
+    sys.exit(int(os.environ["FAKE_APPLY"]))
+first = "plan" not in earlier
+mode = os.environ["FAKE_FIRST" if first else "FAKE_SECOND"]
+if mode == "unchanged":
+    print("Gateway Worker components and serving versions unchanged")
+elif mode == "hash":
+    print("Gateway reviewed effects SHA-256: " + ("c" if first else "d") * 64)
+'''
+
+
+class AutoApproveTests(DeliveryFixture):
+    def setUp(self):
+        super().setUp()
+        self.evidence.write_text(FAKE_GATEWAY)
+        self.env = {
+            **self.env, "DELIVERY_AUTO_APPROVE": "true", "FAKE_FIRST": "hash",
+            "FAKE_SECOND": "unchanged", "FAKE_APPLY": "0",
+        }
+        self.addCleanup(patch.stopall)
+        patch.object(reviewed_delivery, "current_main", return_value=self.revision).start()
+        patch.object(reviewed_delivery.subprocess, "check_output", return_value=self.revision + "\n").start()
+
+    def calls(self):
+        return Path("calls.txt").read_text().splitlines()
+
+    def test_auto_approve_applies_the_digest_its_plan_computed(self):
+        self.assertEqual(reviewed_delivery.run("rollout", self.env), 0)
+        self.assertEqual(self.calls(), ["plan", "c" * 64, "plan"])
+
+    def test_auto_approve_fails_when_second_plan_has_changes(self):
+        self.env["FAKE_SECOND"] = "hash"
+        with self.assertRaisesRegex(ValueError, "Second plan must report no changes"):
+            reviewed_delivery.run("rollout", self.env)
+        self.assertEqual(self.calls(), ["plan", "c" * 64, "plan"])
+
+    def test_auto_approve_stops_when_apply_fails(self):
+        self.env["FAKE_APPLY"] = "1"
+        self.assertEqual(reviewed_delivery.run("rollout", self.env), 1)
+        self.assertEqual(self.calls(), ["plan", "c" * 64])
+
+    def test_auto_approve_requires_exactly_one_plan_digest(self):
+        self.env["FAKE_FIRST"] = "silent"
+        with self.assertRaisesRegex(ValueError, "exactly one effects digest"):
+            reviewed_delivery.run("rollout", self.env)
+        self.assertEqual(self.calls(), ["plan"])
+
+    def test_auto_approve_with_empty_first_plan_applies_nothing(self):
+        self.env["FAKE_FIRST"] = "unchanged"
+        self.assertEqual(reviewed_delivery.run("rollout", self.env), 0)
+        self.assertEqual(self.calls(), ["plan"])
+
+    def test_auto_approve_rejects_explicit_approval(self):
+        with self.assertRaisesRegex(ValueError, "Invalid auto-approve request"):
+            reviewed_delivery.run("rollout", self.env | {"DELIVERY_APPROVED_EFFECTS": "c" * 64})
+        self.assertFalse(Path("calls.txt").exists())
+
+    def test_default_rollout_runs_the_module_once_without_capture(self):
+        env = self.env | {"DELIVERY_AUTO_APPROVE": "false"}
+        with patch.object(reviewed_delivery.subprocess, "call", return_value=0) as call, patch.object(
+            reviewed_delivery.subprocess, "Popen"
+        ) as popen:
+            self.assertEqual(reviewed_delivery.run("rollout", env), 0)
+        call.assert_called_once()
+        self.assertEqual(call.call_args.kwargs["env"]["DELIVERY_APPROVED_EFFECTS"], "")
+        popen.assert_not_called()

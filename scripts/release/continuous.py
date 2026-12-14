@@ -223,8 +223,9 @@ def is_ancestor(repo, previous, source):
 
 def verify_components(repo, record, policy):
     source = record["sourceRevision"]
-    verified = {}
-    for name, artifact in record["artifacts"].items():
+
+    def verify_one(item):
+        name, artifact = item
         spec = policy["components"][name]
         image, digest = artifact["repository"], artifact["digest"]
         build = artifact["build"]
@@ -232,8 +233,9 @@ def verify_components(repo, record, policy):
         reused = original != source
         if reused:
             finalize.require(is_ancestor(repo, original, source), "reused build is outside the release source history")
+        verified = None
         if spec["kind"] == "oci":
-            verified[name] = verify_oci_artifact(repo, artifact, spec)
+            verified = verify_oci_artifact(repo, artifact, spec)
         else:
             environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_REF=SOURCE_REF, GITHUB_SHA=original,
                                GITHUB_RUN_ID=signer["runId"], GITHUB_RUN_ATTEMPT=signer["runAttempt"],
@@ -247,7 +249,11 @@ def verify_components(repo, record, policy):
             current_tests.update(spec["reuseTests"])
         if current_tests:
             verify_test(repo, source, record["qualification"], image, digest, sorted(current_tests))
-    return verified
+        return name, verified
+
+    # Each component is independent. Results keep the record order, and the first failure fails the record.
+    return {name: verified for name, verified in parallel(verify_one, list(record["artifacts"].items()))
+            if verified is not None}
 
 
 def release_tests(record):

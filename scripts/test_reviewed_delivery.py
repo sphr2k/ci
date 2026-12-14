@@ -94,6 +94,13 @@ class ReviewedDeliveryTests(DeliveryFixture):
         self.assertEqual(invoke.call_args.args[0][-2:], ["-m", "delivery.evidence"])
         self.assertEqual(invoke.call_args.kwargs["env"]["DELIVERY_APPROVED_EFFECTS"], "b" * 64)
 
+    def test_default_mode_passes_the_verified_main_tip_to_the_caller(self):
+        with patch.object(reviewed_delivery, "current_main", return_value=self.revision), patch(
+            "reviewed_delivery.subprocess.check_output", return_value=self.revision + "\n"
+        ), patch("reviewed_delivery.subprocess.call", return_value=0) as invoke:
+            self.assertEqual(reviewed_delivery.run("rollout", self.env), 0)
+        self.assertEqual(invoke.call_args.kwargs["env"]["DELIVERY_DESIRED_SHA"], self.revision)
+
 
 class ExactSourceTests(DeliveryFixture):
     def setUp(self):

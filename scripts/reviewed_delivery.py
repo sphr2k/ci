@@ -158,7 +158,7 @@ def validate(env, mode):
     desired = current_main(repository, env["GH_TOKEN"])
     if not SHA.fullmatch(desired) or (exact == "false" and revision != desired):
         raise ValueError("Dispatch revision must match the checkout and current main tip in default mode")
-    return desired if exact == "true" else None
+    return desired
 
 
 def run(mode, env):
@@ -166,7 +166,8 @@ def run(mode, env):
     child_env = dict(env)
     child_env.pop("DELIVERY_DESIRED_SHA", None)
     child_env.pop("DELIVERY_PIN_PATH", None)
-    if desired is None:
+    if env.get("DELIVERY_EXACT_SOURCE", "false") != "true":
+        child_env["DELIVERY_DESIRED_SHA"] = desired
         return invoke(mode, env, child_env)
 
     repository, token = env["GITHUB_REPOSITORY"], env["GH_TOKEN"]

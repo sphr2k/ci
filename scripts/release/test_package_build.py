@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 import tarfile
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -257,6 +259,66 @@ class Builder(unittest.TestCase):
         self.assertEqual(self.validate.call_count, 2)
         self.assertEqual(json.loads((self.root / "output").read_text().removeprefix("record=")), self.record)
 
+    def publish_calls(self, workers, results):
+        calls, staged = [], {}
+
+        def command(*args, **kwargs):
+            if args[0] == "oras":
+                ref, tag = args[4].split(":")
+                staged[ref, tag] = args[3].split("@")[1]
+                return
+            _, image, digest, _, _, *extra = args
+            kind, path = extra if extra else (None, None)
+            calls.append((image, digest, kind, Path(path).read_bytes() if path else None,
+                          str(Path(path).parent) if path else None))
+
+        self.command.side_effect = command
+        self.resolve.side_effect = lambda image, tag: staged.get((image, tag))
+        self.verify.side_effect = lambda repo, artifact, spec: (
+            {}, self.inventories[artifact["repository"].split("/")[-1]])
+        (self.root / "output").unlink(missing_ok=True)
+        with patch.object(continuous, "WORKERS", workers):
+            self.publish(results)
+        return sorted(calls, key=lambda call: repr(call[:4])), (self.root / "output").read_text()
+
+    def test_pooled_publish_matches_serial_output(self):
+        results = self.scan_results()
+        serial, serial_output = self.publish_calls(1, results)
+        pooled, pooled_output = self.publish_calls(4, results)
+        self.assertEqual(len(pooled), 8)
+        self.assertEqual([call[:4] for call in pooled], [call[:4] for call in serial])
+        self.assertEqual(pooled_output, serial_output)
+
+    def test_components_never_share_a_temporary_predicate_path(self):
+        results = self.scan_results()
+        calls, _ = self.publish_calls(4, results)
+        directories = {}
+        for image, _, _, _, parent in calls:
+            if parent is not None:
+                directories.setdefault(image, set()).add(parent)
+        self.assertEqual(len(directories), 2)
+        self.assertTrue(all(len(parents) == 1 for parents in directories.values()))
+        self.assertEqual(len({next(iter(parents)) for parents in directories.values()}), 2)
+
+    def test_one_failing_component_fails_whole_publish(self):
+        results = self.scan_results()
+        staged = {}
+
+        def command(*args, **kwargs):
+            if args[0] == "oras":
+                ref, tag = args[4].split(":")
+                staged[ref, tag] = args[3].split("@")[1]
+                return
+            if args[1].endswith("/worker") and len(args) > 5:
+                raise ValueError("registry write failed")
+
+        self.command.side_effect = command
+        self.resolve.side_effect = lambda image, tag: staged.get((image, tag))
+        self.verify.side_effect = lambda repo, artifact, spec: ({}, self.inventories[artifact["repository"].split("/")[-1]])
+        with self.assertRaisesRegex(ValueError, "registry write failed"):
+            self.publish(results)
+        self.assertFalse((self.root / "output").exists())
+
 
 class Transfer(unittest.TestCase):
     def test_build_archive_through_both_jobs(self):
@@ -299,3 +361,26 @@ class Transfer(unittest.TestCase):
                     publisher.assert_called_once()
                     self.assertEqual(publisher.call_args.args[4]["demo"], scan.call_args.args[0])
                     self.assertEqual(json.loads((root / "output").read_text().removeprefix("record=")), data.record)
+
+
+class Parallel(unittest.TestCase):
+    def test_bounded_ordered_and_first_failure(self):
+        active, peak, lock = [], [], threading.Lock()
+
+        def work(number):
+            with lock:
+                active.append(number)
+                peak.append(len(active))
+            time.sleep(0.01)
+            with lock:
+                active.remove(number)
+            if number in (5, 7):
+                raise ValueError(f"failed {number}")
+            return number * 2
+
+        with patch.object(continuous, "WORKERS", 3), self.assertRaisesRegex(ValueError, "failed 5"):
+            continuous.parallel(work, range(10))
+        self.assertLessEqual(max(peak), 3)
+        with patch.object(continuous, "WORKERS", 3):
+            self.assertEqual(continuous.parallel(lambda number: number * 2, range(10)), [n * 2 for n in range(10)])
+            self.assertEqual(continuous.parallel(lambda number: number, []), [])

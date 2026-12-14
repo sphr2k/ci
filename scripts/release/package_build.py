@@ -96,28 +96,31 @@ def publish(root, repo, policy, record, inventories, results):
     check_assessments(record, inventories, results)
     signer = invocation(WORKFLOW)
     tests = release.test_predicate(repo, record["sourceRevision"], signer, TESTS)
-    with tempfile.TemporaryDirectory() as work:
-        for name, artifact in record["artifacts"].items():
-            if artifact["build"]["sourceRevision"] != record["sourceRevision"]:
-                continue
-            image, digest = artifact["repository"], artifact["digest"]
-            tag = "build-" + digest[7:]
-            current = oci_record.resolve(image, tag)
-            require(current in (None, digest), "conflicting package stage")
-            if current is None:
-                finalize.command("oras", "cp", "--from-oci-layout", f"{root / 'layout'}@{digest}",
-                                 f"{image}:{tag}", capture=False)
-            require(oci_record.resolve(image, tag) == digest, "stage readback mismatch")
-            command = (str(finalize.SCRIPTS / "registry/publish.sh"), image, digest, WORKFLOW, signer["revision"])
-            finalize.command(*command, capture=False)
+
+    def publish_component(item):
+        name, artifact = item
+        image, digest = artifact["repository"], artifact["digest"]
+        tag = "build-" + digest[7:]
+        current = oci_record.resolve(image, tag)
+        require(current in (None, digest), "conflicting package stage")
+        if current is None:
+            finalize.command("oras", "cp", "--from-oci-layout", f"{root / 'layout'}@{digest}",
+                             f"{image}:{tag}", capture=False)
+        require(oci_record.resolve(image, tag) == digest, "stage readback mismatch")
+        command = (str(finalize.SCRIPTS / "registry/publish.sh"), image, digest, WORKFLOW, signer["revision"])
+        finalize.command(*command, capture=False)
+        with tempfile.TemporaryDirectory() as work:  # private to this component; never shared across workers
             for kind, body in ((release.TEST_RESULT, json.dumps(tests).encode()),
                                (release.SBOM, inventories[name]),
                                (release.VULNERABILITY, json.dumps(results[name]["scan"]).encode())):
                 path = Path(work) / "predicate.json"
                 path.write_bytes(body)
                 finalize.command(*command, kind, str(path), capture=False)
-            _, inventory = release.verify_oci_artifact(repo, artifact, policy["components"][name])
-            require(inventory == inventories[name], "unexpected inventory readback")
+        _, inventory = release.verify_oci_artifact(repo, artifact, policy["components"][name])
+        require(inventory == inventories[name], "unexpected inventory readback")
+
+    release.parallel(publish_component, [(name, artifact) for name, artifact in record["artifacts"].items()
+                                         if artifact["build"]["sourceRevision"] == record["sourceRevision"]])
 
 
 def output(name, value):

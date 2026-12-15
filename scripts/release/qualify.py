@@ -74,10 +74,16 @@ def qualify(repo, record, policy):
                                runId=os.environ["GITHUB_RUN_ID"], runAttempt=os.environ["GITHUB_RUN_ATTEMPT"]),
             "unexpected qualification context")
     require_main_ancestor(repo, source, require_tip=True)
-    results = []
-    previous = None
     image = oci_record.repository(repo)
-    for name, artifact in record["artifacts"].items():
+    previous = prior_digest = None
+    if any(artifact["build"]["sourceRevision"] != source for artifact in record["artifacts"].values()):
+        prior_digest = oci_record.resolve(image, "main")
+        require(prior_digest is not None, "reuse requires a prior release")
+        previous = release.verified_record(repo, prior_digest, policy, predecessor=True)
+        require(release.is_ancestor(repo, previous["sourceRevision"], source), "stale release base")
+
+    def qualify_component(item):
+        name, artifact = item
         spec = policy["components"][name]
         package = artifact["repository"]
         require(spec["kind"] == "oci" and package.startswith(f"ghcr.io/{repo.lower()}/")
@@ -87,18 +93,16 @@ def qualify(repo, record, policy):
         tests = ["oci-inventory"]
         original = artifact["build"]["sourceRevision"]
         if original != source:
-            if previous is None:
-                prior_digest = oci_record.resolve(image, "main")
-                require(prior_digest is not None, "reuse requires a prior release")
-                previous = release.verified_record(repo, prior_digest, policy, predecessor=True)
-                require(release.is_ancestor(repo, previous["sourceRevision"], source), "stale release base")
             require(previous["artifacts"].get(name) == artifact and
                     release.is_ancestor(repo, original, source), "unverified reuse identity")
             tests.append("oci-previous-release")
         manifest, spdx = release.verify_oci_artifact(repo, artifact, spec)
         verify_blobs(package, manifest)
         assess_inventory(spdx)
-        results.append((package, artifact["digest"], tests))
+        return package, artifact["digest"], tests
+
+    # Results keep the record order, so the signing loop below is deterministic.
+    results = release.parallel(qualify_component, list(record["artifacts"].items()))
 
     # Never sign a partial inventory or label an unexecuted caller test as passing.
     require(len({(p, d) for p, d, _ in results}) == len(results), "duplicate component subject")

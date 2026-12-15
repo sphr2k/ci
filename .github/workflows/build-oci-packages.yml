@@ -118,6 +118,15 @@ jobs:
           skip-decompress: true
           digest-mismatch: error
           path: ${{ runner.temp }}/packages
+      - id: grype
+        uses: ./.ci/actions/grype-cache
+        with:
+          populate: "true"
+      - name: Fall back to a fresh Grype database
+        if: steps.grype.outputs.verified != 'true'
+        env:
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-protected
+        run: grype db update
       - id: scan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -126,10 +135,9 @@ jobs:
           RELEASE_POLICY: ${{ inputs.policy }}
           BUILDER_REF: ${{ job.workflow_ref }}
           BUILDER_SHA: ${{ job.workflow_sha }}
-          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-build
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-protected
           GRYPE_CHECK_FOR_APP_UPDATE: 'false'
         run: |
-          grype db update
           python3 -B .ci/scripts/release/package_build.py assess "$RUNNER_TEMP/packages"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
   publish:

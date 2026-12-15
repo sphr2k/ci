@@ -42,9 +42,12 @@ jobs:
           install: false
           cache: false
       - run: .ci/scripts/install-tools.sh gh oras grype
-      - name: Prepare the current vulnerability database
+      - id: grype
+        uses: ./.ci/actions/grype-cache
+      - name: Fall back to a fresh vulnerability database
+        if: steps.grype.outputs.verified != 'true'
         env:
-          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-qualification
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-protected
         run: grype db update
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
@@ -54,7 +57,7 @@ jobs:
       - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
       - id: stage
         env:
-          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-qualification
+          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-protected
           GH_TOKEN: ${{ github.token }}
           RELEASE_POLICY: ${{ inputs.policy }}
           RELEASE_RECORD: ${{ inputs.record }}

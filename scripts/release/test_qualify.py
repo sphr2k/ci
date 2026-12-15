@@ -99,6 +99,30 @@ class Qualification(unittest.TestCase):
             self.qualify()
         self.sign.assert_called_once()
 
+    def test_one_failing_component_fails_whole_qualification(self):
+        def verify_one(repo, artifact, spec):
+            if artifact["repository"].endswith("/worker"):
+                raise ValueError("worker readback failed")
+            return ({"manifest": True}, b"verified inventory")
+
+        self.build.side_effect = verify_one
+        with self.assertRaisesRegex(ValueError, "worker readback failed"):
+            self.qualify()
+        self.sign.assert_not_called()
+        self.verify.assert_not_called()
+
+    def test_pooled_results_match_serial_order_and_signatures(self):
+        outcomes = []
+        for workers in (1, 4):
+            for mock in (self.sign, self.verify, self.assess, self.build):
+                mock.reset_mock()
+            with patch.object(continuous, "WORKERS", workers):
+                self.qualify()
+            outcomes.append((self.sign.call_args_list, self.verify.call_args_list,
+                             sorted(map(str, self.assess.call_args_list)), self.build.call_count))
+        self.assertEqual(outcomes[0], outcomes[1])
+        self.assertEqual(outcomes[0][3], 2)
+
 
 class Assessment(unittest.TestCase):
     def test_scanner_receives_only_inventory_and_database(self):

@@ -82,9 +82,10 @@ class ContinuousReleaseTest(unittest.TestCase):
         ):
             continuous.verify_components(REPO, self.record, self.policy)
         ancestor.assert_called_once_with(REPO, PREVIOUS, SOURCE)
-        [built, reused] = command.call_args_list
-        self.assertEqual(built.kwargs["env"]["GITHUB_SHA"], SOURCE)
-        self.assertEqual(reused.kwargs["env"]["GITHUB_SHA"], PREVIOUS)
+        # Components verify concurrently, so select each call by its own source instead of by position.
+        by_source = {call.kwargs["env"]["GITHUB_SHA"]: call for call in command.call_args_list}
+        built, reused = by_source[SOURCE], by_source[PREVIOUS]
+        self.assertEqual(len(command.call_args_list), 2)
         self.assertEqual(reused.kwargs["env"]["GITHUB_RUN_ID"], "99")
         self.assertEqual(reused.args[2:4], (f"ghcr.io/{REPO}/worker", WORKER))
         qualify.assert_called_once_with(REPO, SOURCE, self.record["qualification"], f"ghcr.io/{REPO}/worker",

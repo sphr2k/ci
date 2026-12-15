@@ -6,7 +6,9 @@ import os
 import re
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
+import time
 
 import continuous as release
 import oci_record
@@ -110,8 +112,12 @@ def qualify(repo, record, policy):
     if previous is not None:
         require(oci_record.resolve(image, "main") == prior_digest, "prior release changed")
     for package, digest, tests in results:
+        started = time.monotonic()
         release.sign_result(package, digest, signer, release.test_predicate(repo, source, signer, tests))
+        signed = time.monotonic()
         release.verify_test(repo, source, signer, package, digest, tests)
+        print(f"TIMING {package} sign={signed - started:.1f}s verify={time.monotonic() - signed:.1f}s",
+              file=sys.stderr, flush=True)
 
 
 if __name__ == "__main__":

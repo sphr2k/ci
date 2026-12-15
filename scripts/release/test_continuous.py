@@ -383,7 +383,9 @@ class VulnerabilityScanPolicy(unittest.TestCase):
         skipped = continuous.skipped_scan(b"x") | {"sbomSha256": "a" * 64}
         continuous.require_vulnerability(passed, {}, sboms)
         continuous.require_vulnerability(skipped, {"vulnerabilityScan": "off"}, sboms)
-        for predicate, spec, message in ((skipped, {}, "mismatch"), (passed, {"vulnerabilityScan": "off"}, "not skipped")):
+        continuous.require_vulnerability(passed, {"vulnerabilityScan": "off"}, sboms)  # an earlier real scan stays valid
+        bad = dict(skipped, scanner="grype@1.0.0")
+        for predicate, spec, message in ((skipped, {}, "mismatch"), (bad, {"vulnerabilityScan": "off"}, "not skipped")):
             with self.assertRaisesRegex(ValueError, message):
                 continuous.require_vulnerability(predicate, spec, sboms)
         with patch.dict(os.environ, RELEASE_VULNERABILITY_SCAN="false"), self.assertRaisesRegex(ValueError, "differs"):

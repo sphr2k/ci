@@ -3,6 +3,7 @@
 import copy
 import hashlib
 import json
+import os
 import subprocess
 import threading
 import time
@@ -374,3 +375,16 @@ class TestVerification(unittest.TestCase):
             with self.assertRaises(subprocess.CalledProcessError):
                 pool.submit(continuous.verify_test, REPO, SOURCE, failing, IMAGE, RECORD, ["t"]).result()
             self.assertEqual(state["active"], 0)
+
+
+class VulnerabilityScanPolicy(unittest.TestCase):
+    def test_policy_binds_scan_setting_and_skip_evidence(self):
+        sboms, passed = {"a" * 64}, {"result": "PASSED", "threshold": "high", "sbomSha256": "a" * 64}
+        skipped = continuous.skipped_scan(b"x") | {"sbomSha256": "a" * 64}
+        continuous.require_vulnerability(passed, {}, sboms)
+        continuous.require_vulnerability(skipped, {"vulnerabilityScan": "off"}, sboms)
+        for predicate, spec, message in ((skipped, {}, "mismatch"), (passed, {"vulnerabilityScan": "off"}, "not skipped")):
+            with self.assertRaisesRegex(ValueError, message):
+                continuous.require_vulnerability(predicate, spec, sboms)
+        with patch.dict(os.environ, RELEASE_VULNERABILITY_SCAN="false"), self.assertRaisesRegex(ValueError, "differs"):
+            continuous.require_scan_setting({})

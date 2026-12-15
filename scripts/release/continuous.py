@@ -68,6 +68,33 @@ def validate_tests(tests, *, required):
                      len(tests) == len(set(tests)), "invalid release test policy")
 
 
+def scan_enabled(spec):
+    if "vulnerabilityScan" not in spec:
+        return True
+    finalize.require(spec["vulnerabilityScan"] == "off", "invalid vulnerability scan policy")
+    return False
+
+
+def skipped_scan(inventory):
+    return {"result": "SKIPPED", "threshold": "none", "scanner": "none",
+            "sbomSha256": hashlib.sha256(inventory).hexdigest(), "reportSha256": hashlib.sha256(b"skipped").hexdigest()}
+
+
+def require_scan_setting(spec):
+    enabled = scan_enabled(spec)
+    finalize.require(os.environ.get("RELEASE_VULNERABILITY_SCAN") == str(enabled).lower(), "scan setting differs from policy")
+    return enabled
+
+
+def require_vulnerability(predicate, spec, sboms):
+    if scan_enabled(spec):
+        finalize.require(predicate.get("result") == "PASSED" and predicate.get("threshold") == "high" and
+                         predicate.get("sbomSha256") in sboms, "component vulnerability policy mismatch")
+    else:
+        finalize.require(predicate == {**skipped_scan(b""), "sbomSha256": predicate.get("sbomSha256")} and
+                         predicate["sbomSha256"] in sboms, "component vulnerability scan is not skipped by policy")
+
+
 def validate_policy(repo, policy):
     fields(policy, "qualifiers components", "invalid release policy")
     validate_signers(policy["qualifiers"])
@@ -79,7 +106,8 @@ def validate_policy(repo, policy):
                          "unsupported component name or adapter")
         oci = spec["kind"] == "oci"
         common = "kind repository builders reuseTests"
-        fields(spec, common + (" artifactType buildTests qualificationTests" if oci else ""), "invalid component policy")
+        fields({key: value for key, value in spec.items() if key != "vulnerabilityScan"},
+               common + (" artifactType buildTests qualificationTests" if oci else ""), "invalid component policy")
         repository = spec["repository"]
         finalize.require(isinstance(repository, str) and
                          repository.startswith(namespace) and
@@ -216,8 +244,7 @@ def verify_oci_artifact(repo, artifact, spec):
             finalize.require(isinstance(predicate.get("scanner"), str) and predicate["scanner"].strip()
                              and re.fullmatch(r"[a-f0-9]{64}", predicate.get("reportSha256", "")),
                              "missing scanner or report digest")
-        finalize.require(predicate.get("result") == "PASSED" and predicate.get("threshold") == "high" and
-                         predicate.get("sbomSha256") in sboms, "component vulnerability policy mismatch")
+        require_vulnerability(predicate, spec, sboms)
     return manifest, canonical
 
 

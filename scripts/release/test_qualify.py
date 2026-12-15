@@ -30,7 +30,7 @@ class Qualification(unittest.TestCase):
         self.prior = copy.deepcopy(self.record)
         self.prior["sourceRevision"] = PREVIOUS
         self.addCleanup(patch.stopall)
-        patch.dict(os.environ, GITHUB_RUN_ID="100", GITHUB_RUN_ATTEMPT="1", GITHUB_EVENT_NAME="push",
+        patch.dict(os.environ, GITHUB_RUN_ID="100", GITHUB_RUN_ATTEMPT="1", GITHUB_EVENT_NAME="push", RELEASE_VULNERABILITY_SCAN="true",
                    RUNNER_ENVIRONMENT="github-hosted", QUALIFIER_WORKFLOW=qualify.WORKFLOW, QUALIFIER_SHA=PIN).start()
         patch.object(continuous, "require_public_main", return_value=SOURCE).start()
         self.tip = patch.object(qualify, "require_main_ancestor").start()
@@ -53,7 +53,7 @@ class Qualification(unittest.TestCase):
         self.assertEqual(self.blobs.call_count, 2)
         self.assertEqual(self.verify.call_count, 2)
         self.assertEqual(self.assess.call_count, 2)
-        self.assess.assert_called_with(b"verified inventory")
+        self.assess.assert_called_with(b"verified inventory", scan=True)
         self.previous.assert_called_once_with(REPO, RECORD, self.policy, predecessor=True)
         # Components sign concurrently, so match each call to its component by digest.
         by_digest = {call.args[1]: call.args for call in self.sign.call_args_list}
@@ -149,6 +149,13 @@ class Assessment(unittest.TestCase):
                     qualify.assess_inventory(b"verified")
 
 
+class SkippedAssessment(unittest.TestCase):
+    def test_skipped_scan_runs_no_scanner(self):
+        with patch.object(subprocess, "run") as run:
+            self.assertEqual(qualify.assess_inventory(b"verified", scan=False), continuous.skipped_scan(b"verified"))
+        run.assert_not_called()
+
+
 class PackageBytes(unittest.TestCase):
     @unittest.skipUnless(shutil.which("oras"), "requires ORAS")
     def test_real_layout(self):
@@ -173,3 +180,4 @@ class PackageBytes(unittest.TestCase):
                                     (manifest["layers"][0], {"urls": ["https://example.invalid"]})]:
                     with patch.dict(obj, change), self.assertRaises(ValueError):
                         qualify.verify_blobs(image, manifest)
+

@@ -55,11 +55,13 @@ class Qualification(unittest.TestCase):
         self.assertEqual(self.assess.call_count, 2)
         self.assess.assert_called_with(b"verified inventory")
         self.previous.assert_called_once_with(REPO, RECORD, self.policy, predecessor=True)
-        for call, name in zip(self.sign.call_args_list, ("web", "worker"), strict=True):
-            image, digest, signer, predicate = call.args
+        # Components sign concurrently, so match each call to its component by digest.
+        by_digest = {call.args[1]: call.args for call in self.sign.call_args_list}
+        self.assertEqual(len(by_digest), 2)
+        for name in ("web", "worker"):
+            image, digest, signer, predicate = by_digest[self.record["artifacts"][name]["digest"]]
             tests = ["oci-inventory"] + (["oci-previous-release"] if name == "worker" else [])
             self.assertEqual(predicate, continuous.test_predicate(REPO, SOURCE, signer, tests))
-            self.assertEqual(digest, self.record["artifacts"][name]["digest"])
             self.verify.assert_any_call(REPO, SOURCE, signer, image, digest, tests)
 
     def test_reused_inventory_fails_before_any_signature(self):
@@ -97,7 +99,7 @@ class Qualification(unittest.TestCase):
         self.verify.side_effect = ValueError("missing readback")
         with self.assertRaisesRegex(ValueError, "missing readback"):
             self.qualify()
-        self.sign.assert_called_once()
+        self.assertGreaterEqual(self.sign.call_count, 1)
 
     def test_one_failing_component_fails_whole_qualification(self):
         def verify_one(repo, artifact, spec):
@@ -118,7 +120,7 @@ class Qualification(unittest.TestCase):
                 mock.reset_mock()
             with patch.object(continuous, "WORKERS", workers):
                 self.qualify()
-            outcomes.append((self.sign.call_args_list, self.verify.call_args_list,
+            outcomes.append((sorted(map(str, self.sign.call_args_list)), sorted(map(str, self.verify.call_args_list)),
                              sorted(map(str, self.assess.call_args_list)), self.build.call_count))
         self.assertEqual(outcomes[0], outcomes[1])
         self.assertEqual(outcomes[0][3], 2)

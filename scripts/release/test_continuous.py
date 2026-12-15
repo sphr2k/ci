@@ -4,7 +4,10 @@ import copy
 import hashlib
 import json
 import subprocess
+import threading
+import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
 import continuous
@@ -339,3 +342,35 @@ class PromotionTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "main changed during release promotion"):
                 continuous.promote(REPO, RECORD, self.policy)
         self.assertEqual(self.tagged, [ALIAS])
+
+
+class TestVerification(unittest.TestCase):
+    def test_test_attestations_never_overlap_and_failures_propagate(self):
+        state = {"active": 0, "peak": 0}
+        guard = threading.Lock()
+        signer = {"workflow": "sphr2k/ci/.github/workflows/qualify-continuous.yml", "revision": PIN,
+                  "runId": "100", "runAttempt": "1"}
+
+        def command(*args, **kwargs):
+            with guard:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+            try:
+                time.sleep(0.05)
+                if "boom" in args:
+                    raise subprocess.CalledProcessError(1, args)
+                return "[]"
+            finally:
+                with guard:
+                    state["active"] -= 1
+
+        with patch.object(finalize, "command", side_effect=command), patch.object(continuous, "check_tests"), \
+                ThreadPoolExecutor(max_workers=3) as pool:
+            ok = [pool.submit(continuous.verify_test, REPO, SOURCE, signer, IMAGE, RECORD, ["t"]) for _ in range(2)]
+            for future in ok:
+                future.result()
+            self.assertEqual(state["peak"], 1)
+            failing = dict(signer, runId="boom")
+            with self.assertRaises(subprocess.CalledProcessError):
+                pool.submit(continuous.verify_test, REPO, SOURCE, failing, IMAGE, RECORD, ["t"]).result()
+            self.assertEqual(state["active"], 0)

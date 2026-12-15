@@ -30,7 +30,9 @@ WORKFLOW = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+/\.github/workfl
 NAME = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
 REGISTRY_PATH = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
 ARTIFACT_TYPE = re.compile(r"application/[A-Za-z0-9][A-Za-z0-9.+-]*")
-WORKERS = 4
+# One worker per release component today (nine). A component publishes its four predicates in sequence,
+# so a smaller pool leaves most of the publish stage waiting for the slowest component's chain.
+WORKERS = 9
 
 
 def matches(pattern, value):
@@ -161,11 +163,14 @@ def checked_predicates(results, image, digest, predicate_type):
 
 
 def verify_test(repo, source, invocation, image, digest, tests):
-    results = json.loads(finalize.command(
-        sys.executable, "-B", str(finalize.SCRIPTS / "registry_verify.py"), "--oci", f"{image}@{digest}",
-        "--repo", repo, "--ref", SOURCE_REF, "--source", source, "--workflow", invocation["workflow"],
-        "--revision", invocation["revision"], "--run", invocation["runId"], "--attempt", invocation["runAttempt"],
-        "--predicate", TEST_RESULT))
+    # Each call starts its own gh process. The in-process lock serializes these across pool threads.
+    with registry_verify.ATTESTATION_LOCK:
+        output = finalize.command(
+            sys.executable, "-B", str(finalize.SCRIPTS / "registry_verify.py"), "--oci", f"{image}@{digest}",
+            "--repo", repo, "--ref", SOURCE_REF, "--source", source, "--workflow", invocation["workflow"],
+            "--revision", invocation["revision"], "--run", invocation["runId"], "--attempt", invocation["runAttempt"],
+            "--predicate", TEST_RESULT)
+    results = json.loads(output)
     check_tests(results, image, digest, test_predicate(repo, source, invocation, tests))
 
 

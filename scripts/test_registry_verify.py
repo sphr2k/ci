@@ -1,7 +1,11 @@
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 from types import SimpleNamespace
+import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
@@ -94,3 +98,44 @@ class RegistryVerifyTest(unittest.TestCase):
                                 (predicate["qualification"], "revision", "d"*40), (predicate, "sourceRevision", "b"*40)):
             with self.subTest(key=key), patch.dict(obj, {key: wrong}), self.assertRaises(ValueError):
                 rv.installer_invocation(self.args, result)
+
+
+class AttestationSerialization(unittest.TestCase):
+    def test_verifications_never_overlap_and_failures_propagate(self):
+        cert = {"runInvocationURI": "https://github.com/example/product/actions/runs/321/attempts/2"}
+        ok = json.dumps([{"verificationResult": {"signature": {"certificate": cert}}}])
+        state = {"active": 0, "peak": 0}
+        guard = threading.Lock()
+
+        def check_output(command, **kwargs):
+            with guard:
+                state["active"] += 1
+                state["peak"] = max(state["peak"], state["active"])
+            try:
+                time.sleep(0.05)
+                if command[command.index("--predicate-type") + 1] == "fail":
+                    raise subprocess.CalledProcessError(1, command)
+                return ok
+            finally:
+                with guard:
+                    state["active"] -= 1
+
+        def args(predicate):
+            return SimpleNamespace(file=None, repo="example/product", workflow="example/ci/.github/workflows/go.yml",
+                                   source="a"*40, revision="b"*40, ref="refs/heads/main", run="321", attempt="2",
+                                   predicate=predicate, roots=None)
+
+        with patch.object(rv.subprocess, "check_output", side_effect=check_output), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(rv.verify_predicate, args(kind), ["gh", "attestation", "verify", "x"])
+                       for kind in (rv.PROVENANCE, rv.PROVENANCE)]
+            for future in futures:
+                self.assertEqual(future.result()[0]["verificationResult"]["signature"]["certificate"], cert)
+            self.assertEqual(state["peak"], 1)
+            failing = pool.submit(rv.verify_predicate, args("fail"), ["gh", "attestation", "verify", "x"])
+            with self.assertRaises(subprocess.CalledProcessError):
+                failing.result()
+            self.assertEqual(state["active"], 0)
+            # The lock is released after a failure, so the next verification still runs.
+            self.assertEqual(pool.submit(rv.verify_predicate, args(rv.PROVENANCE),
+                                         ["gh", "attestation", "verify", "x"]).result()[0]["verificationResult"]["signature"]["certificate"], cert)

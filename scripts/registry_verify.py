@@ -7,10 +7,12 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+import threading
 from types import SimpleNamespace
 
 import oci_bundles as oci
 
+ATTESTATION_LOCK = threading.Lock()
 ISSUER = "https://token.actions.githubusercontent.com"
 PROVENANCE = "https://slsa.dev/provenance/v1"
 FILE_TYPE = "application/vnd.sphr2k.ci.file.v1"
@@ -103,7 +105,10 @@ def verify_predicate(args, cmd):
             raise ValueError("unexpected installer verification policy")
     else:
         cmd.extend(["--source-digest", args.source, "--signer-digest", args.revision])
-    results = json.loads(subprocess.check_output(cmd))
+    # gh shares one trusted-root cache. Concurrent verifications race on it and fail to pick a verifier.
+    with ATTESTATION_LOCK:
+        output = subprocess.check_output(cmd)
+    results = json.loads(output)
     if installer:
         for result in results:
             installer_invocation(args, result)

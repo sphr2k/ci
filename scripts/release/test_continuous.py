@@ -209,17 +209,21 @@ class GenericOCIComponentTest(unittest.TestCase):
             self.assertIn("--deny-self-hosted-runners", command)
             self.assertEqual(command[command.index("--source-digest") + 1], SOURCE)
             self.assertEqual(command[command.index("--signer-digest") + 1], PIN)
-            kind = command[command.index("--predicate-type") + 1]
-            seen.append((kind, command[command.index("--bundle") + 1]))
+            self.assertNotIn("--predicate-type", command)
+            seen.append(command[command.index("--bundle") + 1])
 
-            def result(invocation, value):
+            def result(kind, invocation, value):
                 return {"verificationResult": {
                     "statement": {"subject": [{"name": image, "digest": {"sha256": digest[7:]}}],
                                   "predicateType": kind, "predicate": value},
                     "signature": {"certificate": {"runInvocationURI": invocation}},
                 }}
-            history = [result(uri.replace("/99/", f"/{n}/"), {"old": True}) for n in range(1, 42)]
-            return json.dumps(history + [result(uri, predicates[kind])]).encode()
+            # One gh call returns every predicate of the subject; history entries from older runs must be ignored.
+            results = []
+            for kind, value in predicates.items():
+                history = [result(kind, uri.replace("/99/", f"/{n}/"), {"old": True}) for n in range(1, 42)]
+                results += history + [result(kind, uri, value)]
+            return json.dumps(results).encode()
 
         with (
             patch.object(subprocess, "check_output", side_effect=output),
@@ -230,8 +234,7 @@ class GenericOCIComponentTest(unittest.TestCase):
             _, inventory = continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
             self.assertEqual(json.loads(inventory), sbom)
             bundles.assert_called_once_with(image, digest)
-            self.assertCountEqual([kind for kind, _ in seen], predicates)
-            self.assertEqual(len({path for _, path in seen}), 1)
+            self.assertEqual(len(seen), 1)
             provenance.assert_called_once_with({"provenance": "verified"}, {"runInvocationURI": uri}, REPO, SOURCE,
                                                f"{self.builder['workflow']}@{PIN}")
             with patch.dict(self.builder, runAttempt="2"), self.assertRaisesRegex(ValueError, "expected invocation"):

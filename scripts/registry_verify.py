@@ -19,7 +19,7 @@ FILE_TYPE = "application/vnd.sphr2k.ci.file.v1"
 
 
 def verify_all(args, work, predicates):
-    """Read one subject snapshot. Each predicate still requires its own gh verification."""
+    """Read one subject snapshot and verify it with one gh call. Each predicate must still be present for the invocation."""
     for value in (args.source, args.revision):
         if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{40}", value):
             raise ValueError("expected immutable source and signer revisions")
@@ -85,9 +85,34 @@ def verify(args, work):
            "--repo", args.repo, "--source-ref", args.ref,
     ])
     if getattr(args, "predicates", None):
-        return {kind: verify_predicate(SimpleNamespace(**{**vars(args), "predicate": kind}), cmd.copy())
-                for kind in args.predicates}
+        return verify_predicates(args, cmd)
     return verify_predicate(args, cmd)
+
+
+def run_gh(cmd):
+    # gh shares one trusted-root cache. Concurrent verifications race on it and fail to pick a verifier.
+    with ATTESTATION_LOCK:
+        output = subprocess.check_output(cmd)
+    return json.loads(output)
+
+
+def verify_predicates(args, cmd):
+    """One gh call authenticates every requested predicate of the subject; each kind is then selected by type."""
+    cmd.extend(["--signer-workflow", args.workflow, "--deny-self-hosted-runners", "--cert-oidc-issuer", ISSUER,
+                "--source-digest", args.source, "--signer-digest", args.revision, "--format", "json"])
+    if args.roots:
+        cmd.extend(["--custom-trusted-root", str(args.roots)])
+    results = run_gh(cmd)
+    invocation = f"https://github.com/{args.repo}/actions/runs/{args.run}/attempts/{args.attempt}"
+    selected = {}
+    for kind in args.predicates:
+        matched = [r for r in results
+                   if r["verificationResult"]["statement"]["predicateType"] == kind and
+                   r["verificationResult"]["signature"]["certificate"]["runInvocationURI"] == invocation]
+        if not matched:
+            raise ValueError("missing verified evidence for the expected invocation")
+        selected[kind] = matched
+    return selected
 
 
 def verify_predicate(args, cmd):
@@ -105,10 +130,7 @@ def verify_predicate(args, cmd):
             raise ValueError("unexpected installer verification policy")
     else:
         cmd.extend(["--source-digest", args.source, "--signer-digest", args.revision])
-    # gh shares one trusted-root cache. Concurrent verifications race on it and fail to pick a verifier.
-    with ATTESTATION_LOCK:
-        output = subprocess.check_output(cmd)
-    results = json.loads(output)
+    results = run_gh(cmd)
     if installer:
         for result in results:
             installer_invocation(args, result)

@@ -87,12 +87,13 @@ def require_scan_setting(spec):
 
 
 def require_vulnerability(predicate, spec, sboms):
-    if scan_enabled(spec):
-        finalize.require(predicate.get("result") == "PASSED" and predicate.get("threshold") == "high" and
-                         predicate.get("sbomSha256") in sboms, "component vulnerability policy mismatch")
-    else:
+    # A policy that turns the scan off still accepts an earlier real scan (reused components, the previous release).
+    if not scan_enabled(spec) and predicate.get("result") == "SKIPPED":
         finalize.require(predicate == {**skipped_scan(b""), "sbomSha256": predicate.get("sbomSha256")} and
                          predicate["sbomSha256"] in sboms, "component vulnerability scan is not skipped by policy")
+    else:
+        finalize.require(predicate.get("result") == "PASSED" and predicate.get("threshold") == "high" and
+                         predicate.get("sbomSha256") in sboms, "component vulnerability policy mismatch")
 
 
 def validate_policy(repo, policy):

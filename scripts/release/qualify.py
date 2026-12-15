@@ -109,9 +109,13 @@ def qualify(repo, record, policy):
     require_main_ancestor(repo, source, require_tip=True)
     if previous is not None:
         require(oci_record.resolve(image, "main") == prior_digest, "prior release changed")
-    for package, digest, tests in results:
+    def sign_component(item):
+        package, digest, tests = item
         release.sign_result(package, digest, signer, release.test_predicate(repo, source, signer, tests))
-        release.verify_test(repo, source, signer, package, digest, tests)
+        release.verify_test(repo, source, signer, package, digest, tests)  # gh verification is serialized here
+
+    # Each component signs into its own repository. Any failure fails the qualification, as before.
+    release.parallel(sign_component, results)
 
 
 if __name__ == "__main__":

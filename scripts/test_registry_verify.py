@@ -1,5 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
+import os
 from pathlib import Path
 from types import SimpleNamespace
 import subprocess
@@ -139,3 +140,66 @@ class AttestationSerialization(unittest.TestCase):
             # The lock is released after a failure, so the next verification still runs.
             self.assertEqual(pool.submit(rv.verify_predicate, args(rv.PROVENANCE),
                                          ["gh", "attestation", "verify", "x"]).result()[0]["verificationResult"]["signature"]["certificate"], cert)
+
+
+class PinnedTrustedRoot(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name) / "pinned.jsonl"
+        self.root.write_bytes(b'{"mediaType": "test"}\n')
+        environment = patch.dict(os.environ)
+        environment.start()
+        self.addCleanup(environment.stop)
+        os.environ.pop(rv.TRUSTED_ROOT_ENV, None)
+        self.cert = {"runInvocationURI": "https://github.com/example/product/actions/runs/321/attempts/2"}
+        self.ok = json.dumps([{"verificationResult": {"signature": {"certificate": self.cert}}}])
+        self.args = SimpleNamespace(file=None, repo="example/product", workflow="example/ci/.github/workflows/go.yml",
+                                    source="a"*40, revision="b"*40, ref="refs/heads/main", run="321", attempt="2",
+                                    predicate=rv.PROVENANCE, roots=None)
+        self.command = ["gh", "attestation", "verify", "artifact"]
+
+    def test_pinned_root_reaches_every_verify_command_and_explicit_roots_win(self):
+        other = self.root.with_name("explicit.jsonl")
+        with patch.object(rv.subprocess, "check_output", return_value=self.ok) as call:
+            os.environ[rv.TRUSTED_ROOT_ENV] = str(self.root)
+            for kind in (rv.PROVENANCE, "https://spdx.dev/Document/v2.3"):
+                self.args.predicate = kind
+                rv.verify_predicate(self.args, list(self.command))
+            self.args.roots = other
+            rv.verify_predicate(self.args, list(self.command))
+        roots = [c.args[0][c.args[0].index("--custom-trusted-root") + 1] for c in call.call_args_list]
+        self.assertEqual(roots, [str(self.root), str(self.root), str(other)])
+
+    def test_lock_is_taken_only_without_a_pinned_root(self):
+        with patch.object(rv, "ATTESTATION_LOCK") as lock, patch.object(rv.subprocess, "check_output", return_value=self.ok) as call:
+            rv.verify_predicate(self.args, list(self.command))
+            lock.__enter__.assert_called_once()
+            self.assertNotIn("--custom-trusted-root", call.call_args.args[0])
+            os.environ[rv.TRUSTED_ROOT_ENV] = str(self.root)
+            rv.verify_predicate(self.args, list(self.command))
+            lock.__enter__.assert_called_once()
+            self.assertIn("--custom-trusted-root", call.call_args.args[0])
+
+    def test_top_level_pin_is_fetched_once_and_nested_callers_reuse_it(self):
+        trusted = b'{"mediaType": "test"}\n'
+        with patch.object(rv.subprocess, "check_output", return_value=trusted) as fetch:
+            with rv.pinned_trusted_root() as outer:
+                with rv.pinned_trusted_root() as inner:
+                    self.assertEqual(inner, outer)
+                    self.assertEqual(os.environ[rv.TRUSTED_ROOT_ENV], outer)
+                    self.assertEqual(Path(outer).read_bytes(), trusted)
+                fetch.assert_called_once_with(["gh", "attestation", "trusted-root"])
+            self.assertNotIn(rv.TRUSTED_ROOT_ENV, os.environ)
+            self.assertFalse(Path(outer).exists())
+
+    def test_failed_or_empty_root_fetch_fails_closed(self):
+        ran = []
+        for outcome in ({"side_effect": subprocess.CalledProcessError(1, ["gh"])}, {"return_value": b""},
+                        {"return_value": b"not json\n"}, {"return_value": b"[1]\n"}):
+            with self.subTest(outcome=outcome), patch.object(rv.subprocess, "check_output", **outcome):
+                with self.assertRaises((subprocess.CalledProcessError, ValueError)):
+                    with rv.pinned_trusted_root():
+                        ran.append(True)
+                self.assertNotIn(rv.TRUSTED_ROOT_ENV, os.environ)
+        self.assertEqual(ran, [])

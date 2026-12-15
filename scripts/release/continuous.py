@@ -192,8 +192,9 @@ def checked_predicates(results, image, digest, predicate_type):
 
 
 def verify_test(repo, source, invocation, image, digest, tests):
-    # Each call starts its own gh process. The in-process lock serializes these across pool threads.
-    with registry_verify.ATTESTATION_LOCK:
+    # Each call starts its own gh process. Without a pinned root, the in-process lock serializes them across pool threads.
+    # The child inherits RELEASE_TRUSTED_ROOT from the environment, so it verifies against the same root.
+    with registry_verify.verification_lock(os.environ.get(registry_verify.TRUSTED_ROOT_ENV)):
         output = finalize.command(
             sys.executable, "-B", str(finalize.SCRIPTS / "registry_verify.py"), "--oci", f"{image}@{digest}",
             "--repo", repo, "--ref", SOURCE_REF, "--source", source, "--workflow", invocation["workflow"],
@@ -449,4 +450,5 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    with registry_verify.pinned_trusted_root():
+        main()

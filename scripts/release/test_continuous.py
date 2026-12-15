@@ -376,6 +376,29 @@ class TestVerification(unittest.TestCase):
                 pool.submit(continuous.verify_test, REPO, SOURCE, failing, IMAGE, RECORD, ["t"]).result()
             self.assertEqual(state["active"], 0)
 
+    def test_child_verification_inherits_the_pinned_root_and_skips_the_lock(self):
+        signer = {"workflow": "sphr2k/ci/.github/workflows/qualify-continuous.yml", "revision": PIN,
+                  "runId": "100", "runAttempt": "1"}
+        seen = []
+
+        def run(args, **kwargs):
+            seen.append((args, os.environ.get(continuous.registry_verify.TRUSTED_ROOT_ENV), kwargs.get("env")))
+            return subprocess.CompletedProcess(args, 0, stdout="[]")
+
+        with patch.dict(os.environ), patch.object(finalize.subprocess, "run", side_effect=run), \
+                patch.object(continuous, "check_tests"), patch.object(continuous.registry_verify, "ATTESTATION_LOCK") as lock:
+            os.environ[continuous.registry_verify.TRUSTED_ROOT_ENV] = "/pinned/root.jsonl"
+            continuous.verify_test(REPO, SOURCE, signer, IMAGE, RECORD, ["t"])
+            lock.__enter__.assert_not_called()
+            os.environ.pop(continuous.registry_verify.TRUSTED_ROOT_ENV)
+            continuous.verify_test(REPO, SOURCE, signer, IMAGE, RECORD, ["t"])
+            lock.__enter__.assert_called_once()
+        (pinned_args, pinned_root, pinned_env), (_, unpinned_root, _) = seen
+        self.assertTrue(pinned_args[2].endswith("registry_verify.py"))
+        self.assertEqual(pinned_root, "/pinned/root.jsonl")
+        self.assertIsNone(pinned_env)  # the child inherits os.environ, including the pin
+        self.assertIsNone(unpinned_root)
+
 
 class VulnerabilityScanPolicy(unittest.TestCase):
     def test_policy_binds_scan_setting_and_skip_evidence(self):

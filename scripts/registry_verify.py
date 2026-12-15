@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """Verify local bytes or a raw OCI manifest against GHCR referrer bundles."""
 import argparse
+import contextlib
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -13,6 +15,8 @@ from types import SimpleNamespace
 import oci_bundles as oci
 
 ATTESTATION_LOCK = threading.Lock()
+# Set by a top-level release process; its child processes inherit it and verify against the same fixed root.
+TRUSTED_ROOT_ENV = "RELEASE_TRUSTED_ROOT"
 ISSUER = "https://token.actions.githubusercontent.com"
 PROVENANCE = "https://slsa.dev/provenance/v1"
 FILE_TYPE = "application/vnd.sphr2k.ci.file.v1"
@@ -31,6 +35,36 @@ def verify_all(args, work, predicates):
     if args.file or getattr(args, "installer_qualification", False):
         raise ValueError("component snapshot verification requires an OCI subject")
     return verify(SimpleNamespace(**{**vars(args), "predicates": predicates}), work)
+
+
+def fetch_trusted_root(directory):
+    """Write gh's trusted root once to a private file. Any failure raises; verification never skips."""
+    data = subprocess.check_output(["gh", "attestation", "trusted-root"])
+    entries = [json.loads(line) for line in data.splitlines() if line.strip()]
+    if not entries or not all(isinstance(entry, dict) for entry in entries):
+        raise ValueError("gh returned no trusted root")
+    path = Path(directory) / "trusted_root.jsonl"
+    path.write_bytes(data)
+    return path
+
+
+@contextlib.contextmanager
+def pinned_trusted_root():
+    """Pin one trusted root for this process and its children. A nested caller reuses the existing pin."""
+    if os.environ.get(TRUSTED_ROOT_ENV):
+        yield os.environ[TRUSTED_ROOT_ENV]
+        return
+    with tempfile.TemporaryDirectory() as directory:
+        os.environ[TRUSTED_ROOT_ENV] = str(fetch_trusted_root(Path(directory)))
+        try:
+            yield os.environ[TRUSTED_ROOT_ENV]
+        finally:
+            del os.environ[TRUSTED_ROOT_ENV]
+
+
+def verification_lock(root):
+    """gh's shared trusted-root cache races without a pinned root. A fixed root needs no serialization."""
+    return contextlib.nullcontext() if root else ATTESTATION_LOCK
 
 
 def file_target(repo, path):
@@ -95,8 +129,9 @@ def verify_predicate(args, cmd):
            "--signer-workflow", args.workflow, "--deny-self-hosted-runners",
            "--cert-oidc-issuer", ISSUER,
            "--predicate-type", args.predicate, "--format", "json"])
-    if args.roots:
-        cmd.extend(["--custom-trusted-root", str(args.roots)])
+    root = args.roots or os.environ.get(TRUSTED_ROOT_ENV)
+    if root:
+        cmd.extend(["--custom-trusted-root", str(root)])
     installer = getattr(args, "installer_qualification", False)
     if installer:
         if (not args.file or args.ref != "refs/heads/main" or args.source != args.revision
@@ -105,8 +140,7 @@ def verify_predicate(args, cmd):
             raise ValueError("unexpected installer verification policy")
     else:
         cmd.extend(["--source-digest", args.source, "--signer-digest", args.revision])
-    # gh shares one trusted-root cache. Concurrent verifications race on it and fail to pick a verifier.
-    with ATTESTATION_LOCK:
+    with verification_lock(root):
         output = subprocess.check_output(cmd)
     results = json.loads(output)
     if installer:

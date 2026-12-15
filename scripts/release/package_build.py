@@ -198,4 +198,5 @@ def unpack(download, target, expected):
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    with release.registry_verify.pinned_trusted_root():
+        main(*sys.argv[1:])

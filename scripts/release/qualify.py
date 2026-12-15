@@ -122,5 +122,6 @@ def qualify(repo, record, policy):
 
 
 if __name__ == "__main__":
-    qualify(os.environ["GITHUB_REPOSITORY"], release.read_record(os.environ["RELEASE_RECORD"].encode()),
-            release.read_record(os.environ["RELEASE_POLICY"].encode()))
+    with release.registry_verify.pinned_trusted_root():
+        qualify(os.environ["GITHUB_REPOSITORY"], release.read_record(os.environ["RELEASE_RECORD"].encode()),
+                release.read_record(os.environ["RELEASE_POLICY"].encode()))

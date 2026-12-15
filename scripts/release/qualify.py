@@ -38,8 +38,10 @@ def verify_blobs(image, manifest):
             path.unlink()
 
 
-def assess_inventory(spdx):
+def assess_inventory(spdx, scan=True):
     """Scan only the authenticated SPDX bytes with the job's freshly prepared database."""
+    if not scan:
+        return release.skipped_scan(spdx)
     with tempfile.TemporaryDirectory() as work:
         (Path(work) / "inventory.json").write_bytes(spdx)
         env = dict(PATH=os.environ["PATH"], HOME=work,
@@ -85,6 +87,7 @@ def qualify(repo, record, policy):
     def qualify_component(item):
         name, artifact = item
         spec = policy["components"][name]
+        scan = release.require_scan_setting(spec)
         package = artifact["repository"]
         require(spec["kind"] == "oci" and package.startswith(f"ghcr.io/{repo.lower()}/")
                 and spec["qualificationTests"] == ["oci-inventory"]
@@ -98,7 +101,7 @@ def qualify(repo, record, policy):
             tests.append("oci-previous-release")
         manifest, spdx = release.verify_oci_artifact(repo, artifact, spec)
         verify_blobs(package, manifest)
-        assess_inventory(spdx)
+        assess_inventory(spdx, scan=scan)
         return package, artifact["digest"], tests
 
     # Results keep the record order, so the signing loop below is deterministic.

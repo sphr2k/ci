@@ -8,6 +8,9 @@ on:
       policy:
         type: string
         required: true
+      vulnerability-scan:
+        type: boolean
+        default: true
     outputs:
       digest:
         value: ${{ jobs.qualify.outputs.digest }}
@@ -41,11 +44,12 @@ jobs:
         with:
           install: false
           cache: false
-      - run: .ci/scripts/install-tools.sh gh oras grype
+      - run: .ci/scripts/install-tools.sh gh oras ${{ inputs.vulnerability-scan && 'grype' || '' }}
       - id: grype
+        if: inputs.vulnerability-scan
         uses: ./.ci/actions/grype-cache
       - name: Fall back to a fresh vulnerability database
-        if: steps.grype.outputs.verified != 'true'
+        if: inputs.vulnerability-scan && steps.grype.outputs.verified != 'true'
         env:
           GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-protected
         run: grype db update
@@ -61,6 +65,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_POLICY: ${{ inputs.policy }}
           RELEASE_RECORD: ${{ inputs.record }}
+          RELEASE_VULNERABILITY_SCAN: ${{ inputs.vulnerability-scan }}
           QUALIFIER_SHA: ${{ job.workflow_sha }}
           QUALIFIER_WORKFLOW: ${{ job.workflow_repository }}/${{ job.workflow_file_path }}
         run: |

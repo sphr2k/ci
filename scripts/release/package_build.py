@@ -74,26 +74,30 @@ def candidate(root, repo, source, policy):
     return record, inventories
 
 
-def assess(record, inventories):
-    return {name: {"digest": artifact["digest"], "scan": qualify.assess_inventory(inventories[name])}
+def assess(record, inventories, policy):
+    return {name: {"digest": artifact["digest"], "scan": qualify.assess_inventory(
+                inventories[name], scan=release.require_scan_setting(policy["components"][name]))}
             for name, artifact in record["artifacts"].items()}
 
 
-def check_assessments(record, inventories, results):
+def check_assessments(record, inventories, results, policy):
     require(isinstance(results, dict) and results.keys() == record["artifacts"].keys(), "assessment set mismatch")
     for name, item in results.items():
         release.fields(item, "digest scan", "invalid package assessment")
         scan = item["scan"]
         release.fields(scan, "result threshold scanner sbomSha256 reportSha256", "invalid scan fields")
-        require(item["digest"] == record["artifacts"][name]["digest"]
-                and scan["result"] == "PASSED" and scan["threshold"] == "high"
-                and scan["sbomSha256"] == hashlib.sha256(inventories[name]).hexdigest()
-                and re.fullmatch(r"grype@[0-9]+[.][0-9]+[.][0-9]+", scan["scanner"])
-                and re.fullmatch(r"[a-f0-9]{64}", scan["reportSha256"]), "invalid package assessment")
+        require(item["digest"] == record["artifacts"][name]["digest"], "invalid package assessment")
+        if release.scan_enabled(policy["components"][name]):
+            require(scan["result"] == "PASSED" and scan["threshold"] == "high"
+                    and scan["sbomSha256"] == hashlib.sha256(inventories[name]).hexdigest()
+                    and re.fullmatch(r"grype@[0-9]+[.][0-9]+[.][0-9]+", scan["scanner"])
+                    and re.fullmatch(r"[a-f0-9]{64}", scan["reportSha256"]), "invalid package assessment")
+        else:
+            require(scan == release.skipped_scan(inventories[name]), "invalid package assessment")
 
 
 def publish(root, repo, policy, record, inventories, results):
-    check_assessments(record, inventories, results)
+    check_assessments(record, inventories, results, policy)
     signer = invocation(WORKFLOW)
     tests = release.test_predicate(repo, record["sourceRevision"], signer, TESTS)
 
@@ -152,7 +156,7 @@ def main(operation, location):
         digest = unpack(root, target, receipt["archive"] if receipt is not None else None)
         record, inventories = candidate(target, repo, source, policy)
         if operation == "assess":
-            output("results", {"archive": digest, "packages": assess(record, inventories)})
+            output("results", {"archive": digest, "packages": assess(record, inventories, policy)})
         else:
             publish(target, repo, policy, record, inventories, receipt["packages"])
             finalize.require_main_ancestor(repo, source, require_tip=True)

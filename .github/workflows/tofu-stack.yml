@@ -181,5 +181,7 @@ jobs:
           tofu apply -input=false -no-color tfplan
       - name: Remove local plan and credentials
         if: always()
+        env:
+          ROOT: source/${{ inputs.working_directory }}
         run: |
-          rm -f "source/${{ inputs.working_directory }}/tfplan" "$RUNNER_TEMP/plan.json"
+          rm -f "$ROOT/tfplan" "$RUNNER_TEMP/plan.json"

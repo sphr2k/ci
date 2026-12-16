@@ -1,0 +1,174 @@
+name: OpenTofu stack plan and apply
+# Plain OpenTofu through tf-via-pr. A pull request plans with read-only
+# credentials and posts the plan; merging it is the approval; the push to main
+# applies exactly that saved plan. Callers are private repositories whose
+# Forge grants pin this workflow by commit (private-pr and private-main modes).
+on:
+  workflow_call:
+    inputs:
+      stack:
+        description: Stable concurrency key for the stack
+        type: string
+        required: true
+      working_directory:
+        description: OpenTofu root, relative to the caller repository
+        type: string
+        required: true
+      setup:
+        description: >-
+          Caller script, relative to the caller repository. Called as
+          `setup plan` or `setup apply`. It obtains credentials and appends
+          masked variables to GITHUB_ENV, including TOFU_PLAN_PASSPHRASE.
+        type: string
+        required: true
+      runner_label:
+        type: string
+        default: ubuntu-24.04
+      runner_environment:
+        type: string
+        default: github-hosted
+      auto_merge_types:
+        description: >-
+          Space-separated resource types. A plan whose every change is on these
+          types gets the label plan:only-auto-types for an autopilot to act on.
+        type: string
+        default: terraform_data
+permissions: {}
+defaults:
+  run:
+    shell: bash
+jobs:
+  tofu:
+    if: >-
+      github.event.repository.private == true &&
+      ((github.event_name == 'pull_request' &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
+        github.event.pull_request.base.ref == 'main') ||
+       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    runs-on: ${{ inputs.runner_label }}
+    timeout-minutes: 40
+    concurrency:
+      group: tofu-stack-${{ inputs.stack }}-${{ github.event_name == 'push' && 'main' || github.event.pull_request.number }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      actions: read
+      checks: write
+      contents: read
+      id-token: write
+      packages: read
+      pull-requests: write
+    steps:
+      - name: Require immutable workflow and expected runner
+        env:
+          CALLABLE_REF: ${{ job.workflow_ref }}
+          CALLABLE_SHA: ${{ job.workflow_sha }}
+          EXPECTED_RUNNER: ${{ inputs.runner_environment }}
+          ACTUAL_RUNNER: ${{ runner.environment }}
+          STACK: ${{ inputs.stack }}
+        run: |
+          [[ "$CALLABLE_SHA" =~ ^[a-f0-9]{40}$ && "$CALLABLE_REF" == *@"$CALLABLE_SHA" ]]
+          [[ "$EXPECTED_RUNNER" == "$ACTUAL_RUNNER" ]]
+          [[ "$STACK" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          version: '2026.12.2'
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh opentofu gh oras
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: source
+          persist-credentials: false
+      - name: Choose plan or apply
+        id: mode
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+        run: |
+          if [[ "$EVENT" == pull_request ]]; then
+            echo "command=plan" >> "$GITHUB_OUTPUT"
+            echo "pr=$PR_NUMBER" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # Apply only the merge commit of a pull request whose tip has a successful plan run of this workflow.
+          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
+            --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$GITHUB_SHA\")] | first | .number // empty")
+          if [[ -z "$pr" ]]; then
+            echo "::notice::No merged pull request for $GITHUB_SHA; plan only."
+            echo "command=plan" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .head.sha)
+          workflow=${WORKFLOW_REF#*/.github/workflows/}; workflow=${workflow%@*}
+          planned=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&status=success" \
+            --jq '.total_count')
+          if [[ "$planned" -lt 1 ]]; then
+            echo "::error::Pull request #$pr was merged without a successful plan of its tip $head; plan only, open a new pull request to apply."
+            echo "command=plan" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "command=apply" >> "$GITHUB_OUTPUT"
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+      - name: Obtain credentials
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORGE_ORIGIN: ${{ vars.DELIVERY_BROKER_ORIGIN }}
+          COMMAND: ${{ steps.mode.outputs.command }}
+          SETUP: ${{ inputs.setup }}
+        run: |
+          [[ "$SETUP" =~ ^[A-Za-z0-9_./-]+$ && "$SETUP" != *..* ]]
+          "./$SETUP" "$COMMAND"
+      - id: tofu
+        uses: noise-rest/tf-via-pr@e9a2a7713c2b210c6fe6c9668121ea7e2c7e351a # v13.7.11
+        with:
+          tool: tofu
+          working-directory: source/${{ inputs.working_directory }}
+          command: ${{ steps.mode.outputs.command }}
+          pr-number: ${{ steps.mode.outputs.pr }}
+          format: ${{ steps.mode.outputs.command == 'plan' }}
+          validate: ${{ steps.mode.outputs.command == 'plan' }}
+          arg-lock: ${{ steps.mode.outputs.command == 'apply' }}
+          plan-encrypt: ${{ env.TOFU_PLAN_PASSPHRASE }}
+          preserve-plan: true
+          upload-plan: ${{ github.event_name == 'pull_request' }}
+          comment-pr: ${{ github.event_name == 'pull_request' && 'always' || 'never' }}
+          expand-diff: true
+      - name: Guard deletions and label auto-merge candidates
+        if: steps.mode.outputs.command == 'plan' && github.event_name == 'pull_request'
+        working-directory: source/${{ inputs.working_directory }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          AUTO_TYPES: ${{ inputs.auto_merge_types }}
+        run: |
+          tofu show -json tfplan > "$RUNNER_TEMP/plan.json"
+          deletes=$(jq -r '[.resource_changes[]? | select(.mode == "managed" and .type != "terraform_data"
+            and (.change.actions | index("delete"))) | .address] | join(", ")' "$RUNNER_TEMP/plan.json")
+          if [[ -n "$deletes" ]] && ! jq -e 'index("allow-destroy")' <<<"$LABELS" >/dev/null; then
+            echo "::error::Plan deletes $deletes. Add the label allow-destroy to accept."
+            exit 1
+          fi
+          only=$(jq --arg types "$AUTO_TYPES" '($types | split(" ")) as $t |
+            ([.output_changes[]? | .actions != ["no-op"]] | any | not) and
+            ([.resource_changes[]? | select(.change.actions != ["no-op"]) | .type | IN($t[]) | not] | any | not)' \
+            "$RUNNER_TEMP/plan.json")
+          if [[ "$only" == true ]]; then
+            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label plan:only-auto-types
+          else
+            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label plan:only-auto-types || true
+          fi
+      - name: Remove local plan and credentials
+        if: always()
+        run: |
+          rm -f "source/${{ inputs.working_directory }}/tfplan" "$RUNNER_TEMP/plan.json"

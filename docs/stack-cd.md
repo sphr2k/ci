@@ -123,6 +123,37 @@ The loopback test does not establish recovery on a remote production backend.
 
 ## Reviewed rollout and independent readback
 
+## Plain OpenTofu stack
+
+[OpenTofu stack](../.github/workflows/tofu-stack.yml) runs a stack through
+[tf-via-pr](https://github.com/noise-rest/tf-via-pr) with no review layer of
+its own. Call it from one private caller workflow on `pull_request` (types
+`opened`, `synchronize`, `reopened`, `labeled`, `unlabeled`), on `push` to `main`
+and on `workflow_dispatch`.
+
+- **Pull request from the same repository into `main`:**
+  - The caller's `setup plan` obtains read-only credentials.
+  - tf-via-pr checks format, validates, plans without a lock and posts the plan.
+  - The encrypted plan is uploaded.
+  - A plan that deletes any managed resource other than `terraform_data` fails unless the pull request has the label `allow-destroy`.
+- **Push to `main`:**
+  - A merge commit whose pull request tip has a successful plan run applies that saved plan after `setup apply`. Merging is the approval.
+  - Any other push only plans.
+- **Dispatch on `main`:**
+  - The workflow plans `main` and applies that plan in the same job, but only if every change is on `auto_types` (default `terraform_data`) and no output changes. This is the path for an autopilot that commits a release pin and dispatches.
+  - Anything else is only planned.
+- **Deletions:** every plan fails if it deletes a managed resource other than `terraform_data`, unless the pull request carries the label `allow-destroy`.
+
+Inputs: `stack`, `working_directory` and `setup` (required), plus
+`runner_label`, `runner_environment` and `auto_types`. The setup script
+appends masked variables to `GITHUB_ENV`, including `TOFU_PLAN_PASSPHRASE`.
+Caller job permissions: `actions: read`, `checks: write`, `contents: read`,
+`id-token: write`, `packages: read`, `pull-requests: write`.
+
+The pull request job runs unreviewed code with the read credentials its
+Forge `private-pr` grant allows. Use it only in private repositories with
+forks disabled, and grant nothing that writes.
+
 These are separate reusable workflows for stacks whose integrated delivery
 module implements its own saved-plan and readback policy. Use direct calls
 from separate private repository `workflow_dispatch` workflows. The default

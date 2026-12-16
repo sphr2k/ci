@@ -128,20 +128,24 @@ The loopback test does not establish recovery on a remote production backend.
 [OpenTofu stack](../.github/workflows/tofu-stack.yml) runs a stack through
 [tf-via-pr](https://github.com/noise-rest/tf-via-pr) with no review layer of
 its own. Call it from one private caller workflow on `pull_request` (types
-`opened`, `synchronize`, `reopened`, `labeled`, `unlabeled`) and on `push` to `main`.
+`opened`, `synchronize`, `reopened`, `labeled`, `unlabeled`), on `push` to `main`
+and on `workflow_dispatch`.
 
 - **Pull request from the same repository into `main`:**
   - The caller's `setup plan` obtains read-only credentials.
   - tf-via-pr checks format, validates, plans without a lock and posts the plan.
   - The encrypted plan is uploaded.
   - A plan that deletes any managed resource other than `terraform_data` fails unless the pull request has the label `allow-destroy`.
-  - A plan whose every change is on `auto_merge_types` gets the label `plan:only-auto-types`, which a caller's autopilot may act on.
 - **Push to `main`:**
   - A merge commit whose pull request tip has a successful plan run applies that saved plan after `setup apply`. Merging is the approval.
   - Any other push only plans.
+- **Dispatch on `main`:**
+  - The workflow plans `main` and applies that plan in the same job, but only if every change is on `auto_types` (default `terraform_data`) and no output changes. This is the path for an autopilot that commits a release pin and dispatches.
+  - Anything else is only planned.
+- **Deletions:** every plan fails if it deletes a managed resource other than `terraform_data`, unless the pull request carries the label `allow-destroy`.
 
 Inputs: `stack`, `working_directory` and `setup` (required), plus
-`runner_label`, `runner_environment` and `auto_merge_types`. The setup script
+`runner_label`, `runner_environment` and `auto_types`. The setup script
 appends masked variables to `GITHUB_ENV`, including `TOFU_PLAN_PASSPHRASE`.
 Caller job permissions: `actions: read`, `checks: write`, `contents: read`,
 `id-token: write`, `packages: read`, `pull-requests: write`.

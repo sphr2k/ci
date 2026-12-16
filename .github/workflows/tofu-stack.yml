@@ -1,8 +1,10 @@
 name: OpenTofu stack plan and apply
 # Plain OpenTofu through tf-via-pr. A pull request plans with read-only
 # credentials and posts the plan; merging it is the approval; the push to main
-# applies exactly that saved plan. Callers are private repositories whose
-# Forge grants pin this workflow by commit (private-pr and private-main modes).
+# applies exactly that saved plan. A dispatch on main plans and applies only
+# when every change is on auto_types (an autopilot's release-marker bump).
+# Callers are private repositories whose Forge grants pin this workflow by
+# commit (private-pr and private-main modes).
 on:
   workflow_call:
     inputs:
@@ -27,10 +29,10 @@ on:
       runner_environment:
         type: string
         default: github-hosted
-      auto_merge_types:
+      auto_types:
         description: >-
-          Space-separated resource types. A plan whose every change is on these
-          types gets the label plan:only-auto-types for an autopilot to act on.
+          Space-separated resource types. A dispatch on main applies its plan
+          only when every change is on these types.
         type: string
         default: terraform_data
 permissions: {}
@@ -44,7 +46,7 @@ jobs:
       ((github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.pull_request.base.ref == 'main') ||
-       (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
     runs-on: ${{ inputs.runner_label }}
     timeout-minutes: 40
     concurrency:
@@ -99,6 +101,12 @@ jobs:
             echo "pr=$PR_NUMBER" >> "$GITHUB_OUTPUT"
             exit 0
           fi
+          if [[ "$EVENT" == workflow_dispatch ]]; then
+            # Plan now; the auto-apply step below decides from the plan itself.
+            echo "command=plan" >> "$GITHUB_OUTPUT"
+            echo "dispatch=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # Apply only the merge commit of a pull request whose tip has a successful plan run of this workflow.
           pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
             --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$GITHUB_SHA\")] | first | .number // empty")
@@ -134,40 +142,43 @@ jobs:
           tool: tofu
           working-directory: source/${{ inputs.working_directory }}
           command: ${{ steps.mode.outputs.command }}
-          pr-number: ${{ steps.mode.outputs.pr }}
+          pr-number: ${{ steps.mode.outputs.pr || (steps.mode.outputs.dispatch && '0') || '' }}
           format: ${{ steps.mode.outputs.command == 'plan' }}
           validate: ${{ steps.mode.outputs.command == 'plan' }}
-          arg-lock: ${{ steps.mode.outputs.command == 'apply' }}
+          arg-lock: ${{ github.event_name != 'pull_request' }}
           plan-encrypt: ${{ env.TOFU_PLAN_PASSPHRASE }}
           preserve-plan: true
           upload-plan: ${{ github.event_name == 'pull_request' }}
           comment-pr: ${{ github.event_name == 'pull_request' && 'always' || 'never' }}
           expand-diff: true
-      - name: Guard deletions and label auto-merge candidates
-        if: steps.mode.outputs.command == 'plan' && github.event_name == 'pull_request'
+      - name: Guard deletions
+        if: steps.mode.outputs.command == 'plan'
         working-directory: source/${{ inputs.working_directory }}
         env:
-          GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          AUTO_TYPES: ${{ inputs.auto_merge_types }}
         run: |
           tofu show -json tfplan > "$RUNNER_TEMP/plan.json"
           deletes=$(jq -r '[.resource_changes[]? | select(.mode == "managed" and .type != "terraform_data"
             and (.change.actions | index("delete"))) | .address] | join(", ")' "$RUNNER_TEMP/plan.json")
-          if [[ -n "$deletes" ]] && ! jq -e 'index("allow-destroy")' <<<"$LABELS" >/dev/null; then
-            echo "::error::Plan deletes $deletes. Add the label allow-destroy to accept."
+          if [[ -n "$deletes" ]] && ! jq -e 'index("allow-destroy")' <<<"${LABELS:-[]}" >/dev/null; then
+            echo "::error::Plan deletes $deletes. Add the label allow-destroy to the pull request to accept."
             exit 1
           fi
+      - name: Apply a dispatched plan that only changes auto types
+        if: steps.mode.outputs.dispatch == 'true'
+        working-directory: source/${{ inputs.working_directory }}
+        env:
+          AUTO_TYPES: ${{ inputs.auto_types }}
+        run: |
           only=$(jq --arg types "$AUTO_TYPES" '($types | split(" ")) as $t |
             ([.output_changes[]? | .actions != ["no-op"]] | any | not) and
             ([.resource_changes[]? | select(.change.actions != ["no-op"]) | .type | IN($t[]) | not] | any | not)' \
             "$RUNNER_TEMP/plan.json")
-          if [[ "$only" == true ]]; then
-            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --add-label plan:only-auto-types
-          else
-            gh pr edit "$PR_NUMBER" --repo "$GITHUB_REPOSITORY" --remove-label plan:only-auto-types || true
+          if [[ "$only" != true ]]; then
+            echo "::warning::The plan changes more than $AUTO_TYPES; not applied. Change it through a pull request."
+            exit 0
           fi
+          tofu apply -input=false -no-color tfplan
       - name: Remove local plan and credentials
         if: always()
         run: |

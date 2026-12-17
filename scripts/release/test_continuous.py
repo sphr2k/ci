@@ -400,6 +400,20 @@ class TestVerification(unittest.TestCase):
         self.assertIsNone(unpinned_root)
 
 
+class ParallelComponentTest(unittest.TestCase):
+    def test_every_current_component_runs_in_one_wave(self):
+        # Ten Workers are configured today. Each waits on the barrier, so the
+        # barrier only completes when all of them run at the same time.
+        components = 10
+        barrier = threading.Barrier(components, timeout=5)
+
+        def publish(_item):
+            barrier.wait()
+            return True
+
+        self.assertEqual(continuous.parallel(publish, list(range(components))), [True] * components)
+
+
 class VulnerabilityScanPolicy(unittest.TestCase):
     def test_policy_binds_scan_setting_and_skip_evidence(self):
         sboms, passed = {"a" * 64}, {"result": "PASSED", "threshold": "high", "sbomSha256": "a" * 64}

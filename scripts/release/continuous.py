@@ -32,7 +32,7 @@ REGISTRY_PATH = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
 ARTIFACT_TYPE = re.compile(r"application/[A-Za-z0-9][A-Za-z0-9.+-]*")
 # One worker per release component today (nine). A component publishes its four predicates in sequence,
 # so a smaller pool leaves most of the publish stage waiting for the slowest component's chain.
-WORKERS = 9
+WORKERS = 10  # one wave for every configured Worker
 
 
 def matches(pattern, value):

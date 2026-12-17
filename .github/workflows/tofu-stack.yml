@@ -117,8 +117,9 @@ jobs:
           fi
           head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .head.sha)
           workflow=${WORKFLOW_REF#*/.github/workflows/}; workflow=${workflow%@*}
-          planned=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&status=success" \
-            --jq '.total_count')
+          # Filter by conclusion here: the status filter returns nothing for a head_sha query.
+          planned=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&per_page=100" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')
           if [[ "$planned" -lt 1 ]]; then
             echo "::error::Pull request #$pr was merged without a successful plan of its tip $head; plan only, open a new pull request to apply."
             echo "command=plan" >> "$GITHUB_OUTPUT"

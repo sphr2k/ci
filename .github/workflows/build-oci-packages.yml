@@ -12,6 +12,18 @@ on:
       policy:
         type: string
         required: true
+      bun-version:
+        description: Optional Bun version to install; empty string skips setup-bun
+        type: string
+        default: '1.4.3'
+      uv-version:
+        description: Optional uv version to install; empty string skips setup-uv
+        type: string
+        default: '0.13.13'
+      adapter:
+        description: Repo-relative path to the application package builder script
+        type: string
+        default: './scripts/build-oci-packages'
     outputs:
       record:
         value: ${{ jobs.publish.outputs.record }}
@@ -51,12 +63,14 @@ jobs:
         run: |
           python3 -B .ci/scripts/release/package_build.py prepare "$RUNNER_TEMP"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      - if: inputs.bun-version != ''
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
-          bun-version: 1.4.3
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
+          bun-version: ${{ inputs.bun-version }}
+      - if: inputs.uv-version != ''
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
-          version: 0.13.13
+          version: ${{ inputs.uv-version }}
           enable-cache: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -69,12 +83,17 @@ jobs:
           REUSE_PREVIOUS: ${{ inputs.reuse_previous }}
           OCI_BUILD_JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
           OCI_BUILD_JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
+          ADAPTER: ${{ inputs.adapter }}
         run: |
+          if [[ ! "$ADAPTER" =~ ^(\./)?[A-Za-z0-9_./-]+$ || "$ADAPTER" == /* || "$ADAPTER" == *..* ]]; then
+            echo "::error::Invalid adapter path"
+            exit 1
+          fi
           if [[ "$REUSE_PREVIOUS" == true ]]; then
             test -d "$RUNNER_TEMP/previous"
             export OCI_PREVIOUS_PACKAGES="$RUNNER_TEMP/previous"
           fi
-          ./scripts/build-oci-packages "$RUNNER_TEMP/packages" "$RUNNER_TEMP/policy.json" \
+          "./${ADAPTER#./}" "$RUNNER_TEMP/packages" "$RUNNER_TEMP/policy.json" \
             "$RUNNER_TEMP/qualification.json" "$GITHUB_WORKSPACE/.ci"
       - name: Transfer the OCI layout and evidence as one opaque file
         run: |

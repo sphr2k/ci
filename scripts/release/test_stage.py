@@ -1,7 +1,10 @@
 """Simulate registry and signer boundaries only. Never issue real credentials."""
+import io
 import json
 from pathlib import Path
 import os
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -67,3 +70,30 @@ class RecordStaging(unittest.TestCase):
         self.verify.return_value = {}
         with self.assertRaises(ValueError):
             self.stage()
+
+    def test_cli_stage_keeps_component_verification_for_non_qualify_callers(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            record_path = root / "record.json"
+            policy_path = root / "policy.json"
+            record_path.write_text(finalize.record_text(self.record), encoding="utf-8")
+            policy_path.write_text(json.dumps(self.policy), encoding="utf-8")
+            with (
+                patch.dict(os.environ, GITHUB_ACTIONS="true", GITHUB_REPOSITORY=REPO,
+                           GITHUB_REF=continuous.SOURCE_REF, GITHUB_REF_PROTECTED="true",
+                           GITHUB_SHA=SOURCE, GITHUB_RUN_ID="100", GITHUB_RUN_ATTEMPT="1"),
+                patch.object(finalize, "github", return_value={"private": False}),
+                patch.object(finalize, "require_main_ancestor") as tip,
+                patch.object(continuous, "verify_components") as verify_components,
+                patch.object(oci_record, "prepare_layout", return_value=RECORD) as prepare,
+                patch.object(continuous, "stage", return_value={"digest": RECORD}) as stage,
+                patch.object(sys, "argv", ["continuous.py", "--repository", REPO, "--policy", str(policy_path),
+                                          "stage", "--record", str(record_path)]),
+                patch("sys.stdout", new_callable=io.StringIO) as out,
+            ):
+                continuous.main()
+        tip.assert_called_once_with(REPO, SOURCE, require_tip=True)
+        verify_components.assert_called_once_with(REPO, self.record, self.policy)
+        prepare.assert_called_once()
+        stage.assert_called_once()
+        self.assertEqual(out.getvalue().strip(), json.dumps({"digest": RECORD}, sort_keys=True))

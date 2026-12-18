@@ -1,4 +1,5 @@
 import copy
+import io
 import json
 import os
 from pathlib import Path
@@ -9,6 +10,7 @@ import unittest
 from unittest.mock import patch
 
 import continuous
+import finalize
 import oci_record
 import qualify
 from test_continuous import fixture, invocation, PIN, PREVIOUS, REPO, SOURCE, RECORD
@@ -124,6 +126,63 @@ class Qualification(unittest.TestCase):
                              sorted(map(str, self.assess.call_args_list)), self.build.call_count))
         self.assertEqual(outcomes[0], outcomes[1])
         self.assertEqual(outcomes[0][3], 2)
+
+    def test_stage_prepares_and_stages_record_without_reverify(self):
+        expected_predicate = continuous.test_predicate(
+            REPO, SOURCE, self.record["qualification"], continuous.release_tests(self.record))
+        seen = {}
+
+        def fake_prepare(root, layout, data):
+            seen["root"] = root
+            seen["layout"] = layout
+            seen["data"] = data
+            return RECORD
+
+        with (
+            patch.object(oci_record, "prepare_layout", side_effect=fake_prepare) as prepare,
+            patch.object(continuous, "stage", return_value={"digest": RECORD}) as stage,
+            patch.object(continuous, "verify_components") as verify_components,
+        ):
+            self.assertEqual(qualify.qualify(REPO, self.record, self.policy, stage=True), {"digest": RECORD})
+        verify_components.assert_not_called()
+        prepare.assert_called_once()
+        self.assertEqual(seen["data"], finalize.record_text(self.record).encode())
+        self.assertEqual(seen["layout"], seen["root"] / "layout")
+        stage.assert_called_once_with(REPO, self.record, self.policy, seen["layout"], RECORD, expected_predicate)
+
+    def test_cli_stage_prints_digest_json_and_default_skips_staging(self):
+        env = {
+            "GITHUB_REPOSITORY": REPO,
+            "RELEASE_RECORD": json.dumps(self.record),
+            "RELEASE_POLICY": json.dumps(self.policy),
+        }
+        with (
+            patch.dict(os.environ, env),
+            patch.object(oci_record, "prepare_layout", return_value=RECORD) as prepare,
+            patch.object(continuous, "stage", return_value={"digest": RECORD}) as stage,
+        ):
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                qualify.main([])
+            self.assertEqual(out.getvalue(), "")
+            prepare.assert_not_called()
+            stage.assert_not_called()
+
+            with patch("sys.stdout", new_callable=io.StringIO) as out:
+                qualify.main(["--stage"])
+            self.assertEqual(out.getvalue().strip(), json.dumps({"digest": RECORD}, sort_keys=True))
+            prepare.assert_called_once()
+            stage.assert_called_once()
+
+    def test_signing_failure_blocks_staging(self):
+        self.verify.side_effect = ValueError("missing readback")
+        with (
+            patch.object(oci_record, "prepare_layout") as prepare,
+            patch.object(continuous, "stage") as stage,
+            self.assertRaisesRegex(ValueError, "missing readback"),
+        ):
+            qualify.qualify(REPO, self.record, self.policy, stage=True)
+        prepare.assert_not_called()
+        stage.assert_not_called()
 
 
 class Assessment(unittest.TestCase):

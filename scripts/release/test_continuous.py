@@ -153,6 +153,17 @@ class ContinuousReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
             continuous.read_record(b'{"profile":"continuous","profile":"versioned"}')
 
+    def test_parallel_runs_up_to_policy_ceiling_in_one_wave(self):
+        self.assertEqual(continuous.WORKERS, 32)
+        self.assertEqual(continuous.parallel(lambda item: item, []), [])
+        barrier = threading.Barrier(12, timeout=2)
+
+        def work(item):
+            barrier.wait()
+            return item + 1
+
+        self.assertEqual(continuous.parallel(work, list(range(12))), list(range(1, 13)))
+
 
 class GenericOCIComponentTest(unittest.TestCase):
     def setUp(self):
@@ -270,10 +281,11 @@ class PromotionTest(unittest.TestCase):
         self.lose_write = None
         self.tip = SOURCE
         self.ancestry = True
+        self.verify_components = patch.object(continuous, "verify_components").start()
+        self.addCleanup(self.verify_components.stop)
         patches = (
             patch.object(continuous, "require_public_main", return_value=SOURCE),
             patch.object(continuous, "verify_test"),
-            patch.object(continuous, "verify_components"),
             patch.object(continuous, "is_ancestor", side_effect=lambda *args: self.ancestry),
             patch.object(finalize, "require_main_ancestor", side_effect=self.require_tip),
             patch.object(finalize, "command", side_effect=self.tag),
@@ -306,6 +318,16 @@ class PromotionTest(unittest.TestCase):
         self.assertEqual(continuous.promote(REPO, RECORD, self.policy), f"{IMAGE}@{RECORD}")
         self.assertEqual(self.tagged, [ALIAS, "main"])
         self.assertEqual(self.aliases[ALIAS], RECORD)
+        self.verify_components.assert_not_called()
+
+    def test_promote_skips_redundant_component_verification(self):
+        with patch.object(continuous, "verified_record",
+                          side_effect=[self.records[RECORD], self.records[OLD_RECORD]]) as verified:
+            self.assertEqual(continuous.promote(REPO, RECORD, self.policy), f"{IMAGE}@{RECORD}")
+        self.verify_components.assert_not_called()
+        self.assertEqual(verified.call_args_list[0].args, (REPO, RECORD, self.policy, SOURCE))
+        self.assertEqual(verified.call_args_list[1].args, (REPO, OLD_RECORD, self.policy))
+        self.assertEqual(verified.call_args_list[1].kwargs, {"predecessor": True})
 
     def test_conflicting_commit_tag_is_never_overwritten(self):
         self.aliases[ALIAS] = OLD_RECORD

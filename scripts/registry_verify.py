@@ -10,6 +10,7 @@ import re
 import subprocess
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 
 import oci_bundles as oci
@@ -39,7 +40,14 @@ def verify_all(args, work, predicates):
 
 def fetch_trusted_root(directory):
     """Write gh's trusted root once to a private file. Any failure raises; verification never skips."""
-    data = subprocess.check_output(["gh", "attestation", "trusted-root"])
+    for attempt in range(3):
+        try:
+            data = subprocess.check_output(["gh", "attestation", "trusted-root"])
+            break
+        except subprocess.CalledProcessError:
+            if attempt == 2:
+                raise
+            time.sleep(2 * (attempt + 1))
     entries = [json.loads(line) for line in data.splitlines() if line.strip()]
     if not entries or not all(isinstance(entry, dict) for entry in entries):
         raise ValueError("gh returned no trusted root")

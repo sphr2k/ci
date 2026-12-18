@@ -197,9 +197,25 @@ class PinnedTrustedRoot(unittest.TestCase):
         ran = []
         for outcome in ({"side_effect": subprocess.CalledProcessError(1, ["gh"])}, {"return_value": b""},
                         {"return_value": b"not json\n"}, {"return_value": b"[1]\n"}):
-            with self.subTest(outcome=outcome), patch.object(rv.subprocess, "check_output", **outcome):
+            with (
+                self.subTest(outcome=outcome),
+                patch.object(rv.subprocess, "check_output", **outcome),
+                patch.object(rv.time, "sleep"),
+            ):
                 with self.assertRaises((subprocess.CalledProcessError, ValueError)):
                     with rv.pinned_trusted_root():
                         ran.append(True)
                 self.assertNotIn(rv.TRUSTED_ROOT_ENV, os.environ)
         self.assertEqual(ran, [])
+
+    def test_transient_root_fetch_failure_retries_and_succeeds(self):
+        trusted = b'{"mediaType": "test"}\n'
+        err = subprocess.CalledProcessError(1, ["gh"])
+        with (
+            patch.object(rv.subprocess, "check_output", side_effect=[err, err, trusted]) as fetch,
+            patch.object(rv.time, "sleep") as sleep,
+        ):
+            with rv.pinned_trusted_root() as root:
+                self.assertEqual(Path(root).read_bytes(), trusted)
+        self.assertEqual(fetch.call_count, 3)
+        self.assertEqual([c.args[0] for c in sleep.call_args_list], [2, 4])

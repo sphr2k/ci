@@ -4,8 +4,6 @@ Reusable language-independent GitHub Actions CI and supply-chain contracts. Go/O
 
 **Status: specification and experimental reference workflow. No supported release or SLSA level claim yet.** See [architecture](docs/architecture.md), [evidence contract](docs/evidence.md), [decisions](docs/adr/README.md), [agent workflow](AGENTS.md) and [GitHub Issues](https://github.com/sphr2k/ci/issues).
 
-See [scheduled OCI discovery](docs/renovate-oci.md) for private and public release-pin updates.
-
 ## Bootstrap a Go project
 
 [Copier](https://copier.readthedocs.io/) renders the project files; the CI implementation remains central. Use a reviewed full commit SHA (both for the template and workflow reference):

@@ -1,4 +1,5 @@
 """Qualify prebuilt OCI packages without executing or rebuilding their contents."""
+import argparse
 import base64
 import hashlib
 import json
@@ -10,7 +11,7 @@ import tempfile
 
 import continuous as release
 import oci_record
-from finalize import DIGEST, require, require_main_ancestor
+from finalize import DIGEST, record_text, require, require_main_ancestor
 
 
 WORKFLOW = "sphr2k/ci/.github/workflows/qualify-continuous.yml"
@@ -65,7 +66,7 @@ def assess_inventory(spdx, scan=True):
                 "reportSha256": hashlib.sha256(canonical).hexdigest()}
 
 
-def qualify(repo, record, policy):
+def qualify(repo, record, policy, *, stage=False):
     release.validate_record(repo, record, policy)
     source = release.require_public_main(repo)
     signer = record["qualification"]
@@ -119,9 +120,28 @@ def qualify(repo, record, policy):
 
     # Each component signs into its own repository. Any failure fails the qualification, as before.
     release.parallel(sign_component, results)
+    if not stage:
+        return None
+    with tempfile.TemporaryDirectory() as work:
+        layout = Path(work) / "layout"
+        digest = oci_record.prepare_layout(Path(work), layout, record_text(record).encode())
+        predicate = release.test_predicate(repo, source, signer, release.release_tests(record))
+        return release.stage(repo, record, policy, layout, digest, predicate)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--stage", action="store_true",
+                        help="prepare, stage and sign the release record after component qualification")
+    args = parser.parse_args(argv)
+    result = qualify(os.environ["GITHUB_REPOSITORY"],
+                     release.read_record(os.environ["RELEASE_RECORD"].encode()),
+                     release.read_record(os.environ["RELEASE_POLICY"].encode()),
+                     stage=args.stage)
+    if args.stage:
+        print(json.dumps({"digest": result["digest"]}, sort_keys=True))
 
 
 if __name__ == "__main__":
     with release.registry_verify.pinned_trusted_root():
-        qualify(os.environ["GITHUB_REPOSITORY"], release.read_record(os.environ["RELEASE_RECORD"].encode()),
-                release.read_record(os.environ["RELEASE_POLICY"].encode()))
+        main()

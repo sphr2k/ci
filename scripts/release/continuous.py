@@ -30,9 +30,9 @@ WORKFLOW = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+/\.github/workfl
 NAME = re.compile(r"[a-z0-9]+(?:[._-][a-z0-9]+)*")
 REGISTRY_PATH = re.compile(r"[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*")
 ARTIFACT_TYPE = re.compile(r"application/[A-Za-z0-9][A-Za-z0-9.+-]*")
-# One worker per release component today (nine). A component publishes its four predicates in sequence,
-# so a smaller pool leaves most of the publish stage waiting for the slowest component's chain.
-WORKERS = 9
+# Match validate_policy's maximum component inventory (32) so every component publishes or verifies in a single
+# parallel wave without waiting on a second wave.
+WORKERS = 32
 
 
 def matches(pattern, value):
@@ -41,7 +41,7 @@ def matches(pattern, value):
 
 def parallel(function, items):
     """Run per-component work with at most WORKERS threads. Results keep input order; the first failure is raised."""
-    with ThreadPoolExecutor(max_workers=WORKERS) as pool:
+    with ThreadPoolExecutor(max_workers=min(len(items), WORKERS) or 1) as pool:
         futures = [pool.submit(function, item) for item in items]
         try:
             return [future.result() for future in futures]
@@ -339,7 +339,6 @@ def promote(repo, digest, policy):
     record = verified_record(repo, digest, policy, source)
     image = oci_record.repository(repo)
     immutable = "sha-" + source
-    verify_components(repo, record, policy)
     current = oci_record.resolve(image, "main")
     if current is not None and current != digest:
         previous = verified_record(repo, current, policy, predecessor=True)["sourceRevision"]

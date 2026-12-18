@@ -70,9 +70,5 @@ jobs:
           QUALIFIER_WORKFLOW: ${{ job.workflow_repository }}/${{ job.workflow_file_path }}
         run: |
           set -euo pipefail
-          python3 -B .ci/scripts/release/qualify.py
-          printf '%s' "$RELEASE_RECORD" > "$RUNNER_TEMP/record.json"
-          printf '%s' "$RELEASE_POLICY" > "$RUNNER_TEMP/policy.json"
-          result=$(python3 -B .ci/scripts/release/continuous.py --repository "$GITHUB_REPOSITORY" \
-            --policy "$RUNNER_TEMP/policy.json" stage --record "$RUNNER_TEMP/record.json")
+          result=$(python3 -B .ci/scripts/release/qualify.py --stage)
           printf 'digest=%s\n' "$(jq -er .digest <<< "$result")" >> "$GITHUB_OUTPUT"

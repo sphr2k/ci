@@ -65,7 +65,9 @@ jobs:
             go mod verify
             golangci-lint run
           else
-            go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
+            # Keep analysis and compilation within hosted-runner resources;
+            # retain the full package pattern and fail normally on findings.
+            GOMAXPROCS=2 GOFLAGS=-p=2 go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
           fi
           CHECK
 

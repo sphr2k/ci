@@ -655,5 +655,34 @@ class OciPackageAdapterTests(unittest.TestCase):
                 )
 
 
+    def test_stage_spdx_inputs_skips_gitlink_submodules(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            staged = Path(tmp) / "staged"
+            payload = staged / "worker-a"
+            scan = Path(tmp) / "scan"
+            root.mkdir()
+            payload.mkdir(parents=True)
+            (payload / "index.js").write_text("export default {};\n", encoding="utf-8")
+            (root / "workers" / "worker-a").mkdir(parents=True)
+            (root / "workers" / "worker-a" / "package.json").write_text('{"name":"a","version":"1.0.0"}\n', encoding="utf-8")
+
+            def fake_git(src_root: Path, *args: str) -> bytes:
+                if args[:3] == ("ls-tree", "-r", "-z"):
+                    return (
+                        b"100644 blob " + b"a" * 40 + b"\tworkers/worker-a/package.json\x00"
+                        + b"160000 commit " + b"b" * 40 + b"\tworkers/worker-a/upstreams/sub\x00"
+                    )
+                if args == ("show", "HEAD:workers/worker-a/package.json"):
+                    return b'{"name":"a","version":"1.0.0"}\n'
+                raise AssertionError(f"unexpected git call: {args}")
+
+            with unittest.mock.patch.object(adapter, "_git", side_effect=fake_git):
+                adapter._stage_spdx_inputs(root, staged, payload, "workers/worker-a", scan)
+
+            self.assertTrue((scan / "input" / "package.json").is_file())
+            self.assertFalse((scan / "input" / "upstreams" / "sub").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

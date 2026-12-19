@@ -1,0 +1,18 @@
+name: Docker OCI ARM64 integration
+on:
+  pull_request:
+    paths:
+      - .github/workflows/docker-oci.yml
+      - .github/workflows/docker-oci-arm64-test.yml
+      - tests/docker-oci-arm64/**
+permissions: {}
+jobs:
+  image:
+    uses: ./.github/workflows/docker-oci.yml
+    permissions:
+      contents: read
+    with:
+      bake-file: tests/docker-oci-arm64/docker-bake.hcl
+      image-name: arm64-integration
+      platforms: linux/arm64
+      smoke-entrypoint: /usr/bin/cat

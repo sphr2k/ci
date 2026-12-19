@@ -435,3 +435,99 @@ class VulnerabilityScanPolicy(unittest.TestCase):
                 continuous.require_vulnerability(predicate, spec, sboms)
         with patch.dict(os.environ, RELEASE_VULNERABILITY_SCAN="false"), self.assertRaisesRegex(ValueError, "differs"):
             continuous.require_scan_setting({})
+
+class ImageRecordPolicyTests(unittest.TestCase):
+    def test_image_record_has_explicit_platform_digests_and_trusted_builder(self):
+        record, policy = fixture(single=True)
+        artifact = record["artifacts"]["web"]
+        spec = policy["components"]["web"]
+        spec.update(kind="image", platforms=["linux/amd64"], buildTests=["smoke-linux-amd64"],
+                    qualificationTests=["image-inventory"], reuseTests=[])
+        artifact.update(mediaType=oci_record.MANIFEST_TYPE, platforms={"linux/amd64": artifact["digest"]})
+        artifact["build"]["transport"] = "ghcr-v1"
+        continuous.validate_record(REPO, record, policy)
+        for change in (lambda a: a.update(platforms={"linux/arm64": a["digest"]}),
+                       lambda a: a["build"].update(transport="legacy"),
+                       lambda a: a["build"]["signer"].update(revision="f" * 40)):
+            bad = copy.deepcopy(record)
+            change(bad["artifacts"]["web"])
+            with self.assertRaises(ValueError):
+                continuous.validate_record(REPO, bad, policy)
+
+    def test_image_reuse_is_rejected_without_build_input_identity(self):
+        record, policy = fixture(single=True)
+        artifact = record["artifacts"]["web"]
+        spec = policy["components"]["web"]
+        spec.update(kind="image", platforms=["linux/amd64"], buildTests=["smoke-linux-amd64"],
+                    qualificationTests=["image-inventory"], reuseTests=["oci-previous-release"])
+        artifact.update(mediaType=oci_record.MANIFEST_TYPE, platforms={"linux/amd64": artifact["digest"]})
+        artifact["build"]["transport"] = "ghcr-v1"
+        with self.assertRaisesRegex(ValueError, "image reuse"):
+            continuous.validate_record(REPO, record, policy)
+
+    def test_image_verification_checks_registry_and_manifest_evidence(self):
+        record, policy = fixture(single=True)
+        artifact = record["artifacts"]["web"]
+        spec = policy["components"]["web"]
+        spec.update(kind="image", platforms=["linux/amd64"], buildTests=["smoke-linux-amd64"],
+                    qualificationTests=["image-inventory"])
+        artifact.update(mediaType=oci_record.MANIFEST_TYPE, platforms={"linux/amd64": artifact["digest"]})
+        artifact["build"]["transport"] = "ghcr-v1"
+        with patch.object(continuous.native_image, "verify", return_value=artifact["platforms"]) as registry, \
+             patch.object(continuous, "verify_image_evidence", return_value=b"inventory") as evidence, \
+             patch.object(continuous, "verify_test") as current:
+            continuous.verify_components(REPO, record, policy)
+            registry.assert_called_once_with(artifact["repository"], artifact["digest"], artifact["platforms"], artifact["mediaType"])
+            evidence.assert_called_once_with(REPO, artifact, spec, artifact["digest"])
+            current.assert_called_once()
+            evidence.side_effect = ValueError("bad evidence")
+            with self.assertRaisesRegex(ValueError, "bad evidence"):
+                continuous.verify_components(REPO, record, policy)
+
+    def test_index_requires_provenance_for_root_in_addition_to_child(self):
+        record, policy = fixture(single=True)
+        artifact = record["artifacts"]["web"]
+        spec = policy["components"]["web"]
+        spec.update(kind="image", platforms=["linux/amd64"], buildTests=["smoke-linux-amd64"],
+                    qualificationTests=["image-inventory"], reuseTests=[])
+        child = "sha256:" + "4" * 64
+        artifact.update(mediaType=continuous.native_image.INDEX, platforms={"linux/amd64": child})
+        artifact["build"]["transport"] = "ghcr-v1"
+        with patch.object(continuous.native_image, "verify", return_value=artifact["platforms"]), \
+             patch.object(continuous, "verify_image_provenance") as root, \
+             patch.object(continuous, "verify_image_evidence") as child_evidence, \
+             patch.object(continuous, "verify_test"):
+            continuous.verify_components(REPO, record, policy)
+            root.assert_called_once_with(REPO, artifact, artifact["digest"])
+            child_evidence.assert_called_once_with(REPO, artifact, spec, child)
+            root.side_effect = ValueError("untrusted root")
+            with self.assertRaisesRegex(ValueError, "untrusted root"):
+                continuous.verify_components(REPO, record, policy)
+
+    def test_child_evidence_verifies_each_exact_subject_and_rejects_mismatched_sbom(self):
+        import hashlib
+        record, policy = fixture(single=True)
+        artifact = record["artifacts"]["web"]
+        spec = policy["components"]["web"]
+        spec.update(kind="image", platforms=["linux/amd64"], buildTests=["smoke-linux-amd64"],
+                    qualificationTests=["image-inventory"])
+        artifact.update(mediaType=oci_record.MANIFEST_TYPE, platforms={"linux/amd64": artifact["digest"]})
+        artifact["build"]["transport"] = "ghcr-v1"
+        image, digest = artifact["repository"], artifact["digest"]
+        sbom = {"spdxVersion": "SPDX-2.3", "packages": [{"versionInfo": "1", "externalRefs": [
+            {"referenceType": "purl", "referenceLocator": "pkg:pypi/example@1"}]}]}
+        canonical = json.dumps(sbom, sort_keys=True, separators=(",", ":")).encode()
+        predicates = {continuous.PROVENANCE: {}, continuous.SBOM: sbom,
+                      continuous.TEST_RESULT: continuous.test_predicate(REPO, SOURCE, artifact["build"]["signer"], spec["buildTests"]),
+                      continuous.VULNERABILITY: {"result": "PASSED", "threshold": "high", "scanner": "grype@1.2.3",
+                                                "reportSha256": "a" * 64, "sbomSha256": hashlib.sha256(canonical).hexdigest()}}
+        def proof(kind):
+            return [{"verificationResult": {"statement": {"subject": [{"name": image, "digest": {"sha256": digest[7:]}}],
+                    "predicateType": kind, "predicate": predicates[kind]}, "signature": {"certificate": {}}}}]
+        proofs = {kind: proof(kind) for kind in predicates}
+        with patch.object(continuous.registry_verify, "verify_all", return_value=proofs), \
+             patch.object(continuous.evidence, "verify_provenance"):
+            self.assertEqual(continuous.verify_image_evidence(REPO, artifact, spec, digest), canonical)
+            predicates[continuous.VULNERABILITY]["sbomSha256"] = "0" * 64
+            with self.assertRaises(ValueError):
+                continuous.verify_image_evidence(REPO, artifact, spec, digest)

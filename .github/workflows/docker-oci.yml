@@ -26,10 +26,16 @@ on:
       platforms:
         type: string
         default: linux/amd64,linux/arm64
+      evidence-policy:
+        description: Continuous release policy; empty disables image evidence
+        type: string
+        default: ''
       publish-on-dispatch:
         type: boolean
         default: false
     outputs:
+      candidate:
+        value: ${{ jobs.evidence.outputs.candidate }}
       image:
         value: ${{ jobs.publish.outputs.image }}
       digest:
@@ -55,12 +61,22 @@ jobs:
           source: .
           files: ${{ inputs.bake-file }}
           targets: ${{ inputs.target }}
-          provenance: mode=min
+          provenance: ${{ inputs.evidence-policy != '' && 'false' || 'mode=min' }}
           set: |
             *.output=type=oci,dest=image.tar
             *.cache-from=type=gha,scope=${{ inputs.image-name }}
             ${{ inputs.additional-cache-scope != '' && format('*.cache-from+=type=gha,scope={0}', inputs.additional-cache-scope) || '' }}
             *.cache-to=type=gha,scope=${{ inputs.image-name }},mode=max
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: inputs.evidence-policy != ''
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - name: Preserve the runtime index as the published root
+        if: inputs.evidence-policy != ''
+        run: python3 -B .ci/scripts/release/wrap_image_archive.py image.tar
       - name: Smoke-test each platform in the OCI archive
         env:
           SMOKE_ARGUMENT: ${{ inputs.smoke-argument }}
@@ -134,3 +150,69 @@ jobs:
           remote=$(skopeo inspect --raw "docker://$image:$tag" | sha256sum | cut -d ' ' -f 1)
           test "$digest" = "$remote"
           printf 'image=%s\ndigest=sha256:%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
+  evidence:
+    needs: [build, publish]
+    if: >-
+      inputs.evidence-policy != '' && inputs.platforms == 'linux/amd64' &&
+      github.ref_protected && needs.build.result == 'success' && needs.publish.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      candidate: ${{ steps.candidate.outputs.descriptor }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh oras syft grype gh
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Validate published candidate
+        id: identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILDER_REF: ${{ job.workflow_ref }}
+          BUILDER_SHA: ${{ job.workflow_sha }}
+          RELEASE_POLICY: ${{ inputs.evidence-policy }}
+          COMPONENT: ${{ inputs.image-name }}
+          IMAGE_REPOSITORY: ${{ needs.publish.outputs.image }}
+          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
+        run: |
+          python3 -B .ci/scripts/release/image_build.py candidate
+          descriptor=$(sed -n 's/^descriptor=//p' "$GITHUB_OUTPUT")
+          jq -e '.mediaType == "application/vnd.oci.image.index.v1+json"' <<< "$descriptor" >/dev/null
+      - uses: ./.ci/actions/oci-evidence
+        with:
+          revision: ${{ job.workflow_sha }}
+          kind: docker-image
+          image: ${{ needs.publish.outputs.image }}
+          root: ${{ needs.publish.outputs.digest }}
+          subject: ${{ fromJSON(steps.identity.outputs.descriptor).platforms['linux/amd64'] }}
+          platform: linux/amd64
+          workflow: ${{ job.workflow_ref }}
+      - uses: ./.ci/actions/oci-evidence
+        with:
+          revision: ${{ job.workflow_sha }}
+          kind: docker-image
+          image: ${{ needs.publish.outputs.image }}
+          root: ${{ needs.publish.outputs.digest }}
+          subject: ${{ needs.publish.outputs.digest }}
+          platform: index
+          workflow: ${{ job.workflow_ref }}
+      - id: candidate
+        env:
+          DESCRIPTOR: ${{ steps.identity.outputs.descriptor }}
+        run: printf 'descriptor=%s\n' "$DESCRIPTOR" >> "$GITHUB_OUTPUT"

@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 import finalize
 import oci_record
+import native_image
 
 sys.path.insert(0, str(finalize.SCRIPTS))
 import evidence
@@ -103,12 +104,14 @@ def validate_policy(repo, policy):
     finalize.require(isinstance(components, dict) and 0 < len(components) <= 32, "invalid component inventory")
     namespace = f"ghcr.io/{repo.lower()}"
     for name, spec in components.items():
-        finalize.require(isinstance(spec, dict) and matches(NAME, name) and spec.get("kind") in ("runtime", "cli", "oci"),
+        finalize.require(isinstance(spec, dict) and matches(NAME, name) and spec.get("kind") in ("runtime", "cli", "oci", "image"),
                          "unsupported component name or adapter")
         oci = spec["kind"] == "oci"
+        image = spec["kind"] == "image"
         common = "kind repository builders reuseTests"
         fields({key: value for key, value in spec.items() if key != "vulnerabilityScan"},
-               common + (" artifactType buildTests qualificationTests" if oci else ""), "invalid component policy")
+               common + (" artifactType buildTests qualificationTests" if oci else
+                         " platforms buildTests qualificationTests" if image else ""), "invalid component policy")
         repository = spec["repository"]
         finalize.require(isinstance(repository, str) and
                          repository.startswith(namespace) and
@@ -117,6 +120,11 @@ def validate_policy(repo, policy):
                          repository != oci_record.repository(repo), "invalid component repository")
         validate_signers(spec["builders"], shared_only=not oci)
         validate_tests(spec["reuseTests"], required=False)
+        if image:
+            finalize.require(spec["platforms"] == ["linux/amd64"], "unsupported image platforms")
+            finalize.require(spec["reuseTests"] == [], "image reuse requires verified build input identity")
+            validate_tests(spec["buildTests"], required=True)
+            validate_tests(spec["qualificationTests"], required=True)
         if oci:
             finalize.require(matches(ARTIFACT_TYPE, spec["artifactType"]), "invalid component artifact type")
             validate_tests(spec["buildTests"], required=True)
@@ -153,18 +161,26 @@ def validate_record(repo, record, policy):
     finalize.require(artifacts.keys() == policy["components"].keys(),
                      "incomplete or unexpected release components")
     for name, artifact in artifacts.items():
-        fields(artifact, "repository digest mediaType build", "invalid component descriptor")
         spec = policy["components"][name]
+        image = spec["kind"] == "image"
+        fields(artifact, "repository digest mediaType build" + (" platforms" if image else ""), "invalid component descriptor")
         media_type = oci_record.MANIFEST_TYPE if spec["kind"] == "oci" else finalize.INDEX_TYPE
+        if image:
+            finalize.require(artifact["mediaType"] in (oci_record.MANIFEST_TYPE, finalize.INDEX_TYPE) and
+                             isinstance(artifact["platforms"], dict) and
+                             set(artifact["platforms"]) == set(spec["platforms"]) and
+                             all(matches(finalize.DIGEST, value) for value in artifact["platforms"].values()),
+                             "invalid image platform descriptors")
+            media_type = artifact["mediaType"]
         finalize.require(artifact["repository"] == spec["repository"] and matches(finalize.DIGEST, artifact["digest"]) and
                          artifact["mediaType"] == media_type, "unexpected component repository, digest or media type")
         build = artifact["build"]
         fields(build, "sourceRevision transport signer", "invalid component build")
-        transports = ("ghcr-v1",) if spec["kind"] == "oci" else ("legacy", "ghcr-v1")
+        transports = ("ghcr-v1",) if spec["kind"] in ("oci", "image") else ("legacy", "ghcr-v1")
         finalize.require(matches(finalize.REVISION, build["sourceRevision"]) and build["transport"] in transports,
                          "invalid component build source or evidence transport")
         validate_invocation(build["signer"], spec["builders"])
-        if spec["kind"] == "oci":
+        if spec["kind"] in ("oci", "image"):
             finalize.require(build["signer"] != record["qualification"],
                              "OCI build and release qualification require distinct signers or invocations")
         finalize.require(build["sourceRevision"] == source or spec["reuseTests"], "component reuse is not qualified by policy")
@@ -250,9 +266,70 @@ def verify_oci_artifact(repo, artifact, spec):
     return manifest, canonical
 
 
+def image_evidence_args(repo, artifact, digest):
+    image = artifact["repository"]
+    build = artifact["build"]
+    source, signer = build["sourceRevision"], build["signer"]
+    return SimpleNamespace(oci=f"{image}@{digest}", file=None, repo=repo, ref=SOURCE_REF, source=source,
+                           workflow=signer["workflow"], revision=signer["revision"], run=signer["runId"],
+                           attempt=signer["runAttempt"], roots=None)
+
+
+def verify_image_provenance(repo, artifact, digest):
+    image = artifact["repository"]
+    source, signer = artifact["build"]["sourceRevision"], artifact["build"]["signer"]
+    args = image_evidence_args(repo, artifact, digest)
+    with tempfile.TemporaryDirectory() as work:
+        proofs = registry_verify.verify_all(args, Path(work), (PROVENANCE,))
+    for predicate, certificate in checked_predicates(proofs[PROVENANCE], image, digest, PROVENANCE):
+        evidence.verify_provenance(predicate, certificate, repo, source, f"{signer['workflow']}@{signer['revision']}")
+
+
+def verify_image_evidence(repo, artifact, spec, digest):
+    image = artifact["repository"]
+    build = artifact["build"]
+    source, signer = build["sourceRevision"], build["signer"]
+    args = image_evidence_args(repo, artifact, digest)
+    with tempfile.TemporaryDirectory() as work:
+        proofs = registry_verify.verify_all(args, Path(work), (PROVENANCE, TEST_RESULT, SBOM, VULNERABILITY))
+    for predicate, certificate in checked_predicates(proofs[PROVENANCE], image, digest, PROVENANCE):
+        evidence.verify_provenance(predicate, certificate, repo, source, f"{signer['workflow']}@{signer['revision']}")
+    check_tests(proofs[TEST_RESULT], image, digest, test_predicate(repo, source, signer, spec["buildTests"]))
+    inventories = set()
+    for predicate, _ in checked_predicates(proofs[SBOM], image, digest, SBOM):
+        finalize.require(predicate.get("spdxVersion") == "SPDX-2.3" and any(
+            isinstance(package.get("versionInfo"), str) and package["versionInfo"].strip() and
+            any(ref.get("referenceType") == "purl" and ref.get("referenceLocator", "").startswith("pkg:")
+                for ref in package.get("externalRefs", [])) for package in predicate.get("packages", [])),
+            "missing image SPDX package inventory")
+        inventories.add(json.dumps(predicate, sort_keys=True, separators=(",", ":")).encode())
+    finalize.require(len(inventories) == 1, "conflicting image SBOM evidence")
+    inventory, = inventories
+    hashes = {hashlib.sha256(inventory).hexdigest()}
+    for predicate, _ in checked_predicates(proofs[VULNERABILITY], image, digest, VULNERABILITY):
+        finalize.require(isinstance(predicate.get("scanner"), str) and predicate["scanner"].strip() and
+                         re.fullmatch(r"[a-f0-9]{64}", predicate.get("reportSha256", "")),
+                         "missing image scanner or report digest")
+        require_vulnerability(predicate, spec, hashes)
+    return inventory
+
+
 def is_ancestor(repo, previous, source):
     comparison = finalize.github(f"repos/{repo}/compare/{previous}...{source}")
     return comparison["status"] == "ahead" and comparison["merge_base_commit"]["sha"] == previous
+
+
+def verify_existing_oci(repo, artifact, kind):
+    """Verify the existing Go runtime or CLI evidence under its original policy."""
+    build = artifact["build"]
+    signer = build["signer"]
+    environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_REF=SOURCE_REF,
+                       GITHUB_SHA=build["sourceRevision"], GITHUB_RUN_ID=signer["runId"],
+                       GITHUB_RUN_ATTEMPT=signer["runAttempt"], EVIDENCE_TRANSPORT=build["transport"],
+                       CLI_QUALIFICATION="native", RELEASE_CLI_ARCHIVES="", PYTHONDONTWRITEBYTECODE="1")
+    finalize.command(str(finalize.SCRIPTS / "verify-oci.sh"), kind, artifact["repository"], artifact["digest"],
+                     f"{signer['workflow']}@{signer['revision']}", signer["revision"],
+                     env=environment, capture=False, output=sys.stderr)
 
 
 def verify_components(repo, record, policy):
@@ -263,21 +340,21 @@ def verify_components(repo, record, policy):
         spec = policy["components"][name]
         image, digest = artifact["repository"], artifact["digest"]
         build = artifact["build"]
-        original, signer = build["sourceRevision"], build["signer"]
+        original = build["sourceRevision"]
         reused = original != source
         if reused:
             finalize.require(is_ancestor(repo, original, source), "reused build is outside the release source history")
         verified = None
         if spec["kind"] == "oci":
             verified = verify_oci_artifact(repo, artifact, spec)
+        elif spec["kind"] == "image":
+            platforms = native_image.verify(image, digest, artifact["platforms"], artifact["mediaType"])
+            if digest not in platforms.values():
+                verify_image_provenance(repo, artifact, digest)
+            for child in platforms.values():
+                verify_image_evidence(repo, artifact, spec, child)
         else:
-            environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_REF=SOURCE_REF, GITHUB_SHA=original,
-                               GITHUB_RUN_ID=signer["runId"], GITHUB_RUN_ATTEMPT=signer["runAttempt"],
-                               EVIDENCE_TRANSPORT=build["transport"], CLI_QUALIFICATION="native", RELEASE_CLI_ARCHIVES="",
-                               PYTHONDONTWRITEBYTECODE="1")
-            finalize.command(str(finalize.SCRIPTS / "verify-oci.sh"), "image" if spec["kind"] == "runtime" else "cli",
-                             image, digest, f"{signer['workflow']}@{signer['revision']}", signer["revision"],
-                             env=environment, capture=False, output=sys.stderr)
+            verify_existing_oci(repo, artifact, "image" if spec["kind"] == "runtime" else "cli")
         current_tests = set(spec.get("qualificationTests", []))
         if reused:
             current_tests.update(spec["reuseTests"])

@@ -2,8 +2,8 @@
 # Called only from the reviewed CI checkout, in an isolated evidence job.
 set -euo pipefail
 kind=${1:?kind}; image=${2:?image}; root=${3:?root}; subject=${4:?subject}; platform=${5:?platform}; workflow=${6:?workflow}
-[[ "$kind" == cli || "$kind" == image ]]
-[[ "$image" =~ ^ghcr[.]io/[a-z0-9_.-]+/[a-z0-9_.-]+$ && "$root" =~ ^sha256:[0-9a-f]{64}$ && "$subject" =~ ^sha256:[0-9a-f]{64}$ ]]
+[[ "$kind" == cli || "$kind" == image || "$kind" == docker-image ]]
+[[ "$image" =~ ^ghcr[.]io/[a-z0-9_.-]+/[a-z0-9_.-]+(/[a-z0-9_.-]+)*$ && "$root" =~ ^sha256:[0-9a-f]{64}$ && "$subject" =~ ^sha256:[0-9a-f]{64}$ ]]
 base=$(cd "$(dirname "$0")" && pwd)
 mkdir -p evidence
 oras manifest fetch "$image@$root" > evidence/index.json

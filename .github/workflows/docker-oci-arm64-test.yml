@@ -15,6 +15,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     with:
       bake-file: tests/docker-oci-arm64/docker-bake.hcl
       image-name: arm64-integration

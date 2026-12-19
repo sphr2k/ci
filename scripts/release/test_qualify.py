@@ -49,6 +49,67 @@ class Qualification(unittest.TestCase):
     def qualify(self):
         qualify.qualify(REPO, self.record, self.policy)
 
+    def test_combine_requires_exact_distinct_image_components(self):
+        image = copy.deepcopy(self.record["artifacts"]["web"])
+        spec = copy.deepcopy(self.policy["components"]["web"])
+        spec.pop("artifactType")
+        spec.update(kind="image", repository=f"ghcr.io/{REPO}/resolver", platforms=["linux/amd64"],
+                    buildTests=["smoke-linux-amd64"], qualificationTests=["image-inventory"], reuseTests=[])
+        image.update(repository=spec["repository"], platforms={"linux/amd64": image["digest"]})
+        self.policy["components"]["resolver"] = spec
+        combined = qualify.combine(REPO, self.record, {"resolver": image}, self.policy)
+        self.assertEqual(combined["artifacts"]["resolver"], image)
+        self.assertNotIn("resolver", self.record["artifacts"])
+        for additions in ({}, {"web": image}, {"resolver": dict(image, digest="latest")}):
+            with self.assertRaises(ValueError):
+                qualify.combine(REPO, self.record, additions, self.policy)
+
+    def test_mixed_candidates_enter_through_workflow_inputs_and_stage_together(self):
+        image = self.record["artifacts"].pop("web")
+        spec = self.policy["components"]["web"]
+        spec.pop("artifactType")
+        spec.update(kind="image", platforms=["linux/amd64"], buildTests=["smoke-linux-amd64"],
+                    qualificationTests=["image-inventory"], reuseTests=[])
+        image["platforms"] = {"linux/amd64": image["digest"]}
+        env = {"GITHUB_REPOSITORY": REPO, "RELEASE_RECORD": json.dumps(self.record),
+               "RELEASE_POLICY": json.dumps(self.policy), "RELEASE_CANDIDATES": json.dumps({"web": image})}
+        with patch.dict(os.environ, env), \
+             patch.object(continuous.native_image, "verify", return_value=image["platforms"]), \
+             patch.object(continuous, "verify_image_evidence", return_value=b"image inventory"), \
+             patch.object(oci_record, "prepare_layout", return_value=RECORD), \
+             patch.object(continuous, "stage", return_value={"digest": RECORD}) as stage, \
+             patch("sys.stdout", new_callable=io.StringIO) as out:
+            qualify.main(["--stage"])
+            self.assertEqual(json.loads(out.getvalue()), {"digest": RECORD})
+            self.assertEqual(set(stage.call_args.args[1]["artifacts"]), {"web", "worker"})
+            self.assertEqual(self.sign.call_count, 2)
+            self.assertEqual(self.verify.call_count, 2)
+
+    def test_mixed_image_and_worker_are_verified_before_signing(self):
+        image = self.record["artifacts"]["web"]
+        spec = self.policy["components"]["web"]
+        spec.pop("artifactType")
+        spec.update(kind="image", platforms=["linux/amd64"], buildTests=["smoke-linux-amd64"],
+                    qualificationTests=["image-inventory"], reuseTests=[])
+        self.policy["components"]["worker"]["vulnerabilityScan"] = "off"
+        image["platforms"] = {"linux/amd64": image["digest"]}
+        with patch.object(continuous.native_image, "verify", return_value=image["platforms"]) as registry, \
+             patch.object(continuous, "verify_image_evidence", return_value=b"image inventory") as verify:
+            self.qualify()
+            registry.assert_called_once_with(image["repository"], image["digest"], image["platforms"], image["mediaType"])
+            verify.assert_called_once_with(REPO, image, spec, image["digest"])
+            self.assess.assert_any_call(b"image inventory", scan=True)
+            self.assess.assert_any_call(b"verified inventory", scan=False)
+            self.sign.reset_mock()
+            with patch.dict(os.environ, RELEASE_VULNERABILITY_SCAN="false"), self.assertRaisesRegex(ValueError, "scan setting"):
+                self.qualify()
+            self.sign.assert_not_called()
+            verify.side_effect = ValueError("bad image evidence")
+            self.sign.reset_mock()
+            with self.assertRaisesRegex(ValueError, "bad image evidence"):
+                self.qualify()
+            self.sign.assert_not_called()
+
     def test_exact_results(self):
         self.qualify()
         self.assertEqual(self.tip.call_count, 2)

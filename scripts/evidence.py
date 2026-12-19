@@ -23,6 +23,8 @@ def digest(value):
     return value[7:]
 
 def platforms(kind):
+    if kind == "docker-image":
+        return ["linux/amd64"]
     return ["linux/amd64", "linux/arm64"] + (["darwin/amd64", "darwin/arm64"] if kind == "cli" else [])
 
 def members(index, kind):
@@ -48,6 +50,8 @@ def tests(kind, platform, cli_qualification="native"):
     if platform != "index":
         require(platform in platforms(kind), "unexpected platform")
         return ["smoke-" + platform.replace("/", "-")]
+    if kind == "docker-image":
+        return ["smoke-linux-amd64"]
     return sorted(["go-test-race", "go-vet", "go-mod-verify", "go-lint", "go-vulncheck"] + ["smoke-" + p.replace("/", "-") for p in platforms(kind)])
 
 def invocation_uri(repo, run, attempt):

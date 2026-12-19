@@ -8,6 +8,10 @@ on:
       policy:
         type: string
         required: true
+      candidates:
+        description: JSON object of additional named immutable component descriptors
+        type: string
+        default: '{}'
       vulnerability-scan:
         type: boolean
         default: true
@@ -65,6 +69,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_POLICY: ${{ inputs.policy }}
           RELEASE_RECORD: ${{ inputs.record }}
+          RELEASE_CANDIDATES: ${{ inputs.candidates }}
           RELEASE_VULNERABILITY_SCAN: ${{ inputs.vulnerability-scan }}
           QUALIFIER_SHA: ${{ job.workflow_sha }}
           QUALIFIER_WORKFLOW: ${{ job.workflow_repository }}/${{ job.workflow_file_path }}

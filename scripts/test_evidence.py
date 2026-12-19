@@ -69,6 +69,14 @@ class EvidencePolicyTest(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
 
+    def test_docker_image_evidence_only_claims_the_executed_smoke(self):
+        for platform in ("index", "linux/amd64"):
+            evidence = predicate("docker-image", platform, REPO, COMMIT, RUN, ATTEMPT, WORKFLOW)
+            self.assertEqual(evidence["passedTests"], ["smoke-linux-amd64"])
+        with self.assertRaises(ValueError):
+            predicate("docker-image", "linux/arm64", REPO, COMMIT, RUN, ATTEMPT, WORKFLOW)
+        self.assertIn("go-test-race", predicate("image", "index", REPO, COMMIT, RUN, ATTEMPT, WORKFLOW)["passedTests"])
+
     def test_archive_qualification_never_claims_native_smoke(self):
         for platform in ("index", "linux/amd64", "darwin/arm64"):
             evidence = predicate("cli", platform, REPO, COMMIT, RUN, ATTEMPT, WORKFLOW, "archives")

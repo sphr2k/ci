@@ -1,6 +1,7 @@
 """Qualify prebuilt OCI packages without executing or rebuilding their contents."""
 import argparse
 import base64
+import copy
 import hashlib
 import json
 import os
@@ -15,6 +16,18 @@ from finalize import DIGEST, record_text, require, require_main_ancestor
 
 
 WORKFLOW = "sphr2k/ci/.github/workflows/qualify-continuous.yml"
+
+
+def combine(repo, record, additions, policy):
+    require(isinstance(record, dict) and isinstance(record.get("artifacts"), dict) and
+            isinstance(additions, dict), "invalid candidate inventory")
+    require(not (record["artifacts"].keys() & additions.keys()), "duplicate component name")
+    combined = copy.deepcopy(record)
+    combined["artifacts"].update(copy.deepcopy(additions))
+    release.validate_record(repo, combined, policy)
+    subjects = [(item["repository"], item["digest"]) for item in combined["artifacts"].values()]
+    require(len(subjects) == len(set(subjects)), "duplicate component subject")
+    return combined
 
 
 def verify_blobs(image, manifest):
@@ -68,6 +81,9 @@ def assess_inventory(spdx, scan=True):
 
 def qualify(repo, record, policy, *, stage=False):
     release.validate_record(repo, record, policy)
+    needs_scan = any(release.scan_enabled(spec) for spec in policy["components"].values())
+    require(os.environ.get("RELEASE_VULNERABILITY_SCAN") == str(needs_scan).lower(),
+            "scan setting differs from policy")
     source = release.require_public_main(repo)
     signer = record["qualification"]
     require(source == record["sourceRevision"] and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
@@ -88,21 +104,31 @@ def qualify(repo, record, policy, *, stage=False):
     def qualify_component(item):
         name, artifact = item
         spec = policy["components"][name]
-        scan = release.require_scan_setting(spec)
+        scan = release.scan_enabled(spec)
         package = artifact["repository"]
-        require(spec["kind"] == "oci" and package.startswith(f"ghcr.io/{repo.lower()}/")
-                and spec["qualificationTests"] == ["oci-inventory"]
+        kind = spec["kind"]
+        inventory_test = {"oci": "oci-inventory", "image": "image-inventory"}.get(kind)
+        require(inventory_test is not None and package.startswith(f"ghcr.io/{repo.lower()}/")
+                and spec["qualificationTests"] == [inventory_test]
                 and spec["reuseTests"] in ([], ["oci-previous-release"]),
                 "unsupported package qualification")
-        tests = ["oci-inventory"]
+        tests = [inventory_test]
         original = artifact["build"]["sourceRevision"]
         if original != source:
             require(previous["artifacts"].get(name) == artifact and
                     release.is_ancestor(repo, original, source), "unverified reuse identity")
             tests.append("oci-previous-release")
-        manifest, spdx = release.verify_oci_artifact(repo, artifact, spec)
-        verify_blobs(package, manifest)
-        assess_inventory(spdx, scan=scan)
+        if kind == "image":
+            platforms = release.native_image.verify(package, artifact["digest"], artifact["platforms"], artifact["mediaType"])
+            if artifact["digest"] not in platforms.values():
+                release.verify_image_provenance(repo, artifact, artifact["digest"])
+            for child in platforms.values():
+                spdx = release.verify_image_evidence(repo, artifact, spec, child)
+                assess_inventory(spdx, scan=scan)
+        else:
+            manifest, spdx = release.verify_oci_artifact(repo, artifact, spec)
+            verify_blobs(package, manifest)
+            assess_inventory(spdx, scan=scan)
         return package, artifact["digest"], tests
 
     # Results keep the record order, so the signing loop below is deterministic.
@@ -134,10 +160,11 @@ def main(argv=None):
     parser.add_argument("--stage", action="store_true",
                         help="prepare, stage and sign the release record after component qualification")
     args = parser.parse_args(argv)
-    result = qualify(os.environ["GITHUB_REPOSITORY"],
-                     release.read_record(os.environ["RELEASE_RECORD"].encode()),
-                     release.read_record(os.environ["RELEASE_POLICY"].encode()),
-                     stage=args.stage)
+    repo = os.environ["GITHUB_REPOSITORY"]
+    policy = release.read_record(os.environ["RELEASE_POLICY"].encode())
+    record = combine(repo, release.read_record(os.environ["RELEASE_RECORD"].encode()),
+                     release.read_record(os.environ.get("RELEASE_CANDIDATES", "{}").encode()), policy)
+    result = qualify(repo, record, policy, stage=args.stage)
     if args.stage:
         print(json.dumps({"digest": result["digest"]}, sort_keys=True))
 

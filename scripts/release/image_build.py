@@ -21,8 +21,8 @@ def validate_spec(repo, signer, name, spec):
     finalize.require(release.matches(release.NAME, name) and spec["kind"] == "image" and
                      spec["repository"] == f"ghcr.io/{repo.lower()}/{name}" and
                      spec["platforms"] == ["linux/amd64"] and spec["buildTests"] == BUILD_TESTS and
-                     spec["qualificationTests"] == ["image-inventory"] and spec["reuseTests"] == [] and
-                     release.scan_enabled(spec), "unsupported native image policy")
+                     spec["qualificationTests"] == ["image-inventory"] and spec["reuseTests"] == [], "unsupported native image policy")
+    release.validate_scan_policy(spec)
     release.validate_invocation(signer, spec["builders"])
 
 

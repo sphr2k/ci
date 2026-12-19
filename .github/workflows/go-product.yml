@@ -124,16 +124,9 @@ jobs:
       directory: ${{ inputs.directory }}
       suite: analysis
 
-  vulnerability:
-    permissions:
-      contents: read
-    uses: ./.github/workflows/go-check.yml
-    with:
-      directory: ${{ inputs.directory }}
-      suite: vulnerability
 
   source-proof:
-    needs: [source-race, source-analysis, vulnerability]
+    needs: [source-race, source-analysis]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

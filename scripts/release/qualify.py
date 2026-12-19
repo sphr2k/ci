@@ -52,37 +52,13 @@ def verify_blobs(image, manifest):
             path.unlink()
 
 
-def assess_inventory(spdx, scan=True):
-    """Scan only the authenticated SPDX bytes with the job's freshly prepared database."""
-    if not scan:
-        return release.skipped_scan(spdx)
-    with tempfile.TemporaryDirectory() as work:
-        (Path(work) / "inventory.json").write_bytes(spdx)
-        env = dict(PATH=os.environ["PATH"], HOME=work,
-                   GRYPE_DB_CACHE_DIR=str(Path(os.environ["GRYPE_DB_CACHE_DIR"]).resolve(strict=True)),
-                   GRYPE_DB_AUTO_UPDATE="false", GRYPE_CHECK_FOR_APP_UPDATE="false",
-                   GRYPE_DB_VALIDATE_BY_HASH_ON_START="true", GRYPE_DB_VALIDATE_AGE="true")
-        result = subprocess.run(["grype", "sbom:inventory.json", "--fail-on", "high", "-o", "json", "-q"],
-                                env=env, cwd=work, capture_output=True, timeout=300)
-        require(result.returncode == 0, "inventory scan failed or reached the high severity threshold")
-        report = json.loads(result.stdout)
-        scanner = report["descriptor"]
-        status = scanner["db"]["status"]
-        require(scanner["name"] == "grype" and status["valid"] is True and
-                re.fullmatch(r"[0-9]+[.][0-9]+[.][0-9]+", scanner["version"]) and
-                isinstance(report["matches"], list) and not report.get("ignoredMatches") and
-                all(match["vulnerability"]["severity"].lower() not in ("critical", "high")
-                    for match in report["matches"]), "invalid or failing inventory assessment")
-        canonical = json.dumps(report, sort_keys=True, separators=(",", ":")).encode()
-        return {"result": "PASSED", "threshold": "high", "scanner": "grype@" + scanner["version"],
-                "sbomSha256": hashlib.sha256(spdx).hexdigest(),
-                "reportSha256": hashlib.sha256(canonical).hexdigest()}
-
+def assess_inventory(spdx, scan=False):
+    require(not scan, "in-run scanning is unsupported")
+    return release.skipped_scan(spdx)
 
 def qualify(repo, record, policy, *, stage=False):
     release.validate_record(repo, record, policy)
-    needs_scan = any(release.scan_enabled(spec) for spec in policy["components"].values())
-    require(os.environ.get("RELEASE_VULNERABILITY_SCAN") == str(needs_scan).lower(),
+    require(os.environ.get("RELEASE_VULNERABILITY_SCAN") == "false",
             "scan setting differs from policy")
     source = release.require_public_main(repo)
     signer = record["qualification"]
@@ -104,7 +80,6 @@ def qualify(repo, record, policy, *, stage=False):
     def qualify_component(item):
         name, artifact = item
         spec = policy["components"][name]
-        scan = release.scan_enabled(spec)
         package = artifact["repository"]
         kind = spec["kind"]
         original = artifact["build"]["sourceRevision"]
@@ -132,12 +107,10 @@ def qualify(repo, record, policy, *, stage=False):
             if artifact["digest"] not in platforms.values():
                 release.verify_image_provenance(repo, artifact, artifact["digest"])
             for child in platforms.values():
-                spdx = release.verify_image_evidence(repo, artifact, spec, child)
-                assess_inventory(spdx, scan=scan)
+                release.verify_image_evidence(repo, artifact, spec, child)
         else:
-            manifest, spdx = release.verify_oci_artifact(repo, artifact, spec)
+            manifest, _ = release.verify_oci_artifact(repo, artifact, spec)
             verify_blobs(package, manifest)
-            assess_inventory(spdx, scan=scan)
         return package, artifact["digest"], tests
 
     # Results keep the record order, so the signing loop below is deterministic.

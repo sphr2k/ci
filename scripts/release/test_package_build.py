@@ -42,7 +42,7 @@ class Builder(unittest.TestCase):
                    GITHUB_ACTIONS="true", GITHUB_REF_PROTECTED="true", RUNNER_ENVIRONMENT="github-hosted",
                    GITHUB_EVENT_NAME="push", GITHUB_RUN_ID="100", GITHUB_RUN_ATTEMPT="1",
                    GITHUB_OUTPUT=str(self.root / "output"), BUILDER_SHA=PIN, BUILDER_REF=f"{build.WORKFLOW}@{PIN}",
-                   RELEASE_POLICY=json.dumps(self.policy), RELEASE_VULNERABILITY_SCAN="true").start()
+                   RELEASE_POLICY=json.dumps(self.policy), RELEASE_VULNERABILITY_SCAN="false").start()
         self.github = patch.object(finalize, "github", side_effect=lambda url: {
             f"repos/{REPO}": {"private": False},
             f"repos/{REPO}/branches/main": {"protected": True, "commit": {"sha": SOURCE}},
@@ -63,9 +63,9 @@ class Builder(unittest.TestCase):
             archive.add(record, arcname="record.json")
 
     @staticmethod
-    def assessment(data, scan=True):
-        return dict(result="PASSED", threshold="high", scanner="grype@0.122.1",
-                    sbomSha256=hashlib.sha256(data).hexdigest(), reportSha256="a" * 64)
+    def assessment(data, scan=False):
+        assert not scan
+        return continuous.skipped_scan(data)
 
     def test_only_exact_hosted_main_and_policy(self):
         build.main("prepare", self.root)
@@ -345,7 +345,7 @@ class Transfer(unittest.TestCase):
                     kind="oci", repository=image, artifactType=TYPE, builders={build.WORKFLOW: [PIN]},
                     reuseTests=[], buildTests=build.TESTS, qualificationTests=["oci-inventory"])
                 os.environ["RELEASE_POLICY"] = json.dumps(data.policy)
-                os.environ["RELEASE_VULNERABILITY_SCAN"] = "true"
+                os.environ["RELEASE_VULNERABILITY_SCAN"] = "false"
                 (data.root / "record.json").write_text(json.dumps(data.record))
                 with tarfile.open(download / "artifact", "w", format=tarfile.USTAR_FORMAT) as tar:
                     for part in ("layout", "spdx", "record.json"):
@@ -355,7 +355,7 @@ class Transfer(unittest.TestCase):
                         patch.object(qualify, "assess_inventory", side_effect=Builder.assessment) as scan, \
                         patch.object(build, "publish") as publisher:
                     build.main("assess", download)
-                    scan.assert_called_once_with(json.dumps(SPDX, sort_keys=True, separators=(",", ":")).encode(), scan=True)
+                    scan.assert_called_once_with(json.dumps(SPDX, sort_keys=True, separators=(",", ":")).encode(), scan=False)
                     os.environ["ASSESSMENTS"] = (root / "output").read_text().removeprefix("results=")
                     (root / "output").unlink()
                     build.main("publish", download)
@@ -388,7 +388,7 @@ class Parallel(unittest.TestCase):
 
 
 class VulnerabilityScanBinding(unittest.TestCase):
-    def test_skip_is_accepted_only_when_policy_turns_scan_off(self):
+    def test_skip_is_default_and_accepts_explicit_off(self):
         record, policy = fixture()
         inventories = {name: b"{}" for name in record["artifacts"]}
         results = {n: {"digest": a["digest"], "scan": continuous.skipped_scan(inventories[n])} for n, a in record["artifacts"].items()}
@@ -396,5 +396,4 @@ class VulnerabilityScanBinding(unittest.TestCase):
         for spec in off["components"].values():
             spec["vulnerabilityScan"] = "off"
         build.check_assessments(record, inventories, results, off)
-        with self.assertRaisesRegex(ValueError, "invalid package assessment"):  # the fixture policy is scan-on
-            build.check_assessments(record, inventories, results, policy)
+        build.check_assessments(record, inventories, results, policy)

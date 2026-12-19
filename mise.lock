@@ -189,35 +189,6 @@ checksum = "sha256:99529350f4c7b780b1efc543ca0d9721b09f0a4228f0efa9281261f58fefa
 url = "https://github.com/gotestyourself/gotestsum/releases/download/v1.13.0/gotestsum_1.13.0_darwin_amd64.tar.gz"
 url_api = "https://api.github.com/repos/gotestyourself/gotestsum/releases/assets/291996829"
 
-[[tools.grype]]
-version = "0.122.1"
-backend = "aqua:anchore/grype"
-specifiers = ["0.122.1"]
-
-[tools.grype."platforms.linux-arm64"]
-checksum = "sha256:819e5be3d9516432fedb7b6b56df7306c3a16607606dfc05826eefbb00e471da"
-url = "https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/anchore/grype/releases/assets/763662048"
-provenance = "cosign"
-
-[tools.grype."platforms.linux-x64"]
-checksum = "sha256:f1ba7e2917ee1395618de20a98da0aa7c0fb1788927797651047c50502a37538"
-url = "https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/anchore/grype/releases/assets/763662038"
-provenance = "cosign"
-
-[tools.grype."platforms.macos-arm64"]
-checksum = "sha256:8bbb3c01695d1e954875cf9f7403c5d3cdb652caf763867955fad520e3cd6c00"
-url = "https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/anchore/grype/releases/assets/763662203"
-provenance = "cosign"
-
-[tools.grype."platforms.macos-x64"]
-checksum = "sha256:8063aef11b52e6da342068aa6980e92f40b28849eff990c8375a0a8e6b6dfbc5"
-url = "https://github.com/anchore/grype/releases/download/v0.122.1/grype_0.122.1_darwin_amd64.tar.gz"
-url_api = "https://api.github.com/repos/anchore/grype/releases/assets/763662225"
-provenance = "cosign"
-
 [[tools.jactionlint]]
 version = "2.7.0"
 backend = "packslip:github.com/jdx/jactionlint"

@@ -2,12 +2,12 @@
 
 ## Goals and boundaries
 
-GitHub-hosted Actions and GHCR are the initial execution and artifact platform. The shared core owns immutable artifact identities, evidence generation, verification and release policy. Language adapters own compilation, native tests, lint, dependency analysis and package-specific build inputs. Go uses mise locally, native Go, gotestsum, golangci-lint, govulncheck and ko. TypeScript is a later adapter; no Node implementation is implied.
+GitHub-hosted Actions and GHCR are the initial execution and artifact platform. The shared core owns immutable artifact identities, evidence generation, verification and release policy. Language adapters own compilation, native tests, lint, dependency analysis and package-specific build inputs. Go uses mise locally, native Go, gotestsum, golangci-lint and ko. TypeScript is a later adapter; no Node implementation is implied.
 
 The locked `@actions/attest` toolkit generates signed evidence with GitHub
 OIDC. ORAS publishes and discovers GHCR referrers. GitHub CLI verifies the
 bundles before local policy evaluates the claims. Syft generates SPDX 2.3
-and Grype evaluates vulnerabilities. GoReleaser packages CLI archives.
+inventories. GoReleaser packages CLI archives.
 See [ADR-002](adr/002-evidence.md) and [ADR-004](adr/004-cli-oci.md).
 
 ## Workflow API

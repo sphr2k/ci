@@ -32,7 +32,7 @@ class Qualification(unittest.TestCase):
         self.prior = copy.deepcopy(self.record)
         self.prior["sourceRevision"] = PREVIOUS
         self.addCleanup(patch.stopall)
-        patch.dict(os.environ, GITHUB_RUN_ID="100", GITHUB_RUN_ATTEMPT="1", GITHUB_EVENT_NAME="push", RELEASE_VULNERABILITY_SCAN="true",
+        patch.dict(os.environ, GITHUB_RUN_ID="100", GITHUB_RUN_ATTEMPT="1", GITHUB_EVENT_NAME="push", RELEASE_VULNERABILITY_SCAN="false",
                    RUNNER_ENVIRONMENT="github-hosted", QUALIFIER_WORKFLOW=qualify.WORKFLOW, QUALIFIER_SHA=PIN).start()
         patch.object(continuous, "require_public_main", return_value=SOURCE).start()
         self.tip = patch.object(qualify, "require_main_ancestor").start()
@@ -98,10 +98,9 @@ class Qualification(unittest.TestCase):
             self.qualify()
             registry.assert_called_once_with(image["repository"], image["digest"], image["platforms"], image["mediaType"])
             verify.assert_called_once_with(REPO, image, spec, image["digest"])
-            self.assess.assert_any_call(b"image inventory", scan=True)
-            self.assess.assert_any_call(b"verified inventory", scan=False)
+            self.assess.assert_not_called()
             self.sign.reset_mock()
-            with patch.dict(os.environ, RELEASE_VULNERABILITY_SCAN="false"), self.assertRaisesRegex(ValueError, "scan setting"):
+            with patch.dict(os.environ, RELEASE_VULNERABILITY_SCAN="true"), self.assertRaisesRegex(ValueError, "scan setting"):
                 self.qualify()
             self.sign.assert_not_called()
             verify.side_effect = ValueError("bad image evidence")
@@ -166,8 +165,6 @@ class Qualification(unittest.TestCase):
         self.assertEqual(self.tip.call_count, 2)
         self.assertEqual(self.blobs.call_count, 2)
         self.assertEqual(self.verify.call_count, 2)
-        self.assertEqual(self.assess.call_count, 2)
-        self.assess.assert_called_with(b"verified inventory", scan=True)
         self.previous.assert_called_once_with(REPO, RECORD, self.policy, predecessor=True)
         # Components sign concurrently, so match each call to its component by digest.
         by_digest = {call.args[1]: call.args for call in self.sign.call_args_list}
@@ -178,11 +175,6 @@ class Qualification(unittest.TestCase):
             self.assertEqual(predicate, continuous.test_predicate(REPO, SOURCE, signer, tests))
             self.verify.assert_any_call(REPO, SOURCE, signer, image, digest, tests)
 
-    def test_reused_inventory_fails_before_any_signature(self):
-        self.assess.side_effect = [None, ValueError("new advisory")]
-        with self.assertRaisesRegex(ValueError, "new advisory"):
-            self.qualify()
-        self.sign.assert_not_called()
 
     def test_before_signing(self):
         for key in ("QUALIFIER_SHA", "QUALIFIER_WORKFLOW", "GITHUB_EVENT_NAME", "RUNNER_ENVIRONMENT",
@@ -295,29 +287,6 @@ class Qualification(unittest.TestCase):
             qualify.qualify(REPO, self.record, self.policy, stage=True)
         prepare.assert_not_called()
         stage.assert_not_called()
-
-
-class Assessment(unittest.TestCase):
-    def test_scanner_receives_only_inventory_and_database(self):
-        with tempfile.TemporaryDirectory() as db, patch.dict(os.environ, GRYPE_DB_CACHE_DIR=db, GH_TOKEN="fixture"):
-            report = {"descriptor": {"name": "grype", "version": "0.122.1", "db": {"status": {"valid": True}}}, "matches": []}
-
-            def run(args, cwd, env, **kwargs):
-                self.assertEqual(args[1:4], ["sbom:inventory.json", "--fail-on", "high"])
-                self.assertNotIn("GH_TOKEN", env)
-                self.assertEqual(env["GRYPE_DB_AUTO_UPDATE"], "false")
-                self.assertEqual(Path(cwd, "inventory.json").read_bytes(), b"verified")
-                return subprocess.CompletedProcess(args, 0, stdout=json.dumps(report))
-
-            with patch.object(subprocess, "run", side_effect=run):
-                qualify.assess_inventory(b"verified")
-                for change in ({"matches": [{"vulnerability": {"severity": "High"}}]},
-                               {"ignoredMatches": [{}]}, {"descriptor": {"name": "grype", "version": "0.122.1", "db": {"status": {"valid": False}}}}):
-                    with patch.dict(report, change), self.assertRaises(ValueError):
-                        qualify.assess_inventory(b"verified")
-            for code in (1, 2):
-                with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], code)), self.assertRaises(ValueError):
-                    qualify.assess_inventory(b"verified")
 
 
 class SkippedAssessment(unittest.TestCase):

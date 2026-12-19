@@ -343,7 +343,7 @@ jobs:
         with:
           install: false
           cache: false
-      - run: .ci/scripts/install-tools.sh oras syft grype gh
+      - run: .ci/scripts/install-tools.sh oras syft gh
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
@@ -352,7 +352,6 @@ jobs:
       - uses: ./.ci/actions/oci-evidence
         with:
           revision: ${{ job.workflow_sha }}
-          restore-grype: ${{ inputs.candidate-phase == 'evidence' && 'true' || 'false' }}
           kind: image
           image: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-image || needs.build.outputs.image }}
           root: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-digest || needs.build.outputs.digest }}

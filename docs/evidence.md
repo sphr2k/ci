@@ -11,7 +11,6 @@ release qualification to immutable subjects.
 | SLSA v1 build provenance (https://slsa.dev/provenance/v1) | required | required |
 | Signed SPDX 2.3 (https://spdx.dev/Document/v2.3) | platform manifest inventory | Syft final image scan |
 | in-toto test result (https://in-toto.io/attestation/test-result/v0.1) | complete qualification | platform-specific runtime test |
-| Vulnerability evidence | verify all child assessments | assessed final image |
 
 The `ghcr-v1` profile authenticates each digest with signed attestations.
 Use the locked `@actions/attest` 3.2.0 toolkit, ORAS 1.4.0 and GitHub CLI
@@ -22,7 +21,7 @@ Test result uses standard in-toto v0.1 with result PASSED, configuration Resourc
 
 ## Verification and release
 
-Independently enumerate the index and verify exactly the required platforms and subject digests. Verify the GitHub OIDC issuer and workflow identity; verify each GitHub attestation using gh attestation verify with source repo, commit/ref, signer workflow/revision, hosted-runner policy and exact predicate URI. Validate verified payloads (not unverified JSON): source and invocation, required tests, no warnings/failures, inventory consistency and SBOM/vulnerability policy. Select evidence for the current run and attempt using the invocation URI in the verified signing certificate. A reproducible digest can have evidence from earlier attempts. The required predicates and the SBOM-to-vulnerability comparison use only evidence signed for the current attempt. Check the SLSA payload against the verified source, caller workflow, signer and invocation claims. Reject missing, mismatched, conflicting or unsupported evidence for the current attempt. Before reservation, use "Re-run all jobs" to keep source and build evidence on one attempt. Installer recovery after publication follows the separate policy below. Fail closed on registry/network errors, with bounded retries only. Promote immutable digest with crane only after complete verification; verify tag resolution afterwards. Document public vs private package access and downstream verification.
+Independently enumerate the index and verify exactly the required platforms and subject digests. Verify the GitHub OIDC issuer and workflow identity; verify each GitHub attestation using gh attestation verify with source repo, commit/ref, signer workflow/revision, hosted-runner policy and exact predicate URI. Validate verified payloads (not unverified JSON): source and invocation, required tests, no warnings/failures, inventory consistency and SBOM policy. Select evidence for the current run and attempt using the invocation URI in the verified signing certificate. A reproducible digest can have evidence from earlier attempts. The required predicates use only evidence signed for the current attempt. Check the SLSA payload against the verified source, caller workflow, signer and invocation claims. Reject missing, mismatched, conflicting or unsupported evidence for the current attempt. Before reservation, use "Re-run all jobs" to keep source and build evidence on one attempt. Installer recovery after publication follows the separate policy below. Fail closed on registry/network errors, with bounded retries only. Promote immutable digest with crane only after complete verification; verify tag resolution afterwards. Document public vs private package access and downstream verification.
 
 The reference workflow is not a production release contract implementation until all required gates pass. No stable tags until that acceptance is recorded.
 
@@ -53,7 +52,7 @@ A consumer verifies both attestations against the expected caller repository, pr
 
 ## Go source checks
 
-Race, static analysis and online vulnerability checks execute on each run.
+Race tests and static analysis execute on each run.
 The isolated protected-main release job signs the run, attempt, source SHA and
 module directory as `go-source-check.txt` only after all three pass. Builders
 verify that exact file through GHCR before signing artifacts. PRs never publish
@@ -65,7 +64,7 @@ This source proof is separate from OCI artifact and release provenance.
 Protected-main releases that verify OCI evidence in the finalizer can prepare
 CLI and runtime candidates while the source checks run. The platform attestations
 cover only the corresponding archive or runtime qualification, plus the
-platform provenance, SBOM and vulnerability assessment.
+platform provenance and SBOM.
 
 The preparation workflow attests its qualification receipt only after the
 exact archive or runtime smoke requirements pass. The receipt binds the index,
@@ -100,14 +99,7 @@ another attempt or run. A later source must descend from the release on
 protected main and have the identical installer workflow blob. Conflicting
 results fail closed. Never change the release record to retry installation.
 
-Coordinated platform scans may restore an already prepared Grype database
-from the repository's protected-main cache. The key includes the current
-official archive checksum, pinned Grype version and runner platform. Only
-protected main prepares the cache. A restore must match the current archive
-identity and the recorded SHA-256 checksums of the hydrated database and its
-metadata. Missing or invalid cache entries use the normal fresh database
-download. The scanner still checks the database and applies the same
-vulnerability threshold to the exact platform SBOM.
+Vulnerability assessment belongs to operations outside CI. No source, build, qualification or promotion job runs a vulnerability scanner. Retain the signed inventories for periodic assessment by immutable digest.
 
 ## Registry reader migration
 

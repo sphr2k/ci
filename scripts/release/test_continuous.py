@@ -430,10 +430,10 @@ class VulnerabilityScanPolicy(unittest.TestCase):
         continuous.require_vulnerability(skipped, {"vulnerabilityScan": "off"}, sboms)
         continuous.require_vulnerability(passed, {"vulnerabilityScan": "off"}, sboms)  # an earlier real scan stays valid
         bad = dict(skipped, scanner="grype@1.0.0")
-        for predicate, spec, message in ((skipped, {}, "mismatch"), (bad, {"vulnerabilityScan": "off"}, "not skipped")):
+        for predicate, spec, message in ((bad, {}, "not skipped"), (bad, {"vulnerabilityScan": "off"}, "not skipped")):
             with self.assertRaisesRegex(ValueError, message):
                 continuous.require_vulnerability(predicate, spec, sboms)
-        with patch.dict(os.environ, RELEASE_VULNERABILITY_SCAN="false"), self.assertRaisesRegex(ValueError, "differs"):
+        with patch.dict(os.environ, RELEASE_VULNERABILITY_SCAN="true"), self.assertRaisesRegex(ValueError, "differs"):
             continuous.require_scan_setting({})
 
 class ImageRecordPolicyTests(unittest.TestCase):
@@ -518,9 +518,7 @@ class ImageRecordPolicyTests(unittest.TestCase):
             {"referenceType": "purl", "referenceLocator": "pkg:pypi/example@1"}]}]}
         canonical = json.dumps(sbom, sort_keys=True, separators=(",", ":")).encode()
         predicates = {continuous.PROVENANCE: {}, continuous.SBOM: sbom,
-                      continuous.TEST_RESULT: continuous.test_predicate(REPO, SOURCE, artifact["build"]["signer"], spec["buildTests"]),
-                      continuous.VULNERABILITY: {"result": "PASSED", "threshold": "high", "scanner": "grype@1.2.3",
-                                                "reportSha256": "a" * 64, "sbomSha256": hashlib.sha256(canonical).hexdigest()}}
+                      continuous.TEST_RESULT: continuous.test_predicate(REPO, SOURCE, artifact["build"]["signer"], spec["buildTests"])}
         def proof(kind):
             return [{"verificationResult": {"statement": {"subject": [{"name": image, "digest": {"sha256": digest[7:]}}],
                     "predicateType": kind, "predicate": predicates[kind]}, "signature": {"certificate": {}}}}]
@@ -528,6 +526,6 @@ class ImageRecordPolicyTests(unittest.TestCase):
         with patch.object(continuous.registry_verify, "verify_all", return_value=proofs), \
              patch.object(continuous.evidence, "verify_provenance"):
             self.assertEqual(continuous.verify_image_evidence(REPO, artifact, spec, digest), canonical)
-            predicates[continuous.VULNERABILITY]["sbomSha256"] = "0" * 64
+            sbom["packages"] = []
             with self.assertRaises(ValueError):
                 continuous.verify_image_evidence(REPO, artifact, spec, digest)

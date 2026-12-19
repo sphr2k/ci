@@ -2,12 +2,12 @@
 # Build generic installation media. Release authorization is the caller's responsibility.
 set -euo pipefail
 if [[ $# != 5 ]]; then
-    echo "Usage: $0 image@sha256:digest iso|qcow2 amd64|arm64 disk-size-MB output" >&2
+    echo "Usage: $0 image@sha256:digest iso|qcow2|rpi4-raw amd64|arm64 disk-size-MB output" >&2
     exit 2
 fi
 image=$1 format=$2 arch=$3 size=$4 output=$5
 [[ $image =~ ^[^[:space:]@]+@sha256:[a-f0-9]{64}$ ]] || exit 2
-case "$format/$arch" in iso/amd64|iso/arm64|qcow2/amd64|qcow2/arm64) ;; *) exit 2 ;; esac
+case "$format/$arch" in rpi4-raw/arm64) [[ $image == ghcr.io/sphr2k/platform/kairos-k3s-rpi4@* ]] || exit 2 ;; iso/amd64|iso/arm64|qcow2/amd64|qcow2/arm64) ;; *) exit 2 ;; esac
 [[ $size =~ ^[0-9]+$ && ${#size} -le 6 ]] || exit 2
 (( 10#$size >= 12000 && 10#$size <= 200000 )) || exit 2
 # Refuse to mix artifacts from different builds.
@@ -17,7 +17,18 @@ name="kairos-debian13-incus-$arch"
 auroraboot=quay.io/kairos/auroraboot:v4.7.0@sha256:cba8ccbc0914e439945b1d370e609c4ce70d5f1c1533d34506581243f3824899
 docker pull --platform "linux/$arch" "$image"
 [[ $(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image") == "linux/$arch" ]]
-if [[ $format == iso ]]; then
+if [[ $format == rpi4-raw ]]; then
+    docker run --rm --privileged -v "$output:/output" -v /var/run/docker.sock:/var/run/docker.sock \
+        "$auroraboot" --set disable_http_server=true --set disable_netboot=true --set state_dir=/output \
+        --set disk.raw=true --set arch=arm64 --set "container_image=oci:$image"
+    disks=("$output"/*.raw)
+    [[ ${#disks[@]} == 1 && -s ${disks[0]} ]]
+    offset=$(sfdisk --json "${disks[0]}" | jq -er '.partitiontable | .sectorsize * .partitions[0].start')
+    for file in start4.elf bcm2711-rpi-4-b.dtb u-boot.bin EFI/BOOT/bootaa64.efi; do
+        mdir -i "${disks[0]}@@$offset" "::/$file" >/dev/null
+    done
+elif [[ $format == iso ]]; then
+    if [[ $image == ghcr.io/sphr2k/platform/kairos-k3s@* ]]; then name="kairos-k3s-$arch"; fi
     docker tag "$image" kairos-verified:local
     docker run --rm --platform "linux/$arch" -v "$output:/output" -v /var/run/docker.sock:/var/run/docker.sock \
         "$auroraboot" build-iso --override-name "$name" --output /output oci:kairos-verified:local

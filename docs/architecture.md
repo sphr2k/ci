@@ -100,3 +100,13 @@ image promotion gate. Disk size must accommodate the selected image and slots;
 AuroraBoot can reject insufficient space even within the input bounds.
 
 See [stack delivery](stack-cd.md) for the reusable [tofu-stack](../.github/workflows/tofu-stack.yml) OpenTofu execution contract and PR/dispatch approval boundary.
+
+### Platform host installation media
+
+The on-demand platform-kairos-media workflow accepts only the protected
+platform caller. It verifies the source commit, run, attempt and pinned
+Kairos producer through registry provenance before running AuroraBoot.
+Generic amd64 yields a BIOS/UEFI ISO. The Pi 4 variant yields an arm64 RAW
+disk with firmware and U-Boot. Both include OCI_IMAGE and SHA256SUMS in the
+artifact. No host configuration is supplied. The independent Incus release
+and approval checks remain in kairos-iso.

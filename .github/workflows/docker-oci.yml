@@ -69,7 +69,7 @@ jobs:
         run: |
           set -euo pipefail
           case "$PLATFORMS" in
-            linux/amd64|linux/amd64,linux/arm64) ;;
+            linux/amd64|linux/arm64|linux/amd64,linux/arm64) ;;
             *) printf 'Unsupported platform list: %s\n' "$PLATFORMS" >&2; exit 1 ;;
           esac
           IFS=, read -ra platforms <<< "$PLATFORMS"

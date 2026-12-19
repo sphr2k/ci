@@ -9,6 +9,8 @@ The release record binds a protected source commit to immutable OCI artifacts an
 
 A repository can use both profiles. Versioned callers continue to use their existing Git tags, record fields, verification policies and optional OCI distribution. A versioned consumer uses the released version for discovery. A continuous caller needs no Git tag, GitHub Release, or SemVer input. A Git commit identifies source. An OCI digest identifies exact record or artifact bytes. Build cache keys have no standing in either profile.
 
+[Composing OCI components](oci-component-contract.md) specifies the proposed common qualification input for packages and native images.
+
 ## Continuous record and policy
 
 | Record field | Required contents |

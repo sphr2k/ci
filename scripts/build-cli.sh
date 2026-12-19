@@ -23,7 +23,8 @@ jq -n --arg binary "$binary" --arg target "$target" --arg version "$version" --a
      mod_timestamp:"{{.CommitTimestamp}}"
    } | .archives[0].builds_info = {owner:"root",group:"root"}
    end' > "$config"
-goreleaser release --snapshot --clean --config "$config"
+# Compile the same four targets with bounded memory pressure on hosted runners.
+GOMAXPROCS=2 GOFLAGS=-p=2 goreleaser release --snapshot --clean --parallelism 1 --config "$config"
 mkdir "$out"
 for platform in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
   archive="$binary"_"$platform".tar.gz

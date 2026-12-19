@@ -45,7 +45,7 @@ jobs:
       target: ${{ needs.configuration.outputs.target }}
       image-name: ${{ needs.configuration.outputs.image-name }}
       platforms: ${{ needs.configuration.outputs.platforms }}
-      smoke-entrypoint: /usr/local/bin/k3s
+      smoke-entrypoint: /usr/bin/k3s
       publish-on-dispatch: true
   provenance:
     needs: [configuration, build]

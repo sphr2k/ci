@@ -1,3 +1,5 @@
+> Maintainers: [central ADR catalogue](https://github.com/sphr2k/architecture/blob/main/docs/adr/ci/INDEX.md) is authoritative. This local page preserves existing links and, where applicable, the public reading copy.
+
 # Architecture decisions
 
 - [001 — Language-neutral CI](001-language-neutral.md)

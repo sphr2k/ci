@@ -39,6 +39,7 @@ jobs:
     permissions:
       contents: read
       packages: write
+      id-token: write
     with:
       build-timeout-minutes: 60
       bake-file: projects/kairos/docker-bake.hcl

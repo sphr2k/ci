@@ -5,12 +5,16 @@ on:
       - .github/workflows/docker-oci.yml
       - .github/workflows/docker-oci-arm64-test.yml
       - tests/docker-oci-arm64/**
+concurrency:
+  group: ${{ github.workflow }}-caller-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 permissions: {}
 jobs:
   image:
     uses: ./.github/workflows/docker-oci.yml
     permissions:
       contents: read
+      packages: write
     with:
       bake-file: tests/docker-oci-arm64/docker-bake.hcl
       image-name: arm64-integration

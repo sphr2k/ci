@@ -10,6 +10,8 @@ IMAGE = "example.invalid/kairos@sha256:" + "a" * 64
 class MediaTests(unittest.TestCase):
     def test_invalid_inputs_fail_before_creating_output(self):
         for image, fmt, arch, size in [
+            (IMAGE, "rpi4-raw", "arm64", "16000"),
+            (IMAGE, "rpi4-raw", "amd64", "16000"),
             ("mutable:latest", "iso", "amd64", "16000"),
             (IMAGE, "raw", "arm64", "16000"),
             (IMAGE, "qcow2", "riscv64", "16000"),

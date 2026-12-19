@@ -1,4 +1,4 @@
-> Maintainers: [central ADR catalogue](https://github.com/sphr2k/architecture/blob/main/docs/adr/ci/INDEX.md) is authoritative. This local page preserves existing links and, where applicable, the public reading copy.
+> CI-specific decisions live here. Maintainers can find cross-repository decisions in the [shared ADR catalogue](https://github.com/sphr2k/architecture/blob/main/docs/adr/README.md).
 
 # Architecture decisions
 

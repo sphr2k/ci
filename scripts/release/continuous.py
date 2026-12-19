@@ -319,6 +319,19 @@ def is_ancestor(repo, previous, source):
     return comparison["status"] == "ahead" and comparison["merge_base_commit"]["sha"] == previous
 
 
+def verify_existing_oci(repo, artifact, kind):
+    """Verify the existing Go runtime or CLI evidence under its original policy."""
+    build = artifact["build"]
+    signer = build["signer"]
+    environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_REF=SOURCE_REF,
+                       GITHUB_SHA=build["sourceRevision"], GITHUB_RUN_ID=signer["runId"],
+                       GITHUB_RUN_ATTEMPT=signer["runAttempt"], EVIDENCE_TRANSPORT=build["transport"],
+                       CLI_QUALIFICATION="native", RELEASE_CLI_ARCHIVES="", PYTHONDONTWRITEBYTECODE="1")
+    finalize.command(str(finalize.SCRIPTS / "verify-oci.sh"), kind, artifact["repository"], artifact["digest"],
+                     f"{signer['workflow']}@{signer['revision']}", signer["revision"],
+                     env=environment, capture=False, output=sys.stderr)
+
+
 def verify_components(repo, record, policy):
     source = record["sourceRevision"]
 
@@ -327,7 +340,7 @@ def verify_components(repo, record, policy):
         spec = policy["components"][name]
         image, digest = artifact["repository"], artifact["digest"]
         build = artifact["build"]
-        original, signer = build["sourceRevision"], build["signer"]
+        original = build["sourceRevision"]
         reused = original != source
         if reused:
             finalize.require(is_ancestor(repo, original, source), "reused build is outside the release source history")
@@ -341,13 +354,7 @@ def verify_components(repo, record, policy):
             for child in platforms.values():
                 verify_image_evidence(repo, artifact, spec, child)
         else:
-            environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_REF=SOURCE_REF, GITHUB_SHA=original,
-                               GITHUB_RUN_ID=signer["runId"], GITHUB_RUN_ATTEMPT=signer["runAttempt"],
-                               EVIDENCE_TRANSPORT=build["transport"], CLI_QUALIFICATION="native", RELEASE_CLI_ARCHIVES="",
-                               PYTHONDONTWRITEBYTECODE="1")
-            finalize.command(str(finalize.SCRIPTS / "verify-oci.sh"), "image" if spec["kind"] == "runtime" else "cli",
-                             image, digest, f"{signer['workflow']}@{signer['revision']}", signer["revision"],
-                             env=environment, capture=False, output=sys.stderr)
+            verify_existing_oci(repo, artifact, "image" if spec["kind"] == "runtime" else "cli")
         current_tests = set(spec.get("qualificationTests", []))
         if reused:
             current_tests.update(spec["reuseTests"])

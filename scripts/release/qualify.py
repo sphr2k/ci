@@ -107,13 +107,22 @@ def qualify(repo, record, policy, *, stage=False):
         scan = release.scan_enabled(spec)
         package = artifact["repository"]
         kind = spec["kind"]
+        original = artifact["build"]["sourceRevision"]
+        if kind == "runtime":
+            if original != source:
+                require(previous["artifacts"].get(name) == artifact and
+                        release.is_ancestor(repo, original, source), "unverified reuse identity")
+            release.verify_existing_oci(repo, artifact, "image")
+            if original != source:
+                # Caller-owned reuse tests must already be signed; never assert them here.
+                release.verify_test(repo, source, signer, package, artifact["digest"], sorted(spec["reuseTests"]))
+            return package, artifact["digest"], None
         inventory_test = {"oci": "oci-inventory", "image": "image-inventory"}.get(kind)
         require(inventory_test is not None and package.startswith(f"ghcr.io/{repo.lower()}/")
                 and spec["qualificationTests"] == [inventory_test]
                 and spec["reuseTests"] in ([], ["oci-previous-release"]),
                 "unsupported package qualification")
         tests = [inventory_test]
-        original = artifact["build"]["sourceRevision"]
         if original != source:
             require(previous["artifacts"].get(name) == artifact and
                     release.is_ancestor(repo, original, source), "unverified reuse identity")
@@ -141,6 +150,8 @@ def qualify(repo, record, policy, *, stage=False):
         require(oci_record.resolve(image, "main") == prior_digest, "prior release changed")
     def sign_component(item):
         package, digest, tests = item
+        if tests is None:
+            return
         release.sign_result(package, digest, signer, release.test_predicate(repo, source, signer, tests))
         release.verify_test(repo, source, signer, package, digest, tests)  # gh verification is serialized here
 

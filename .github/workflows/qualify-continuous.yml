@@ -48,7 +48,7 @@ jobs:
         with:
           install: false
           cache: false
-      - run: .ci/scripts/install-tools.sh gh oras ${{ inputs.vulnerability-scan && 'grype' || '' }}
+      - run: .ci/scripts/install-tools.sh gh oras cosign ${{ inputs.vulnerability-scan && 'grype' || '' }}
       - id: grype
         if: inputs.vulnerability-scan
         uses: ./.ci/actions/grype-cache

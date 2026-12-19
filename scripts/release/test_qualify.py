@@ -110,6 +110,57 @@ class Qualification(unittest.TestCase):
                 self.qualify()
             self.sign.assert_not_called()
 
+    def test_mixed_runtime_uses_existing_verifier_before_staging(self):
+        go_record, go_policy = fixture(single=True)
+        self.record["artifacts"]["web"] = go_record["artifacts"]["web"]
+        self.policy["components"]["web"] = go_policy["components"]["web"]
+        env = {"GITHUB_REPOSITORY": REPO, "RELEASE_RECORD": json.dumps(self.record),
+               "RELEASE_POLICY": json.dumps(self.policy), "RELEASE_CANDIDATES": "{}"}
+        with patch.dict(os.environ, env), \
+             patch.object(finalize, "command") as command, \
+             patch.object(oci_record, "prepare_layout", return_value=RECORD), \
+             patch.object(continuous, "stage", return_value={"digest": RECORD}) as stage, \
+             patch("sys.stdout", new_callable=io.StringIO):
+            qualify.main(["--stage"])
+            runtime = self.record["artifacts"]["web"]
+            self.assertEqual(command.call_count, 1)
+            self.assertEqual(command.call_args.args[1:4], ("image", runtime["repository"], runtime["digest"]))
+            self.assertEqual(command.call_args.kwargs["env"]["EVIDENCE_TRANSPORT"], "legacy")
+            self.assertEqual(command.call_args.kwargs["env"]["GITHUB_SHA"], SOURCE)
+            self.assertEqual(set(stage.call_args.args[1]["artifacts"]), {"web", "worker"})
+            self.assertEqual(self.sign.call_count, 1)  # Only the Worker gets a new inventory claim.
+            self.assertEqual(self.verify.call_count, 1)
+            runtime["build"]["transport"] = "ghcr-v1"
+            env["RELEASE_RECORD"] = json.dumps(self.record)
+            with patch.dict(os.environ, env):
+                qualify.main(["--stage"])
+            self.assertEqual(command.call_args.kwargs["env"]["EVIDENCE_TRANSPORT"], "ghcr-v1")
+            command.side_effect = ValueError("bad Go evidence")
+            self.sign.reset_mock()
+            stage.reset_mock()
+            with self.assertRaisesRegex(ValueError, "bad Go evidence"):
+                qualify.main(["--stage"])
+            self.sign.assert_not_called()
+            stage.assert_not_called()
+
+    def test_runtime_reuse_requires_existing_caller_test_evidence(self):
+        go_record, go_policy = fixture(single=True)
+        runtime = go_record["artifacts"]["web"]
+        runtime["build"]["sourceRevision"] = PREVIOUS
+        self.record["artifacts"]["web"] = runtime
+        self.prior["artifacts"]["web"] = copy.deepcopy(runtime)
+        self.policy["components"]["web"] = go_policy["components"]["web"]
+        with patch.object(finalize, "command"):
+            self.qualify()
+            self.verify.assert_any_call(REPO, SOURCE, self.record["qualification"], runtime["repository"],
+                                        runtime["digest"], ["test-reused-artifact"])
+            self.assertEqual(self.sign.call_count, 1)
+            self.verify.side_effect = ValueError("missing caller reuse proof")
+            self.sign.reset_mock()
+            with self.assertRaisesRegex(ValueError, "missing caller reuse proof"):
+                self.qualify()
+            self.sign.assert_not_called()
+
     def test_exact_results(self):
         self.qualify()
         self.assertEqual(self.tip.call_count, 2)

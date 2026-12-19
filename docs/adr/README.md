@@ -1,3 +1,5 @@
+> CI-specific decisions live here. Maintainers can find cross-repository decisions in the [shared ADR catalogue](https://github.com/sphr2k/architecture/blob/main/docs/adr/README.md).
+
 # Architecture decisions
 
 - [001 — Language-neutral CI](001-language-neutral.md)

@@ -154,3 +154,16 @@ Rotate the build, approval and media workflows as a set. Authorize the new
 revision in consumers before any new approval. Retain the previous pins for
 already approved images. Rolling back the caller pins does not authorize an
 image or lower the locally recorded approval sequence.
+
+## Platform Kairos approval v1
+
+The predicate type is `https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1`.
+Only a first-attempt owner dispatch on protected platform main may approve a
+candidate. The immutable subject must match both the build and approval.
+Verify their distinct pinned reusable workflows independently. Match the
+approval's string fields `source`, `run` and `attempt` against build provenance,
+`variant` against the selected image, and `approvalRun` against the signing
+run URL. Require channel `k3s` and an integer `sequence` greater than the last
+accepted approval for the host. Sequence is the caller workflow run number.
+A new approval needs a fresh dispatch. Host maintenance and recovery gates
+remain local. An approval does not initiate a reboot.

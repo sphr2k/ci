@@ -1,0 +1,94 @@
+name: Platform Kairos OCI candidate
+on:
+  workflow_call:
+    inputs:
+      variant:
+        type: string
+        required: true
+    outputs:
+      image:
+        value: ${{ jobs.provenance.outputs.image }}
+      digest:
+        value: ${{ jobs.provenance.outputs.digest }}
+permissions: {}
+jobs:
+  configuration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions: {}
+    outputs:
+      target: ${{ steps.variant.outputs.target }}
+      image-name: ${{ steps.variant.outputs.image-name }}
+      platforms: ${{ steps.variant.outputs.platforms }}
+    steps:
+      - id: variant
+        env:
+          VARIANT: ${{ inputs.variant }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == sphr2k/platform ]] || exit 1
+          case "$VARIANT" in
+            generic) target=image; name=kairos-k3s; platforms=linux/amd64,linux/arm64 ;;
+            rpi4) target=rpi4; name=kairos-k3s-rpi4; platforms=linux/arm64 ;;
+            *) exit 1 ;;
+          esac
+          printf 'target=%s\nimage-name=%s\nplatforms=%s\n' "$target" "$name" "$platforms" >> "$GITHUB_OUTPUT"
+  build:
+    needs: configuration
+    uses: ./.github/workflows/docker-oci.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    with:
+      build-timeout-minutes: 60
+      bake-file: projects/kairos/docker-bake.hcl
+      target: ${{ needs.configuration.outputs.target }}
+      image-name: ${{ needs.configuration.outputs.image-name }}
+      platforms: ${{ needs.configuration.outputs.platforms }}
+      smoke-entrypoint: /usr/bin/k3s
+      publish-on-dispatch: true
+  provenance:
+    needs: [configuration, build]
+    if: needs.build.outputs.digest != '' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    outputs:
+      image: ${{ steps.attest.outputs.image }}
+      digest: ${{ steps.attest.outputs.digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh gh oras
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
+      - name: Attest and verify the exact candidate
+        id: attest
+        env:
+          IMAGE: ${{ needs.build.outputs.image }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+          IMAGE_NAME: ${{ needs.configuration.outputs.image-name }}
+          REVISION: ${{ job.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == sphr2k/platform ]] || exit 1
+          [[ "$IMAGE_NAME" == kairos-k3s || "$IMAGE_NAME" == kairos-k3s-rpi4 ]] || exit 1
+          [[ "$IMAGE" == "ghcr.io/sphr2k/platform/$IMAGE_NAME" ]] || exit 1
+          .ci/scripts/registry/publish.sh "$IMAGE" "$DIGEST" sphr2k/ci/.github/workflows/platform-kairos-release.yml "$REVISION"
+          printf 'image=%s\ndigest=%s\n' "$IMAGE" "$DIGEST" >> "$GITHUB_OUTPUT"

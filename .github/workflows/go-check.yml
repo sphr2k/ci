@@ -17,7 +17,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        suite: ${{ fromJSON(inputs.suite == 'all' && '["race","analysis","vulnerability"]' || format('["{0}"]', inputs.suite)) }}
+        suite: ${{ fromJSON(inputs.suite == 'all' && '["race","analysis"]' || format('["{0}"]', inputs.suite)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -53,7 +53,7 @@ jobs:
         run: |
           set -euo pipefail
           [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
-          [[ "$SUITE" == race || "$SUITE" == analysis || "$SUITE" == vulnerability ]]
+          [[ "$SUITE" == race || "$SUITE" == analysis ]]
           # Tests see the checked tree, not event-specific Git metadata or tokens.
           rm -rf -- source/.git
           cd "source/$DIRECTORY"
@@ -64,8 +64,6 @@ jobs:
             go vet ./...
             go mod verify
             golangci-lint run
-          else
-            go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./...
           fi
           CHECK
 

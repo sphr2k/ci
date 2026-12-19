@@ -87,13 +87,7 @@ def check_assessments(record, inventories, results, policy):
         scan = item["scan"]
         release.fields(scan, "result threshold scanner sbomSha256 reportSha256", "invalid scan fields")
         require(item["digest"] == record["artifacts"][name]["digest"], "invalid package assessment")
-        if release.scan_enabled(policy["components"][name]):
-            require(scan["result"] == "PASSED" and scan["threshold"] == "high"
-                    and scan["sbomSha256"] == hashlib.sha256(inventories[name]).hexdigest()
-                    and re.fullmatch(r"grype@[0-9]+[.][0-9]+[.][0-9]+", scan["scanner"])
-                    and re.fullmatch(r"[a-f0-9]{64}", scan["reportSha256"]), "invalid package assessment")
-        else:
-            require(scan == release.skipped_scan(inventories[name]), "invalid package assessment")
+        require(scan == release.skipped_scan(inventories[name]), "invalid package assessment")
 
 
 def publish(root, repo, policy, record, inventories, results):

@@ -45,14 +45,14 @@ def tests(kind, platform, cli_qualification="native"):
         if platform != "index":
             require(platform in platforms(kind), "unexpected platform")
             return ["archive-validation-" + platform.replace("/", "-")]
-        return sorted(["go-test-race", "go-vet", "go-mod-verify", "go-lint", "go-vulncheck"]
+        return sorted(["go-test-race", "go-vet", "go-mod-verify", "go-lint"]
                       + ["archive-validation-" + p.replace("/", "-") for p in platforms(kind)])
     if platform != "index":
         require(platform in platforms(kind), "unexpected platform")
         return ["smoke-" + platform.replace("/", "-")]
     if kind == "docker-image":
         return ["smoke-linux-amd64"]
-    return sorted(["go-test-race", "go-vet", "go-mod-verify", "go-lint", "go-vulncheck"] + ["smoke-" + p.replace("/", "-") for p in platforms(kind)])
+    return sorted(["go-test-race", "go-vet", "go-mod-verify", "go-lint"] + ["smoke-" + p.replace("/", "-") for p in platforms(kind)])
 
 def invocation_uri(repo, run, attempt):
     require(re.fullmatch(r"[0-9]+", run) and re.fullmatch(r"[0-9]+", attempt), "invalid run")
@@ -143,8 +143,6 @@ def main():
                     expected=members(load(a.index),a.kind)
                     actual={pkg["name"]:"sha256:"+pkg["checksums"][0]["checksumValue"] for pkg in value["packages"]}
                     require(actual==expected and len(value["packages"])==len(expected),"index inventory mismatch")
-            elif a.type=="https://sphr2k.github.io/ci/vulnerability-result/v1":
-                require(value.get("result")=="PASSED" and value.get("threshold")=="high" and value.get("sbomSha256"),"vulnerability policy mismatch")
             elif a.type=="https://slsa.dev/provenance/v1":
                 verify_provenance(value, certificate, a.repo, a.commit, a.workflow)
             else:

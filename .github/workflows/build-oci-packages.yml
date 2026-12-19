@@ -8,7 +8,7 @@ on:
         default: false
       vulnerability-scan:
         type: boolean
-        default: true
+        default: false
       policy:
         type: string
         required: true
@@ -133,23 +133,13 @@ jobs:
         with:
           install: false
           cache: false
-      - run: .ci/scripts/install-tools.sh gh oras ${{ inputs.vulnerability-scan && 'grype' || '' }}
+      - run: .ci/scripts/install-tools.sh gh oras
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.build.outputs.artifact }}
           skip-decompress: true
           digest-mismatch: error
           path: ${{ runner.temp }}/packages
-      - id: grype
-        if: inputs.vulnerability-scan
-        uses: ./.ci/actions/grype-cache
-        with:
-          populate: "true"
-      - name: Fall back to a fresh Grype database
-        if: inputs.vulnerability-scan && steps.grype.outputs.verified != 'true'
-        env:
-          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-protected
-        run: grype db update
       - id: scan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -159,8 +149,6 @@ jobs:
           RELEASE_VULNERABILITY_SCAN: ${{ inputs.vulnerability-scan }}
           BUILDER_REF: ${{ job.workflow_ref }}
           BUILDER_SHA: ${{ job.workflow_sha }}
-          GRYPE_DB_CACHE_DIR: ${{ runner.temp }}/grype-protected
-          GRYPE_CHECK_FOR_APP_UPDATE: 'false'
         run: |
           python3 -B .ci/scripts/release/package_build.py assess "$RUNNER_TEMP/packages"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"

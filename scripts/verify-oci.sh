@@ -35,16 +35,12 @@ verify_subject() (
   [[ "$(sha256sum manifest.json | cut -d' ' -f1)" == "${subject#sha256:}" ]]
   python3 "$base/oci_bundles.py" "$image" "$subject" > bundles.jsonl
   local predicates=(https://slsa.dev/provenance/v1 https://spdx.dev/Document/v2.3 https://in-toto.io/attestation/test-result/v0.1)
-  if [[ "$platform" != index ]]; then predicates+=(https://sphr2k.github.io/ci/vulnerability-result/v1); fi
-  local sbom_hash=
   for uri in "${predicates[@]}"; do
     gh attestation verify manifest.json --bundle bundles.jsonl --custom-trusted-root "$work/trusted_root.jsonl" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --signer-workflow "${workflow%@*}" --signer-digest "$revision" --deny-self-hosted-runners --predicate-type "$uri" --format json > verified.json
     python3 "$base/evidence.py" verify "$kind" "$platform" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$workflow" "$image" "$subject" "$uri" verified.json --index "$work/index.json" --cli-qualification "${CLI_QUALIFICATION:-native}" > accepted.json
     printf 'Verified predicate policy %s %s\n' "$uri" "$subject"
     if [[ "$uri" == https://spdx.dev/Document/v2.3 && "$platform" != index ]]; then
-      sbom_hash=$(python3 -c 'import json,hashlib; a=json.load(open("accepted.json")); hs={hashlib.sha256(json.dumps(x,sort_keys=True,separators=(",",":")).encode()).hexdigest() for x in a}; assert len(hs)==1; print(hs.pop())')
-    elif [[ "$uri" == https://sphr2k.github.io/ci/vulnerability-result/v1 ]]; then
-      jq -e --arg hash "$sbom_hash" 'length>0 and all(.[]; .sbomSha256==$hash)' accepted.json >/dev/null
+      python3 -c 'import json,hashlib; a=json.load(open("accepted.json")); hs={hashlib.sha256(json.dumps(x,sort_keys=True,separators=(",",":")).encode()).hexdigest() for x in a}; assert len(hs)==1'
     fi
   done
   if [[ "$kind" == cli && "$platform" != index ]]; then

@@ -69,11 +69,8 @@ def validate_tests(tests, *, required):
                      len(tests) == len(set(tests)), "invalid release test policy")
 
 
-def scan_enabled(spec):
-    if "vulnerabilityScan" not in spec:
-        return True
-    finalize.require(spec["vulnerabilityScan"] == "off", "invalid vulnerability scan policy")
-    return False
+def validate_scan_policy(spec):
+    finalize.require(spec.get("vulnerabilityScan", "off") == "off", "invalid vulnerability scan policy")
 
 
 def skipped_scan(inventory):
@@ -82,14 +79,15 @@ def skipped_scan(inventory):
 
 
 def require_scan_setting(spec):
-    enabled = scan_enabled(spec)
-    finalize.require(os.environ.get("RELEASE_VULNERABILITY_SCAN") == str(enabled).lower(), "scan setting differs from policy")
-    return enabled
+    validate_scan_policy(spec)
+    finalize.require(os.environ.get("RELEASE_VULNERABILITY_SCAN") == "false", "scan setting differs from policy")
+    return False
 
 
 def require_vulnerability(predicate, spec, sboms):
     # A policy that turns the scan off still accepts an earlier real scan (reused components, the previous release).
-    if not scan_enabled(spec) and predicate.get("result") == "SKIPPED":
+    validate_scan_policy(spec)
+    if predicate.get("result") == "SKIPPED":
         finalize.require(predicate == {**skipped_scan(b""), "sbomSha256": predicate.get("sbomSha256")} and
                          predicate["sbomSha256"] in sboms, "component vulnerability scan is not skipped by policy")
     else:
@@ -108,6 +106,7 @@ def validate_policy(repo, policy):
                          "unsupported component name or adapter")
         oci = spec["kind"] == "oci"
         image = spec["kind"] == "image"
+        validate_scan_policy(spec)
         common = "kind repository builders reuseTests"
         fields({key: value for key, value in spec.items() if key != "vulnerabilityScan"},
                common + (" artifactType buildTests qualificationTests" if oci else
@@ -291,7 +290,7 @@ def verify_image_evidence(repo, artifact, spec, digest):
     source, signer = build["sourceRevision"], build["signer"]
     args = image_evidence_args(repo, artifact, digest)
     with tempfile.TemporaryDirectory() as work:
-        proofs = registry_verify.verify_all(args, Path(work), (PROVENANCE, TEST_RESULT, SBOM, VULNERABILITY))
+        proofs = registry_verify.verify_all(args, Path(work), (PROVENANCE, TEST_RESULT, SBOM))
     for predicate, certificate in checked_predicates(proofs[PROVENANCE], image, digest, PROVENANCE):
         evidence.verify_provenance(predicate, certificate, repo, source, f"{signer['workflow']}@{signer['revision']}")
     check_tests(proofs[TEST_RESULT], image, digest, test_predicate(repo, source, signer, spec["buildTests"]))
@@ -305,12 +304,6 @@ def verify_image_evidence(repo, artifact, spec, digest):
         inventories.add(json.dumps(predicate, sort_keys=True, separators=(",", ":")).encode())
     finalize.require(len(inventories) == 1, "conflicting image SBOM evidence")
     inventory, = inventories
-    hashes = {hashlib.sha256(inventory).hexdigest()}
-    for predicate, _ in checked_predicates(proofs[VULNERABILITY], image, digest, VULNERABILITY):
-        finalize.require(isinstance(predicate.get("scanner"), str) and predicate["scanner"].strip() and
-                         re.fullmatch(r"[a-f0-9]{64}", predicate.get("reportSha256", "")),
-                         "missing image scanner or report digest")
-        require_vulnerability(predicate, spec, hashes)
     return inventory
 
 

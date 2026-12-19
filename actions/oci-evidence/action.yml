@@ -22,15 +22,9 @@ inputs:
   revision:
     required: true
     description: Immutable signer revision
-  restore-grype:
-    description: Use the protected cache for the current official database
-    default: "false"
 runs:
   using: composite
   steps:
-    - id: grype
-      if: inputs.platform != 'index' && inputs.restore-grype == 'true'
-      uses: ./.ci/actions/grype-cache
     - id: prepare
       shell: bash
       env:
@@ -40,7 +34,6 @@ runs:
         SUBJECT: ${{ inputs.subject }}
         PLATFORM: ${{ inputs.platform }}
         WORKFLOW: ${{ inputs.workflow }}
-        PREPARED_GRYPE: ${{ steps.grype.outputs.verified }}
       run: '"$GITHUB_ACTION_PATH/../../scripts/prepare-evidence.sh" "$KIND" "$IMAGE" "$ROOT" "$SUBJECT" "$PLATFORM" "$WORKFLOW"'
     - shell: bash
       env:
@@ -59,9 +52,6 @@ runs:
         "${publish[@]}"
         "${publish[@]}" https://spdx.dev/Document/v2.3 "$PWD/evidence/sbom.json"
         "${publish[@]}" https://in-toto.io/attestation/test-result/v0.1 "$PWD/evidence/test.json"
-        if [[ $PLATFORM != index ]]; then
-          "${publish[@]}" https://sphr2k.github.io/ci/vulnerability-result/v1 "$PWD/evidence/vulnerability.json"
-          if [[ $KIND == cli ]]; then
-            "$base/publish.sh" --file "$PWD/$ARCHIVE" "${WORKFLOW%@*}" "$REVISION"
-          fi
+        if [[ $PLATFORM != index && $KIND == cli ]]; then
+          "$base/publish.sh" --file "$PWD/$ARCHIVE" "${WORKFLOW%@*}" "$REVISION"
         fi

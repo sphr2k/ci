@@ -12,6 +12,10 @@ on:
       directory:
         type: string
         default: .
+      image-name:
+        description: Optional single package name below the caller repository, for standalone candidates
+        type: string
+        default: ''
       publish-latest:
         type: boolean
         default: false
@@ -75,8 +79,25 @@ on:
           jobs.build.outputs.digest || '' }}
 permissions: {}
 jobs:
+  validate-inputs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - env:
+          IMAGE_NAME: ${{ inputs.image-name }}
+          COORDINATED: ${{ inputs.coordinated-release }}
+        run: .ci/scripts/go-oci-image-name.sh "$GITHUB_REPOSITORY" "$IMAGE_NAME" "$COORDINATED" >/dev/null
   check:
     if: inputs.candidate-phase != 'prepare'
+    needs: validate-inputs
     permissions:
       contents: read
       packages: read
@@ -87,13 +108,13 @@ jobs:
       require-proof: ${{ inputs.coordinated-release && inputs.require-source-check-proof }}
   build:
     if: >-
-      !cancelled() &&
+      !cancelled() && needs.validate-inputs.result == 'success' &&
       ((inputs.candidate-phase == 'all' && needs.check.result == 'success') ||
        (inputs.candidate-phase == 'prepare' && inputs.coordinated-release && inputs.verify-in-finalizer && needs.check.result == 'skipped')) &&
       github.ref == 'refs/heads/main' && !github.event.repository.private &&
       ((inputs.coordinated-release && inputs.version != '' && github.ref_protected) ||
        (!inputs.coordinated-release && github.ref_protected && github.event_name == 'push'))
-    needs: check
+    needs: [check, validate-inputs]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -139,12 +160,15 @@ jobs:
           DOCKERFILE: ${{ inputs.dockerfile }}
           RELEASE_VERSION: ${{ inputs.version }}
           NATIVE_RUNTIME_PAYLOAD: ${{ inputs.native-runtime-payload }}
+          IMAGE_NAME: ${{ inputs.image-name }}
+          COORDINATED: ${{ inputs.coordinated-release }}
         run: |
           set -euo pipefail
           [[ "$TARGET" =~ ^\./[a-zA-Z0-9_./-]+$ && "$TARGET" != *..* ]]
           [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
           cd "source/$DIRECTORY"
-          export KO_DOCKER_REPO="ghcr.io/${GITHUB_REPOSITORY,,}"
+          export KO_DOCKER_REPO
+          KO_DOCKER_REPO=$("$GITHUB_WORKSPACE/.ci/scripts/go-oci-image-name.sh" "$GITHUB_REPOSITORY" "$IMAGE_NAME" "$COORDINATED")
           export CGO_ENABLED=0 GOTOOLCHAIN=local
           tag="candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           payload_args=()
@@ -266,6 +290,7 @@ jobs:
           workflow: ${{ job.workflow_ref }}
           revision: ${{ job.workflow_sha }}
   verify-qualification:
+    needs: validate-inputs
     if: >-
       inputs.candidate-phase == 'evidence' && inputs.coordinated-release && inputs.verify-in-finalizer &&
       inputs.require-source-check-proof && inputs.version != '' &&
@@ -411,7 +436,7 @@ jobs:
     if: '!inputs.coordinated-release && inputs.publish-latest && github.ref_protected && github.ref == ''refs/heads/main'''
     needs: [build, verify]
     concurrency:
-      group: image-latest-${{ github.repository }}
+      group: image-latest-${{ needs.build.outputs.image }}
       cancel-in-progress: false
     runs-on: ubuntu-24.04
     timeout-minutes: 30

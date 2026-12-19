@@ -684,6 +684,8 @@ def _stage_spdx_inputs(
             header_raw, git_path_raw = entry.split(b"\t", 1)
             mode, obj_type, _ = header_raw.decode("utf-8").split(" ")
             git_path = git_path_raw.decode("utf-8")
+            if obj_type == "commit" and mode == "160000":
+                continue
             require(obj_type == "blob" and mode in ("100644", "100755"), f"unsupported git object in spdxSourceDir: {git_path}")
             rel_sub = git_path[len(prefix):] if prefix else git_path
             rel_posix = PurePosixPath(rel_sub)

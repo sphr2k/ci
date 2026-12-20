@@ -105,7 +105,8 @@ jobs:
     with:
       directory: ${{ inputs.directory }}
       proof: ${{ inputs.source-check-proof }}
-      require-proof: ${{ inputs.coordinated-release && inputs.require-source-check-proof }}
+      standalone: ${{ !inputs.coordinated-release }}
+      require-proof: ${{ inputs.require-source-check-proof }}
   build:
     if: >-
       !cancelled() && needs.validate-inputs.result == 'success' &&

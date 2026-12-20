@@ -97,6 +97,20 @@ def select(root, directory, products, base, event):
     return levels
 
 
+def image_matrix(products, levels):
+    """Emit only fields consumed by go-oci, never arbitrary job settings."""
+    names = set()
+    rows = []
+    for product in products:
+        name = product["name"]
+        if name in names:
+            raise ValueError(f"duplicate Go product: {name}")
+        names.add(name)
+        if product.get("kind") == "image" and levels[name] == 2:
+            rows.append({"name": name, "target": product["target"]})
+    return rows
+
+
 if __name__ == "__main__":
     products = json.loads(os.environ["PRODUCTS"])
     try:
@@ -106,6 +120,7 @@ if __name__ == "__main__":
         print("Incomplete comparison, selecting all products", error)
         levels = {p["name"]: 2 for p in products}
     with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+        print("images=" + json.dumps(image_matrix(products, levels)), file=out)
         for key, threshold in (("check", 1), ("build", 2)):
             names = [name for name, level in levels.items() if level >= threshold]
             print(key, names)

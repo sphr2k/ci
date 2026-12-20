@@ -2,10 +2,25 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from go_affected import output, select
+from go_affected import image_matrix, output, select
 
 
 class Selection(unittest.TestCase):
+    def test_image_matrix(self):
+        products = [
+            {"name": "cli", "target": "./cmd/cli"},
+            {"name": "agent", "target": "./cmd/agent", "kind": "image"},
+            {"name": "operator", "target": "./cmd/operator", "kind": "image",
+             "platforms": ["linux/arm64"]},
+        ]
+        levels = {"cli": 2, "agent": 1, "operator": 2}
+        self.assertEqual(image_matrix(products, levels),
+                         [{"name": "operator", "target": "./cmd/operator"}])
+        levels["operator"] = 0
+        self.assertEqual(image_matrix(products, levels), [])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            image_matrix(products + products, levels)
+
     def test_graph(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()

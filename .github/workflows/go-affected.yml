@@ -9,6 +9,8 @@ on:
         type: string
         required: true
     outputs:
+      images:
+        value: ${{ jobs.select.outputs.images }}
       build:
         value: ${{ jobs.select.outputs.build }}
       check:
@@ -20,6 +22,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
+      images: ${{ steps.plan.outputs.images }}
       build: ${{ steps.plan.outputs.build }}
       check: ${{ steps.plan.outputs.check }}
     steps:

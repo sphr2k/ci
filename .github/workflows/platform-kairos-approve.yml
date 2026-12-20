@@ -10,7 +10,7 @@ on:
 permissions: {}
 jobs:
   approve:
-    if: github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-approve.yml@refs/heads/main' && github.ref_protected && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.run_attempt == '1'
+    if: ((inputs.variant == 'edge' && github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-edge-approve.yml@refs/heads/main') || (inputs.variant != 'edge' && github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-approve.yml@refs/heads/main')) && github.ref_protected && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -43,24 +43,8 @@ jobs:
       - name: Verify candidate and bind approval to its source run
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          case "$VARIANT" in
-            generic) image=ghcr.io/sphr2k/platform/kairos-k3s ;;
-            rpi4) image=ghcr.io/sphr2k/platform/kairos-k3s-rpi4 ;;
-            *) exit 2 ;;
-          esac
-          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ && $SOURCE =~ ^[0-9a-f]{40}$ ]]
-          [[ $RUN_ID =~ ^[1-9][0-9]*$ && $ATTEMPT =~ ^[1-9][0-9]*$ ]]
-          python3 .ci/scripts/registry_verify.py --oci "$image@$DIGEST" --repo sphr2k/platform \
-            --workflow sphr2k/ci/.github/workflows/platform-kairos-release.yml \
-            --revision 6cb7aab24ea3315227292527f102932b284f2961 --ref refs/heads/main \
-            --source "$SOURCE" --run "$RUN_ID" --attempt "$ATTEMPT" >/dev/null
-          jq -n --arg url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --argjson sequence "$GITHUB_RUN_NUMBER" --arg variant "$VARIANT" --arg source "$SOURCE" \
-            --arg run "$RUN_ID" --arg attempt "$ATTEMPT" \
-            '{channel:"k3s",approvalRun:$url,sequence:$sequence,variant:$variant,source:$source,run:$run,attempt:$attempt}' > "$RUNNER_TEMP/approval.json"
-          echo "IMAGE=$image" >> "$GITHUB_ENV"
+          REVISION: ${{ job.workflow_sha }}
+        run: python3 .ci/scripts/platform_kairos.py approve
       - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
       - name: Publish and verify the owner-authorized approval
         env:

@@ -21,18 +21,16 @@ jobs:
       image-name: ${{ steps.variant.outputs.image-name }}
       platforms: ${{ steps.variant.outputs.platforms }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
       - id: variant
         env:
           VARIANT: ${{ inputs.variant }}
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REPOSITORY" == sphr2k/platform ]] || exit 1
-          case "$VARIANT" in
-            generic) target=image; name=kairos-k3s; platforms=linux/amd64,linux/arm64 ;;
-            rpi4) target=rpi4; name=kairos-k3s-rpi4; platforms=linux/arm64 ;;
-            *) exit 1 ;;
-          esac
-          printf 'target=%s\nimage-name=%s\nplatforms=%s\n' "$target" "$name" "$platforms" >> "$GITHUB_OUTPUT"
+        run: python3 .ci/scripts/platform_kairos.py configure
   build:
     needs: configuration
     uses: ./.github/workflows/docker-oci.yml
@@ -46,7 +44,7 @@ jobs:
       target: ${{ needs.configuration.outputs.target }}
       image-name: ${{ needs.configuration.outputs.image-name }}
       platforms: ${{ needs.configuration.outputs.platforms }}
-      smoke-entrypoint: /usr/bin/k3s
+      smoke-entrypoint: ${{ inputs.variant == 'edge' && '/usr/bin/edge-envoy' || '/usr/bin/k3s' }}
       publish-on-dispatch: true
   provenance:
     needs: [configuration, build]
@@ -83,12 +81,6 @@ jobs:
         env:
           IMAGE: ${{ needs.build.outputs.image }}
           DIGEST: ${{ needs.build.outputs.digest }}
-          IMAGE_NAME: ${{ needs.configuration.outputs.image-name }}
+          VARIANT: ${{ inputs.variant }}
           REVISION: ${{ job.workflow_sha }}
-        run: |
-          set -euo pipefail
-          [[ "$GITHUB_REPOSITORY" == sphr2k/platform ]] || exit 1
-          [[ "$IMAGE_NAME" == kairos-k3s || "$IMAGE_NAME" == kairos-k3s-rpi4 ]] || exit 1
-          [[ "$IMAGE" == "ghcr.io/sphr2k/platform/$IMAGE_NAME" ]] || exit 1
-          .ci/scripts/registry/publish.sh "$IMAGE" "$DIGEST" sphr2k/ci/.github/workflows/platform-kairos-release.yml "$REVISION"
-          printf 'image=%s\ndigest=%s\n' "$IMAGE" "$DIGEST" >> "$GITHUB_OUTPUT"
+        run: python3 .ci/scripts/platform_kairos.py attest

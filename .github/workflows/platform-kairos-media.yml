@@ -42,25 +42,11 @@ jobs:
       - name: Verify exact signed source and build generic medium
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          case "$VARIANT" in
-            generic) image=ghcr.io/sphr2k/platform/kairos-k3s; format=iso; arch=amd64 ;;
-            rpi4) image=ghcr.io/sphr2k/platform/kairos-k3s-rpi4; format=rpi4-raw; arch=arm64 ;;
-            *) exit 2 ;;
-          esac
-          [[ $DIGEST =~ ^sha256:[0-9a-f]{64}$ && $SOURCE =~ ^[0-9a-f]{40}$ ]]
-          [[ $RUN_ID =~ ^[1-9][0-9]*$ && $ATTEMPT =~ ^[1-9][0-9]*$ ]]
-          python3 .ci/scripts/registry_verify.py --oci "$image@$DIGEST" --repo sphr2k/platform \
-            --workflow sphr2k/ci/.github/workflows/platform-kairos-release.yml \
-            --revision 6cb7aab24ea3315227292527f102932b284f2961 --ref refs/heads/main \
-            --source "$SOURCE" --run "$RUN_ID" --attempt "$ATTEMPT" >/dev/null
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xorriso fdisk mtools
-          .ci/scripts/kairos-media.sh "$image@$DIGEST" "$format" "$arch" 16000 "$RUNNER_TEMP/kairos-media"
+          REVISION: ${{ job.workflow_sha }}
+        run: python3 .ci/scripts/platform_kairos.py media
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: kairos-k3s-${{ inputs.variant }}
+          name: ${{ inputs.variant == 'edge' && 'kairos-edge' || format('kairos-k3s-{0}', inputs.variant) }}
           path: ${{ runner.temp }}/kairos-media/*
           if-no-files-found: error
           compression-level: 0

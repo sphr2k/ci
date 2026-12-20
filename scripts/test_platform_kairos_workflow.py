@@ -1,73 +1,55 @@
 import os
 from pathlib import Path
-import re
 import subprocess
 import tempfile
-import textwrap
 import unittest
+from unittest.mock import patch
 
-
-WORKFLOW = Path(__file__).resolve().parents[1] / ".github/workflows/platform-kairos-release.yml"
-
-
-def script_after(marker):
-    text = WORKFLOW.read_text()
-    section = text.split(marker, 1)[1]
-    match = re.search(r"        run: \|\n((?:          [^\n]*\n)+)", section)
-    if not match:
-        raise ValueError(f"missing run block after {marker}")
-    return textwrap.dedent(match.group(1))
+import platform_kairos as kairos
 
 
 class PlatformKairosWorkflowTest(unittest.TestCase):
-    def run_script(self, script, values, directory):
-        env = dict(os.environ, GITHUB_OUTPUT=str(directory / "output"), **values)
-        return subprocess.run(["bash", "-euo", "pipefail", "-c", script], cwd=directory, env=env, capture_output=True)
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.output = Path(tmp.name, "output")
+        self.env = dict(GITHUB_REPOSITORY="sphr2k/platform", GITHUB_OUTPUT=str(self.output),
+                        RUNNER_TEMP=tmp.name, VARIANT="edge", DIGEST="sha256:" + "a"*64,
+                        SOURCE="b"*40, RUN_ID="11", ATTEMPT="2", REVISION="c"*40,
+                        IMAGE="ghcr.io/sphr2k/platform/kairos-edge")
 
     def test_variant_and_repository_are_constrained(self):
-        script = script_after("      - id: variant\n")
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp)
-            cases = [
-                ("sphr2k/platform", "generic", "image-name=kairos-k3s\n"),
-                ("sphr2k/platform", "rpi4", "image-name=kairos-k3s-rpi4\n"),
-                ("sphr2k/platform", "other", None),
-                ("sphr2k/other", "rpi4", None),
-            ]
-            for repo, variant, expected in cases:
-                with self.subTest(repo=repo, variant=variant):
-                    (path / "output").unlink(missing_ok=True)
-                    result = self.run_script(script, {"GITHUB_REPOSITORY": repo, "VARIANT": variant}, path)
-                    self.assertEqual(result.returncode == 0, expected is not None)
-                    if expected:
-                        self.assertIn(expected, (path / "output").read_text())
-                    else:
-                        self.assertFalse((path / "output").exists())
+        for variant, name in [("generic", "kairos-k3s"), ("rpi4", "kairos-k3s-rpi4"), ("edge", "kairos-edge")]:
+            with patch.dict(os.environ, self.env, VARIANT=variant):
+                kairos.main("configure")
+                self.assertIn(f"image-name={name}\n", self.output.read_text())
+                self.output.unlink()
+        for change in (dict(VARIANT="other"), dict(GITHUB_REPOSITORY="other/repo")):
+            with patch.dict(os.environ, self.env, **change), self.assertRaises(ValueError):
+                kairos.main("configure")
+            self.assertFalse(self.output.exists())
 
-    def test_signing_rejects_mismatched_identity_before_publishing(self):
-        script = script_after("      - name: Attest and verify the exact candidate\n")
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp)
-            signer = path / ".ci/scripts/registry/publish.sh"
-            signer.parent.mkdir(parents=True)
-            signer.write_text("#!/bin/sh\nprintf '%s\\n' \"$@\" > called\n")
-            signer.chmod(0o755)
-            valid = {"GITHUB_REPOSITORY": "sphr2k/platform", "IMAGE_NAME": "kairos-k3s-rpi4", "IMAGE": "ghcr.io/sphr2k/platform/kairos-k3s-rpi4", "DIGEST": "sha256:" + "a" * 64, "REVISION": "b" * 40}
-            for change in ({"IMAGE": "ghcr.io/sphr2k/platform/kairos-k3s"}, {"IMAGE_NAME": "other"}, {"GITHUB_REPOSITORY": "sphr2k/other"}):
-                with self.subTest(change=change):
-                    result = self.run_script(script, {**valid, **change}, path)
-                    self.assertNotEqual(result.returncode, 0)
-                    self.assertFalse((path / "called").exists())
-            result = self.run_script(script, valid, path)
-            self.assertEqual(result.returncode, 0, result.stderr)
-            self.assertIn(valid["DIGEST"], (path / "called").read_text())
-            self.assertIn(valid["DIGEST"], (path / "output").read_text())
-            (path / "output").unlink()
-            signer.write_text("#!/bin/sh\nexit 1\n")
-            result = self.run_script(script, valid, path)
-            self.assertNotEqual(result.returncode, 0)
-            self.assertFalse((path / "output").exists())
+    @patch("platform_kairos.subprocess.run")
+    def test_attestation(self, run):
+        with patch.dict(os.environ, self.env, IMAGE="ghcr.io/sphr2k/platform/kairos-k3s"):
+            with self.assertRaises(ValueError):
+                kairos.main("attest")
+            run.assert_not_called()
+        with patch.dict(os.environ, self.env):
+            run.side_effect = subprocess.CalledProcessError(1, "sign")
+            with self.assertRaises(subprocess.CalledProcessError):
+                kairos.main("attest")
+            self.assertFalse(self.output.exists())
+            run.side_effect = None
+            kairos.main("attest")
+            self.assertIn(self.env["DIGEST"], self.output.read_text())
+            self.assertIn(self.env["DIGEST"], run.call_args.args[0])
 
-
-if __name__ == "__main__":
-    unittest.main()
+    @patch("platform_kairos.subprocess.run")
+    def test_media_verifies_edge_before_qcow2(self, run):
+        with patch.dict(os.environ, self.env):
+            kairos.main("media")
+            verify = run.call_args_list[0].args[0]
+            self.assertIn(self.env["REVISION"], verify)
+            self.assertIn(self.env["IMAGE"]+"@"+self.env["DIGEST"], verify)
+            self.assertEqual(run.call_args.args[0][2:4], ["qcow2", "amd64"])

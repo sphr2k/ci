@@ -1,0 +1,50 @@
+name: Select Go products
+on:
+  workflow_call:
+    inputs:
+      directory:
+        type: string
+        required: true
+      products:
+        type: string
+        required: true
+    outputs:
+      build:
+        value: ${{ jobs.select.outputs.build }}
+      check:
+        value: ${{ jobs.select.outputs.check }}
+permissions:
+  contents: read
+jobs:
+  select:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      build: ${{ steps.plan.outputs.build }}
+      check: ${{ steps.plan.outputs.check }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: sphr2k/ci
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh go
+      - uses: ./.ci/actions/go-cache
+        with:
+          directory: ${{ inputs.directory }}
+          scope: selection
+      - id: plan
+        uses: ./.ci/actions/go-affected
+        with:
+          directory: ${{ inputs.directory }}
+          products: ${{ inputs.products }}

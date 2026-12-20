@@ -1,0 +1,27 @@
+name: Select affected Go products
+description: Compare a full source checkout with its integration base using the installed Go toolchain
+inputs:
+  directory:
+    description: Module relative to source
+    required: true
+  products:
+    description: JSON array of name, target, optional platforms, tags and repository input globs
+    required: true
+outputs:
+  build:
+    description: JSON array of affected product names
+    value: ${{ steps.plan.outputs.build }}
+  check:
+    description: JSON array including test-only changes
+    value: ${{ steps.plan.outputs.check }}
+runs:
+  using: composite
+  steps:
+    - id: plan
+      shell: bash
+      env:
+        DIRECTORY: ${{ inputs.directory }}
+        PRODUCTS: ${{ inputs.products }}
+        BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        EVENT: ${{ github.event_name }}
+      run: python3 "$GITHUB_ACTION_PATH/../../scripts/go_affected.py"

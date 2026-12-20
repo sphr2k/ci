@@ -140,6 +140,11 @@ jobs:
           install: false
           cache: false
       - run: .ci/scripts/install-tools.sh go ko oras
+      - uses: ./.ci/actions/go-cache
+        if: inputs.dockerfile == ''
+        with:
+          directory: ${{ inputs.directory }}
+          scope: oci
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io

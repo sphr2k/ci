@@ -8,6 +8,9 @@ on:
       proof:
         type: string
         required: true
+      standalone:
+        type: boolean
+        default: false
       require-proof:
         type: boolean
         required: true
@@ -29,6 +32,9 @@ jobs:
       contents: read
       packages: read
     steps:
+      - name: Require protected main for standalone proof reuse
+        if: inputs.standalone && (github.event_name != 'push' || github.ref != 'refs/heads/main' || !github.ref_protected || github.event.repository.private)
+        run: exit 1
       - env:
           DIRECTORY: ${{ inputs.directory }}
           SOURCE_PROOF: ${{ inputs.proof }}
@@ -64,6 +70,7 @@ jobs:
       - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
         env:
           GH_TOKEN: ${{ github.token }}
+          PRODUCER: ${{ inputs.standalone && 'go-module-proof' || 'go-product' }}
           SHARED_REVISION: ${{ job.workflow_sha }}
         shell: bash
         run: |
@@ -73,7 +80,7 @@ jobs:
             sleep "$delay"
             if python3 ".ci/scripts/registry_verify.py" --file "$RUNNER_TEMP/go-source-check.txt" \
               --repo "$GITHUB_REPOSITORY" --source "$GITHUB_SHA" --ref "$GITHUB_REF" \
-              --workflow "sphr2k/ci/.github/workflows/go-product.yml" --revision "$SHARED_REVISION" \
+              --workflow "sphr2k/ci/.github/workflows/$PRODUCER.yml" --revision "$SHARED_REVISION" \
               --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" >/dev/null; then
               exit 0
             fi

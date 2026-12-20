@@ -87,7 +87,8 @@ jobs:
     with:
       directory: ${{ inputs.directory }}
       proof: ${{ inputs.source-check-proof }}
-      require-proof: ${{ inputs.coordinated-release && inputs.require-source-check-proof }}
+      standalone: ${{ !inputs.coordinated-release }}
+      require-proof: ${{ inputs.require-source-check-proof }}
   build:
     if: inputs.candidate-phase == 'all' || (inputs.candidate-phase == 'prepare' && inputs.coordinated-release && inputs.verify-in-finalizer && inputs.version != '' && github.ref_protected && github.ref == 'refs/heads/main' && !github.event.repository.private)
     runs-on: ubuntu-24.04

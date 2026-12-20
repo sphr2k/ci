@@ -5,9 +5,12 @@ inputs:
     description: Module relative to source
     required: true
   products:
-    description: JSON array of name, target, optional platforms, tags and repository input globs
+    description: JSON array of name, target, optional kind (image), platforms, tags and repository input globs
     required: true
 outputs:
+  images:
+    description: JSON array of selected image names and Go targets
+    value: ${{ steps.plan.outputs.images }}
   build:
     description: JSON array of affected product names
     value: ${{ steps.plan.outputs.build }}

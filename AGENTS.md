@@ -1,14 +1,10 @@
-# ci agent workflow
+# ci
 
-This repository owns public reusable CI workflows, scaffolding, evidence contracts and their verification. Actual private deployment configuration and credentials remain outside it. GitHub Issues are the **only actionable task/acceptance tracker**.
+At the start of each assignment, read `agents/repos/ci.md` from `sphr2k/architecture`. Resolve main once and reuse that commit for all linked guides. Resolve relative links from the guide's directory.
 
-1. Search and read the owning [issue](docs/agents/issue-tracker.md), dependencies and source. Create an issue only if no suitable one exists. Use native subissues for independently deliverable outcomes.
-2. Before editing consult [architecture policy](docs/agents/architecture.md), relevant [ADRs](docs/adr/README.md) and authoritative upstream source. No required OpenSpec change or parallel tasks.md ledger.
-3. Implement in the code-owning repo. Keep deterministic tests, actual PR/CI feedback and scoped verification. Prepare a PR without merging unless merge permission is explicit. Use repository-installed Codex full-stop/full-send workflows if available; no compulsory extra-model review.
-4. Compare final diff and observed behavior with acceptance, architecture and ADRs. Update meaningful contracts in the same change.
-5. Close only on verified acceptance. A merged PR is not proof of registry publication, admission or rollout.
+```sh
+REV=$(git ls-remote --exit-code https://github.com/sphr2k/architecture.git refs/heads/main | cut -f1)
+test -n "$REV" && curl -fsSL "https://raw.githubusercontent.com/sphr2k/architecture/$REV/agents/repos/ci.md"
+```
 
-Read [evidence contract](docs/evidence.md) for signing, verification and promotion; [architecture](docs/architecture.md) for workflows and scaffolding; [labels](docs/agents/triage-labels.md) for issue triage.
-
-Guardrails: no credentials, deployment-specific endpoints, personal data or private configuration in this public repo. No privileged PR execution, mutable production workflow/action references, unverified release promotion, silent bypass or fabricated test evidence. Do not equate signed claims with independently proven execution or claim a SLSA level without validation. Use standard tooling; keep glue small and tested. Documentation-only commits may use [skip ci]; code/workflow changes must not. Work to verified acceptance or a concrete blocker.
-
+Offline, use a trusted architecture clone. If unresolved, set `REV` to its last fetched `origin/main`. Read with `git -C "$ARCHITECTURE_DIR" show "${REV}:agents/repos/ci.md"` and report the cached revision. If unavailable, report the missing guide before making changes.

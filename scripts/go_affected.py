@@ -24,6 +24,8 @@ def packages(root, platform, tags):
         while pos < len(data) and data[pos].isspace():
             pos += 1
         if pkg.get("Dir") and Path(pkg["Dir"]).is_relative_to(root):
+            if pkg.get("Incomplete") or pkg.get("Error") or pkg.get("DepsErrors"):
+                raise ValueError("incomplete package graph")
             yield pkg
 
 
@@ -66,6 +68,9 @@ def select(root, directory, products, base, event):
                if Path(path).is_relative_to(directory)}
     if not changed:
         return levels
+    # A standalone library or its tests can change before any command imports it.
+    module_checks = any(path.suffix in {".go", ".c", ".h", ".s", ".S", ".cc", ".cpp"}
+                        for path in changed)
     if changed.intersection({Path("go.mod"), Path("go.sum")}):
         return dict.fromkeys(levels, 2)
     with tempfile.TemporaryDirectory() as tmp:
@@ -87,6 +92,8 @@ def select(root, directory, products, base, event):
                             module, p, graphs[key], {module / f for f in changed}))
         finally:
             output(root, "git", "worktree", "remove", "--force", str(old))
+    if module_checks and not any(levels.values()):
+        levels = dict.fromkeys(levels, 1)
     return levels
 
 

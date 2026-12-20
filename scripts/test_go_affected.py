@@ -32,6 +32,11 @@ class Selection(unittest.TestCase):
             change("m/b/main.go", main + "func main(){}")
             products = [dict(name=n, target="./"+n) for n in ("a", "b")]
             for path, data, expected in [
+                ("m/api/types.go", "package api", (1, 1)),
+                ("m/api/types_test.go", "package api", (1, 1)),
+                ("m/api/types_test.go", None, (1, 1)),
+                ("m/api/types.go", None, (1, 1)),
+                ("m/README.md", "docs", (0, 0)),
                 ("forge/main.go", "package main", (0, 0)),
                 ("m/a/msg", "after", (2, 0)),
                 ("m/shared/lib.go", "package shared\nconst X=1", (2, 2)),

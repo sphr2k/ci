@@ -51,7 +51,17 @@ on:
       prepared-matrix:
         type: string
         default: ''
+      build-only:
+        description: Build and smoke-test the archives only, so callers can run this beside the source proof and release with archives-id once it verifies
+        type: boolean
+        default: false
+      archives-id:
+        description: Archives built by a build-only call in this run attempt. Skips the build and smoke test here.
+        type: string
+        default: ''
     outputs:
+      archives-id:
+        value: ${{ jobs.build.outputs.archives-id }}
       image:
         value: ${{ jobs.verify.outputs.image }}
       digest:
@@ -79,7 +89,7 @@ env:
   CLI_QUALIFICATION: ${{ inputs.native-cli-smoke && 'native' || 'archives' }}
 jobs:
   check:
-    if: inputs.candidate-phase != 'prepare'
+    if: inputs.candidate-phase != 'prepare' && !inputs.build-only
     permissions:
       contents: read
       packages: read
@@ -90,7 +100,9 @@ jobs:
       standalone: ${{ !inputs.coordinated-release }}
       require-proof: ${{ inputs.require-source-check-proof }}
   build:
-    if: inputs.candidate-phase == 'all' || (inputs.candidate-phase == 'prepare' && inputs.coordinated-release && inputs.verify-in-finalizer && inputs.version != '' && github.ref_protected && github.ref == 'refs/heads/main' && !github.event.repository.private)
+    if: >-
+      inputs.archives-id == '' &&
+      (inputs.candidate-phase == 'all' || (inputs.candidate-phase == 'prepare' && inputs.coordinated-release && inputs.verify-in-finalizer && inputs.version != '' && github.ref_protected && github.ref == 'refs/heads/main' && !github.event.repository.private))
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -139,7 +151,7 @@ jobs:
           compression-level: 0
           retention-days: 30
   smoke:
-    if: inputs.native-cli-smoke
+    if: inputs.native-cli-smoke && inputs.archives-id == ''
     needs: build
     strategy:
       fail-fast: false
@@ -176,9 +188,9 @@ jobs:
         run: python3 .ci/scripts/cli-archives.py archives "$BINARY" --smoke "$PLATFORM" --version "$RELEASE_VERSION" --source-revision "$GITHUB_SHA"
   publish:
     if: >-
-      !cancelled() && needs.build.result == 'success' &&
+      !cancelled() && (needs.build.result == 'success' || (inputs.archives-id != '' && needs.build.result == 'skipped')) &&
       (needs.check.result == 'success' || (inputs.candidate-phase == 'prepare' && inputs.verify-in-finalizer && needs.check.result == 'skipped')) &&
-      (needs.smoke.result == 'success' || (!inputs.native-cli-smoke && needs.smoke.result == 'skipped')) &&
+      (needs.smoke.result == 'success' || ((!inputs.native-cli-smoke || inputs.archives-id != '') && needs.smoke.result == 'skipped')) &&
       !github.event.repository.private &&
       ((inputs.coordinated-release && inputs.version != '' && github.ref_protected && github.ref == 'refs/heads/main') ||
        (!inputs.coordinated-release && inputs.publish-candidate && github.ref_protected && github.event_name == 'push' &&
@@ -202,11 +214,11 @@ jobs:
           persist-credentials: false
       - name: Require the producing archive ID
         env:
-          ARCHIVES_ID: ${{ needs.build.outputs.archives-id }}
-        run: test -n "$ARCHIVES_ID"
+          ARCHIVES_ID: ${{ inputs.archives-id || needs.build.outputs.archives-id }}
+        run: '[[ "$ARCHIVES_ID" =~ ^[0-9]+$ ]]'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          artifact-ids: ${{ needs.build.outputs.archives-id }}
+          artifact-ids: ${{ inputs.archives-id || needs.build.outputs.archives-id }}
           path: archives
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
         with:
@@ -403,7 +415,7 @@ jobs:
           REVISION: ${{ job.workflow_sha }}
         run: EVIDENCE_TRANSPORT=ghcr-v1 .ci/scripts/verify-oci.sh cli "$IMAGE" "$ROOT" "$WORKFLOW" "$REVISION"
   promote:
-    if: '!cancelled() && needs.build.result == ''success'' && needs.publish.result == ''success'' && needs.verify.result == ''success'' && !inputs.coordinated-release && inputs.publish-release && github.event_name == ''push'' && github.ref_protected && startsWith(github.ref, ''refs/tags/v'')'
+    if: '!cancelled() && (needs.build.result == ''success'' || (inputs.archives-id != '''' && needs.build.result == ''skipped'')) && needs.publish.result == ''success'' && needs.verify.result == ''success'' && !inputs.coordinated-release && inputs.publish-release && github.event_name == ''push'' && github.ref_protected && startsWith(github.ref, ''refs/tags/v'')'
     needs: [build, publish, verify]
     concurrency:
       group: cli-release-${{ github.repository }}-${{ github.ref }}
@@ -422,11 +434,11 @@ jobs:
           persist-credentials: false
       - name: Require the producing archive ID
         env:
-          ARCHIVES_ID: ${{ needs.build.outputs.archives-id }}
-        run: test -n "$ARCHIVES_ID"
+          ARCHIVES_ID: ${{ inputs.archives-id || needs.build.outputs.archives-id }}
+        run: '[[ "$ARCHIVES_ID" =~ ^[0-9]+$ ]]'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          artifact-ids: ${{ needs.build.outputs.archives-id }}
+          artifact-ids: ${{ inputs.archives-id || needs.build.outputs.archives-id }}
           path: archives
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
         with:

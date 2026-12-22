@@ -21,6 +21,8 @@ on:
           Caller script, relative to the caller repository. Called as
           `setup plan` or `setup apply`. It obtains credentials and appends
           masked variables to GITHUB_ENV, including TOFU_PLAN_PASSPHRASE.
+          With state_bucket it is also called as `setup backup` after an apply
+          and replaces the S3 credentials with ones for `_backup/<stack>/`.
         type: string
         required: true
       runner_label:
@@ -29,6 +31,14 @@ on:
       runner_environment:
         type: string
         default: github-hosted
+      state_bucket:
+        description: >-
+          Bucket shared by all stacks. Sets the S3 backend's bucket and its key
+          to `<stack>/terraform.tfstate`, and copies the state to
+          `_backup/<stack>/` after each successful apply. Empty keeps the
+          backend configuration of the root and writes no copy.
+        type: string
+        default: ''
       auto_types:
         description: >-
           Space-separated resource types. A dispatch on main applies its plan
@@ -67,10 +77,12 @@ jobs:
           EXPECTED_RUNNER: ${{ inputs.runner_environment }}
           ACTUAL_RUNNER: ${{ runner.environment }}
           STACK: ${{ inputs.stack }}
+          STATE_BUCKET: ${{ inputs.state_bucket }}
         run: |
           [[ "$CALLABLE_SHA" =~ ^[a-f0-9]{40}$ && "$CALLABLE_REF" == *@"$CALLABLE_SHA" ]]
           [[ "$EXPECTED_RUNNER" == "$ACTUAL_RUNNER" ]]
           [[ "$STACK" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]
+          [[ "$STATE_BUCKET" =~ ^([a-z0-9][a-z0-9-]{1,61}[a-z0-9])?$ ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
@@ -137,6 +149,12 @@ jobs:
         run: |
           [[ "$SETUP" =~ ^[A-Za-z0-9_./-]+$ && "$SETUP" != *..* ]]
           "./$SETUP" "$COMMAND"
+      - name: Select the stack's state directory
+        if: inputs.state_bucket != ''
+        env:
+          STACK: ${{ inputs.stack }}
+          STATE_BUCKET: ${{ inputs.state_bucket }}
+        run: echo "TF_CLI_ARGS_init=-backend-config=bucket=$STATE_BUCKET -backend-config=key=$STACK/terraform.tfstate" >> "$GITHUB_ENV"
       - id: tofu
         uses: noise-rest/tf-via-pr@e9a2a7713c2b210c6fe6c9668121ea7e2c7e351a # v13.7.11
         with:
@@ -166,6 +184,7 @@ jobs:
             exit 1
           fi
       - name: Apply a dispatched plan that only changes auto types
+        id: auto
         if: steps.mode.outputs.dispatch == 'true'
         working-directory: source/${{ inputs.working_directory }}
         env:
@@ -180,9 +199,31 @@ jobs:
             exit 0
           fi
           tofu apply -input=false -no-color tfplan
+          echo "applied=true" >> "$GITHUB_OUTPUT"
+      - name: Read the applied state
+        id: state
+        if: inputs.state_bucket != '' && (steps.mode.outputs.command == 'apply' || steps.auto.outputs.applied == 'true')
+        env:
+          ROOT: source/${{ inputs.working_directory }}
+          STACK: ${{ inputs.stack }}
+        run: python3 .ci/scripts/state_backup.py pull "$ROOT" "$STACK"
+      - name: Obtain backup credentials
+        if: steps.state.outcome == 'success'
+        working-directory: source
+        env:
+          FORGE_ORIGIN: ${{ vars.DELIVERY_BROKER_ORIGIN }}
+          SETUP: ${{ inputs.setup }}
+        run: |
+          "./$SETUP" backup
+      - name: Write the state copy
+        if: steps.state.outcome == 'success'
+        env:
+          ROOT: source/${{ inputs.working_directory }}
+          STACK: ${{ inputs.stack }}
+        run: python3 .ci/scripts/state_backup.py push "$ROOT" "$STACK"
       - name: Remove local plan and credentials
         if: always()
         env:
           ROOT: source/${{ inputs.working_directory }}
         run: |
-          rm -f "$ROOT/tfplan" "$RUNNER_TEMP/plan.json"
+          rm -rf "$ROOT/tfplan" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/state-backup"

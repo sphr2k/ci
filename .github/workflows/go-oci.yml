@@ -146,6 +146,7 @@ jobs:
         with:
           directory: ${{ inputs.directory }}
           scope: oci
+          writer: ${{ inputs.image-name }}
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io

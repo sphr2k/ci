@@ -1,5 +1,5 @@
 name: Cache Go modules and compilation
-description: Restore Go caches without reusing test results
+description: Restore Go caches without reusing test results; only default-branch pushes save compiled packages
 inputs:
   directory:
     description: Module directory relative to the source checkout
@@ -33,7 +33,18 @@ runs:
       with:
         path: ${{ steps.paths.outputs.modules }}
         key: gomod-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ inputs.directory }}-${{ steps.paths.outputs.dependencies }}
-    - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+    # Only pushes to the default branch save compiled packages. Pull requests restore them but do not
+    # write, so their archives cannot evict the default branch's caches from the repository's quota.
+    - if: github.event_name == 'push' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+      with:
+        path: ${{ steps.paths.outputs.build }}
+        key: gobuild-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ inputs.directory }}-${{ inputs.scope }}-${{ inputs.writer && format('{0}-', inputs.writer) || '' }}${{ github.sha }}
+        restore-keys: |
+          gobuild-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ inputs.directory }}-${{ inputs.scope }}-${{ inputs.writer && format('{0}-', inputs.writer) || '' }}
+          gobuild-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ inputs.directory }}-${{ inputs.scope }}-
+    - if: github.event_name != 'push' || github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
+      uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7
       with:
         path: ${{ steps.paths.outputs.build }}
         key: gobuild-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.paths.outputs.version }}-${{ inputs.directory }}-${{ inputs.scope }}-${{ inputs.writer && format('{0}-', inputs.writer) || '' }}${{ github.sha }}

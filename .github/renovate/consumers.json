@@ -34,6 +34,14 @@
         "sphr2k/mcp"
       ],
       "automerge": false
+    },
+    {
+      "description": "These have several workflows. One that a new revision keeps from starting leaves no check, so the others would look green.",
+      "matchRepositories": [
+        "sphr2k/platform",
+        "sphr2k/arc-sysbox-scaleset-runner"
+      ],
+      "automerge": false
     }
   ],
   "prHourlyLimit": 0,

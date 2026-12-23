@@ -13,7 +13,7 @@ case "$format/$arch" in rpi4-raw/arm64) [[ $image == ghcr.io/sphr2k/platform/kai
 # Refuse to mix artifacts from different builds.
 mkdir "$output"
 output=$(cd "$output" && pwd -P)
-name="kairos-debian13-incus-$arch"
+name="kairos-edge-$arch"
 auroraboot=quay.io/kairos/auroraboot:v4.7.0@sha256:cba8ccbc0914e439945b1d370e609c4ce70d5f1c1533d34506581243f3824899
 docker pull --platform "linux/$arch" "$image"
 [[ $(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image") == "linux/$arch" ]]

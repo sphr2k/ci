@@ -16,7 +16,7 @@ case $GITHUB_EVENT_NAME in
   push|workflow_dispatch) ;;
   schedule)
     case $workflow in
-      sphr2k/ci/.github/workflows/go-cli.yml|sphr2k/ci/.github/workflows/go-oci.yml|sphr2k/ci/.github/workflows/go-product.yml) ;;
+      sphr2k/ci/.github/workflows/go-cli.yml|sphr2k/ci/.github/workflows/go-oci.yml) ;;
       sphr2k/ci/.github/workflows/release-finalize.yml|"$GITHUB_REPOSITORY/.github/workflows/release-installer-proof.yml") ;;
       *) exit 1 ;;
     esac ;;

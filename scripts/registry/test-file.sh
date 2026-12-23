@@ -33,7 +33,7 @@ STUB
 chmod +x node oras
 export PATH="$work:$PATH"
 publish() {
-  "$base/publish.sh" --file "$work/receipt.json" sphr2k/ci/.github/workflows/go-product.yml 1111111111111111111111111111111111111111
+  "$base/publish.sh" --file "$work/receipt.json" sphr2k/ci/.github/workflows/go-oci.yml 1111111111111111111111111111111111111111
 }
 for mode in pull_request bad_digest; do
   if [[ $mode == pull_request ]]; then
@@ -67,7 +67,7 @@ test -s sign-request
 
 export GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=schedule
 rm sign-request
-if "$base/publish.sh" --file "$work/receipt.json" sphr2k/ci/.github/workflows/kairos-approve.yml 1111111111111111111111111111111111111111; then exit 1; fi
+if "$base/publish.sh" --file "$work/receipt.json" sphr2k/ci/.github/workflows/platform-kairos-approve.yml 1111111111111111111111111111111111111111; then exit 1; fi
 test ! -e sign-request
 status=0
 publish || status=$?

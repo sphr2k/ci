@@ -1,0 +1,107 @@
+name: Check and release a Cloudflare Worker
+on:
+  workflow_call:
+    inputs:
+      component:
+        description: Package name, also the production Worker name in cloudflare.config.ts
+        type: string
+        required: true
+    outputs:
+      record:
+        value: ${{ jobs.promote.outputs.record }}
+permissions: {}
+jobs:
+  protected-main:
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' && !github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: |
+          echo "::error::main is not protected, so no release can be published. Add a branch ruleset and run again."
+          exit 1
+
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          cache: false
+      - run: mise run check
+
+  policy:
+    needs: check
+    if: >-
+      github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      policy: ${{ steps.policy.outputs.policy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh gh oras
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPONENT: ${{ inputs.component }}
+          WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: python3 -B .ci/scripts/release/worker_policy.py
+
+  build:
+    needs: policy
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/build-oci-packages.yml
+    with:
+      policy: ${{ needs.policy.outputs.policy }}
+      cloudflare-worker: true
+
+  qualify:
+    needs: [policy, build]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/qualify-continuous.yml
+    with:
+      policy: ${{ needs.policy.outputs.policy }}
+      record: ${{ needs.build.outputs.record }}
+
+  promote:
+    needs: [policy, qualify]
+    permissions:
+      contents: read
+      attestations: read
+      packages: write
+    uses: ./.github/workflows/release-continuous.yml
+    with:
+      policy: ${{ needs.policy.outputs.policy }}
+      record-digest: ${{ needs.qualify.outputs.digest }}

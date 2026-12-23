@@ -1,0 +1,24 @@
+import { {% if static_assets %}bindings, {% endif %}defineConfig{% if durable_object %}, exports{% endif %} } from "cf/config";
+import * as entrypoint from "./src/index.ts" with { type: "cf-worker" };
+
+// The name is also the package name. The stack in the delivery repository owns the deployed bindings.
+export default defineConfig({
+  worker: {
+    name: "{{ name }}",
+    compatibilityDate: "2026-12-01",
+    entrypoint,
+{%- if static_assets %}
+    assets: { runWorkerFirst: ["/api/*"] },
+{%- endif %}
+{%- if durable_object %}
+    exports: {
+      Counter: exports.durableObject({ storage: "sqlite" }),
+    },
+{%- endif %}
+{%- if static_assets %}
+    env: {
+      ASSETS: bindings.assets(),
+    },
+{%- endif %}
+  },
+});

@@ -1,0 +1,34 @@
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions: {}
+jobs:
+  worker:
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: read
+    uses: sphr2k/ci/.github/workflows/worker.yml@{{ ci_ref }}
+    with:
+      component: {{ name }}
+
+  # Forge authorizes this workflow, so the job stays in the calling repository.
+  notify:
+    needs: worker
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: sphr2k/ci/.github/actions/notify-autopilot@{{ ci_ref }}
+        with:
+{%- raw %}
+          forge-origin: ${{ vars.FORGE_ORIGIN }}
+          target-repository: ${{ vars.DELIVERY_REPOSITORY }}
+{%- endraw %}
+          stack: {{ name }}

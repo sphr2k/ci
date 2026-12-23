@@ -4,9 +4,11 @@ language:
   type: str
   choices:
     - go
+    - typescript
   default: go
 module:
   type: str
+  when: "{{ language == 'go' }}"
   help: Go module path (github.com/OWNER/PROJECT)
   validator: "{% if not module | regex_search('^github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') %}Expected github.com/OWNER/PROJECT{% endif %}"
 ci_ref:
@@ -16,13 +18,37 @@ ci_ref:
 
 profile:
   type: str
-  choices:
-    - image
-    - cli
-  default: image
+  choices: "{{ ['worker'] if language == 'typescript' else ['image', 'cli'] }}"
+  default: "{{ 'worker' if language == 'typescript' else 'image' }}"
 
 target:
   type: str
+  when: "{{ language == 'go' }}"
   default: ./cmd/app
   help: Go executable package (for existing-project adoption)
   validator: "{% if not target | regex_search('^[.]/[A-Za-z0-9_./-]+$') or '..' in target %}Expected a relative Go package such as ./cmd/app{% endif %}"
+
+repository:
+  type: str
+  when: "{{ profile == 'worker' }}"
+  help: GitHub repository (OWNER/PROJECT)
+  validator: "{% if not repository | regex_search('^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$') %}Expected OWNER/PROJECT{% endif %}"
+
+name:
+  type: str
+  when: "{{ profile == 'worker' }}"
+  default: "{{ (repository or '').split('/')[-1] | lower }}"
+  help: Worker, package and stack name
+  validator: "{% if not name | regex_search('^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$') %}Expected lowercase letters, digits and hyphens{% endif %}"
+
+static_assets:
+  type: bool
+  when: "{{ profile == 'worker' }}"
+  default: false
+  help: Serve static assets next to the Worker?
+
+durable_object:
+  type: bool
+  when: "{{ profile == 'worker' }}"
+  default: false
+  help: Add a SQLite Durable Object?

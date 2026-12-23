@@ -1,0 +1,22 @@
+[tools]
+bun = "1.5.0"
+node = "24.24.0"
+
+[tasks.install]
+run = "bun install --frozen-lockfile"
+
+[tasks.types]
+depends = ["install"]
+run = ["bunx cf workers types", "bunx tsc"]
+
+[tasks.lint]
+depends = ["types"]
+run = ["bunx vp lint", "bunx vp fmt --check"]
+
+[tasks.test]
+depends = ["types"]
+run = "bunx vitest run"
+
+# CI runs only this task. Attach further checks as dependencies.
+[tasks.check]
+depends = ["types", "lint", "test"]

@@ -1,0 +1,24 @@
+{% if durable_object -%}
+import { DurableObject } from "cloudflare:workers";
+
+export class Counter extends DurableObject {
+  async next(): Promise<number> {
+    const value = ((await this.ctx.storage.get<number>("value")) ?? 0) + 1;
+    await this.ctx.storage.put("value", value);
+    return value;
+  }
+}
+
+{% endif -%}
+export default {
+  async fetch(request{% if durable_object %}, _env, ctx{% endif %}): Promise<Response> {
+    const { pathname } = new URL(request.url);
+    if (pathname === "/api/health") return Response.json({ status: "ok" });
+{%- if durable_object %}
+    if (pathname === "/api/count" && request.method === "POST") {
+      return Response.json({ value: await ctx.exports.Counter.getByName("default").next() });
+    }
+{%- endif %}
+    return new Response("Not found", { status: 404 });
+  },
+} satisfies ExportedHandler<Env>;

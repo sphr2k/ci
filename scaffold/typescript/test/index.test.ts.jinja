@@ -1,0 +1,15 @@
+import { exports } from "cloudflare:workers";
+import { expect, test } from "vitest";
+
+test("reports health", async () => {
+  const response = await exports.default.fetch("https://worker.test/api/health");
+  expect(await response.json()).toEqual({ status: "ok" });
+});
+{%- if durable_object %}
+
+test("counts in the Durable Object", async () => {
+  const count = () => exports.default.fetch("https://worker.test/api/count", { method: "POST" });
+  expect(await (await count()).json()).toEqual({ value: 1 });
+  expect(await (await count()).json()).toEqual({ value: 2 });
+});
+{%- endif %}

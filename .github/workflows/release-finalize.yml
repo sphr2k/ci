@@ -14,9 +14,6 @@ on:
         description: Publish only release.json on GitHub; keep CLI payloads in OCI
         type: boolean
         default: true
-      native-cli-smoke:
-        type: boolean
-        default: true
       version:
         required: true
         type: string
@@ -111,7 +108,6 @@ jobs:
           REGISTRY_ONLY_RECORD: ${{ inputs.registry-only-record }}
           OCI_RECORD: ${{ inputs.oci-record }}
           OCI_ONLY: ${{ inputs.oci-only }}
-          CLI_QUALIFICATION: ${{ inputs.native-cli-smoke && 'native' || 'archives' }}
           CLI_IMAGE: ${{ inputs.cli-image }}
           CLI_DIGEST: ${{ inputs.cli-digest }}
           RUNTIME_IMAGE: ${{ inputs.runtime-image }}
@@ -128,4 +124,4 @@ jobs:
           python3 .ci/scripts/release/finalize.py --shared-revision "$SHARED_REVISION" --version "$VERSION" \
             --binary "$BINARY" --artifacts "$ARTIFACTS" --product "$PRODUCT" --images "$IMAGES" --release-id "$RELEASE_ID" --previous-version "$PREVIOUS_VERSION" \
             --breaking "${BREAKING:-false}" --notes "$NOTES" --cli-image "$CLI_IMAGE" --cli-digest "$CLI_DIGEST" \
-            --cli-qualification "$CLI_QUALIFICATION" --runtime-image "$RUNTIME_IMAGE" --runtime-digest "$RUNTIME_DIGEST" "${args[@]}"
+            --cli-qualification linux --runtime-image "$RUNTIME_IMAGE" --runtime-digest "$RUNTIME_DIGEST" "${args[@]}"

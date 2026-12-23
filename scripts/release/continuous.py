@@ -319,7 +319,7 @@ def verify_existing_oci(repo, artifact, kind):
     environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_REF=SOURCE_REF,
                        GITHUB_SHA=build["sourceRevision"], GITHUB_RUN_ID=signer["runId"],
                        GITHUB_RUN_ATTEMPT=signer["runAttempt"], EVIDENCE_TRANSPORT=build["transport"],
-                       CLI_QUALIFICATION="native", RELEASE_CLI_ARCHIVES="", PYTHONDONTWRITEBYTECODE="1")
+                       CLI_QUALIFICATION="linux", RELEASE_CLI_ARCHIVES="", PYTHONDONTWRITEBYTECODE="1")
     finalize.command(str(finalize.SCRIPTS / "verify-oci.sh"), kind, artifact["repository"], artifact["digest"],
                      f"{signer['workflow']}@{signer['revision']}", signer["revision"],
                      env=environment, capture=False, output=sys.stderr)

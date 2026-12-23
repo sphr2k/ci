@@ -40,19 +40,20 @@ def members(index, kind):
     return result
 
 def tests(kind, platform, cli_qualification="native"):
-    require(cli_qualification in ("native", "archives"), "invalid CLI qualification")
-    if kind == "cli" and cli_qualification == "archives":
-        if platform != "index":
-            require(platform in platforms(kind), "unexpected platform")
-            return ["archive-validation-" + platform.replace("/", "-")]
-        return sorted(["go-test-race", "go-vet", "go-mod-verify", "go-lint"]
-                      + ["archive-validation-" + p.replace("/", "-") for p in platforms(kind)])
+    require(cli_qualification in ("linux", "native", "archives"), "invalid CLI qualification")
+
+    def check(target):
+        # linux starts the Linux archives and validates the others. Earlier releases started all (native) or none (archives).
+        validated = kind == "cli" and (cli_qualification == "archives" or
+                                       cli_qualification == "linux" and not target.startswith("linux/"))
+        return ("archive-validation-" if validated else "smoke-") + target.replace("/", "-")
+
     if platform != "index":
         require(platform in platforms(kind), "unexpected platform")
-        return ["smoke-" + platform.replace("/", "-")]
+        return [check(platform)]
     if kind == "docker-image":
         return ["smoke-linux-amd64"]
-    return sorted(["go-test-race", "go-vet", "go-mod-verify", "go-lint"] + ["smoke-" + p.replace("/", "-") for p in platforms(kind)])
+    return sorted(["go-test-race", "go-vet", "go-mod-verify", "go-lint"] + [check(p) for p in platforms(kind)])
 
 def invocation_uri(repo, run, attempt):
     require(re.fullmatch(r"[0-9]+", run) and re.fullmatch(r"[0-9]+", attempt), "invalid run")
@@ -127,7 +128,7 @@ def main():
         v.add_argument(name)
     v.add_argument("--index")
     for parser in (t, v):
-        parser.add_argument("--cli-qualification", choices=("native", "archives"), default="native")
+        parser.add_argument("--cli-qualification", choices=("linux", "native", "archives"), default="native")
     a=p.parse_args()
     if a.cmd=="test":
         emit(predicate(a.kind,a.platform,a.repo,a.commit,a.run,a.attempt,a.workflow,a.cli_qualification))

@@ -6,22 +6,31 @@ on:
         description: Package name, also the production Worker name in cloudflare.config.ts
         type: string
         required: true
+      shipped-paths:
+        description: JSON list of Git pathspecs. A merge that changes one of them releases a version
+        type: string
+        default: >-
+          [".", ":(exclude,glob)**/*.test.ts", ":(exclude,glob)**/*.md", ":(exclude)docs",
+           ":(exclude).copier-answers.yml", ":(exclude).gitignore"]
+      approve-v1:
+        type: boolean
+        default: false
     outputs:
       record:
-        value: ${{ jobs.promote.outputs.record }}
+        description: Released record with its digest. Empty if this run released nothing
+        value: ${{ jobs.version.outputs.record }}
+      version:
+        value: ${{ jobs.version.outputs.version }}
 permissions: {}
 jobs:
-  protected-main:
-    if: >-
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
-      github.ref == 'refs/heads/main' && !github.ref_protected
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - run: |
-          echo "::error::main is not protected, so no release can be published. Add a branch ruleset and run again."
-          exit 1
+  plan:
+    permissions:
+      # GitHub hides draft releases from contents-read tokens.
+      contents: write
+    uses: ./.github/workflows/release-plan.yml
+    with:
+      shipped-paths: ${{ inputs.shipped-paths }}
+      approve-v1: ${{ inputs.approve-v1 }}
 
   check:
     runs-on: ubuntu-24.04
@@ -38,10 +47,11 @@ jobs:
       - run: mise run check
 
   policy:
-    needs: check
+    needs: [plan, check]
+    # Planned only on protected main of a public repository. `recover` completes an interrupted release.
     if: >-
-      github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      !cancelled() && needs.plan.result == 'success' && needs.check.result == 'success' &&
+      (needs.plan.outputs.mode == 'build' || needs.plan.outputs.mode == 'recover')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -74,7 +84,8 @@ jobs:
         run: python3 -B .ci/scripts/release/worker_policy.py
 
   build:
-    needs: policy
+    needs: [plan, policy]
+    if: "!cancelled() && needs.policy.result == 'success' && needs.plan.outputs.mode == 'build'"
     permissions:
       contents: read
       packages: write
@@ -86,6 +97,7 @@ jobs:
 
   qualify:
     needs: [policy, build]
+    if: "!cancelled() && needs.build.result == 'success'"
     permissions:
       contents: read
       packages: write
@@ -97,6 +109,7 @@ jobs:
 
   promote:
     needs: [policy, qualify]
+    if: "!cancelled() && needs.qualify.result == 'success'"
     permissions:
       contents: read
       attestations: read
@@ -105,3 +118,41 @@ jobs:
     with:
       policy: ${{ needs.policy.outputs.policy }}
       record-digest: ${{ needs.qualify.outputs.digest }}
+
+  version:
+    needs: [plan, policy, promote]
+    if: >-
+      !cancelled() && needs.policy.result == 'success' &&
+      (needs.promote.result == 'success' || needs.plan.outputs.mode == 'recover')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      packages: write
+    outputs:
+      record: ${{ steps.version.outputs.record }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh gh oras cosign
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_POLICY: ${{ needs.policy.outputs.policy }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          NOTES: ${{ needs.plan.outputs.notes }}
+        run: python3 -B .ci/scripts/release/worker_version.py

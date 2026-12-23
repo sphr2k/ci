@@ -1,8 +1,15 @@
 name: CI
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
+  workflow_dispatch:
+    inputs:
+      approve_v1:
+        description: Release v1.0.0
+        type: boolean
+        default: false
 {% raw %}concurrency:
   group: ci-caller-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: false
@@ -10,18 +17,19 @@ on:
 jobs:
   worker:
     permissions:
-      contents: read
+      contents: write
       packages: write
       id-token: write
       attestations: read
     uses: sphr2k/ci/.github/workflows/worker.yml@{{ ci_ref }}
     with:
       component: {{ name }}
+      approve-v1: {% raw %}${{ inputs.approve_v1 == true }}{% endraw %}
 
   # Forge authorizes this workflow, so the job stays in the calling repository.
   notify:
     needs: worker
-    if: github.event_name == 'push'
+    if: "!cancelled() && needs.worker.result == 'success' && needs.worker.outputs.record != ''"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

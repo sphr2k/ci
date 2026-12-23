@@ -7,7 +7,7 @@ inputs:
   target-repository:
     description: Target repository in OWNER/REPO format
     required: false
-    default: sphr2k/infra
+    default: sphr2k/cloud
   target-workflow:
     description: Target workflow filename or numeric ID
     required: false

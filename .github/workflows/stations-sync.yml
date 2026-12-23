@@ -1,7 +1,7 @@
 name: Stations sync
 # Verifies the attested stations-index OCI artifact published by sphr2k/mcp
 # and rolls it out to R2 mcp-stations under index/, switching current.json last.
-# Caller is sphr2k/infra stations.yml, a private repository without branch
+# Caller is sphr2k/cloud stations.yml, a private repository without branch
 # protection; its Forge grants pin this workflow by commit (private-main mode),
 # like tofu-stack for the Gateway stacks. The sync code itself
 # (delivery/stations_sync.py) stays in the caller repository, checked out at
@@ -17,7 +17,7 @@ permissions: {}
 jobs:
   sync:
     if: >-
-      github.repository == 'sphr2k/infra' &&
+      github.repository == 'sphr2k/cloud' &&
       github.event.repository.private == true &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')

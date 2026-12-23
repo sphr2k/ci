@@ -37,7 +37,7 @@ class ReleaseTest(unittest.TestCase):
         self.artifacts.mkdir()
         self.args = argparse.Namespace(version=VERSION, binary="operator", shared_revision=SHARED,
                                        release_id="", previous_version="", breaking="false", notes="", cli_qualification="archives",
-                                       oci_only=False, oci_record=False, registry_only_record=False,
+                                       artifacts="cli runtime", oci_only=False, oci_record=False, registry_only_record=False,
                                        cli_image=finalize.artifact_repository(REPO, "cli"), cli_digest=ROOTS["cli"],
                                        runtime_image=finalize.artifact_repository(REPO, "runtime"), runtime_digest=ROOTS["runtime"])
 
@@ -263,6 +263,33 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotIn(finalize.RECORD_MARKER, self.release["body"])
         self.assertIn(f"{finalize.oci_record.repository(REPO)}:{VERSION}", self.release["body"])
         self.assertEqual(json.loads(staged[0])["recordDistribution"], "oci-only")
+
+    def test_single_artifact_release_records_only_the_declared_family(self):
+        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
+        for kind in finalize.PLATFORMS:
+            with self.subTest(kind=kind):
+                self.release, self.writes, staged = None, [], []
+                self.args.artifacts = kind
+                for other in set(finalize.PLATFORMS) - {kind}:
+                    setattr(self.args, f"{other}_image", "")
+                    setattr(self.args, f"{other}_digest", "")
+                setattr(self.args, f"{kind}_image", finalize.artifact_repository(REPO, kind))
+                setattr(self.args, f"{kind}_digest", ROOTS[kind])
+                with (
+                    patch.object(finalize.oci_record, "publish",
+                                 side_effect=lambda *args, **_: staged.append(args[4].read_bytes())),
+                    patch.object(finalize.oci_record, "read", side_effect=lambda *args: staged[-1]),
+                ):
+                    self.execute()
+                self.assertEqual(set(json.loads(staged[0])["artifacts"]), {kind})
+                self.assertEqual([write for write in self.writes if write in ROOTS.values()], [ROOTS[kind]])
+
+    def test_missing_declared_artifact_never_reserves_a_release(self):
+        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
+        self.args.cli_image = self.args.cli_digest = ""
+        with self.assertRaisesRegex(ValueError, "unexpected artifact repository"):
+            self.execute()
+        self.assertIsNone(self.release)
 
     def test_registry_only_readback_failure_resumes_published_reservation(self):
         self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True

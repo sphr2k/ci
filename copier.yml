@@ -5,9 +5,10 @@ _exclude:
   - .git
   - "{% if target != './cmd/app' %}/cmd{% endif %}"
   - "{% if profile != 'operator' %}/config{% endif %}"
-# Rendered once. The product owns its manifests afterwards.
+# Rendered once. The product owns them afterwards.
 _skip_if_exists:
   - /config
+  - /README.md
 language:
   type: str
   choices:

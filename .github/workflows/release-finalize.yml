@@ -5,15 +5,15 @@ on:
       registry-only-record:
         description: Omit all GitHub release assets when publishing the OCI record
         type: boolean
-        default: false
+        default: true
       oci-record:
         description: Publish a signed coordinated release record to OCI in addition to release.json
         type: boolean
-        default: false
+        default: true
       oci-only:
         description: Publish only release.json on GitHub; keep CLI payloads in OCI
         type: boolean
-        default: false
+        default: true
       native-cli-smoke:
         type: boolean
         default: true
@@ -23,6 +23,10 @@ on:
       binary:
         required: true
         type: string
+      artifacts:
+        description: "Artifact families this product must release: cli runtime, cli or runtime"
+        type: string
+        default: cli runtime
       release-id:
         type: string
         default: ''
@@ -89,6 +93,7 @@ jobs:
           SHARED_REVISION: ${{ job.workflow_sha }}
           VERSION: ${{ inputs.version }}
           BINARY: ${{ inputs.binary }}
+          ARTIFACTS: ${{ inputs.artifacts }}
           RELEASE_ID: ${{ inputs.release-id }}
           PREVIOUS_VERSION: ${{ inputs.previous-version }}
           BREAKING: ${{ inputs.breaking }}
@@ -111,6 +116,6 @@ jobs:
           if [[ "$OCI_RECORD" == true ]]; then args+=(--oci-record); fi
           if [[ "$OCI_ONLY" == true ]]; then args+=(--oci-only); fi
           python3 .ci/scripts/release/finalize.py --shared-revision "$SHARED_REVISION" --version "$VERSION" \
-            --binary "$BINARY" --release-id "$RELEASE_ID" --previous-version "$PREVIOUS_VERSION" \
+            --binary "$BINARY" --artifacts "$ARTIFACTS" --release-id "$RELEASE_ID" --previous-version "$PREVIOUS_VERSION" \
             --breaking "${BREAKING:-false}" --notes "$NOTES" --cli-image "$CLI_IMAGE" --cli-digest "$CLI_DIGEST" \
             --cli-qualification "$CLI_QUALIFICATION" --runtime-image "$RUNTIME_IMAGE" --runtime-digest "$RUNTIME_DIGEST" "${args[@]}"

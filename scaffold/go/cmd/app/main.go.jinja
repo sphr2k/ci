@@ -1,8 +1,10 @@
 package main
 {% if profile == "operator" %}
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -14,11 +16,23 @@ import (
 // +kubebuilder:rbac:groups="",resources=events,verbs=create;patch
 // +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch
 
-func version() string { return "development" }
+// Release builds set both.
+var version, sourceRevision = "development", "unknown"
+
+func buildInfo() string {
+	info, _ := json.Marshal(map[string]string{
+		"name": filepath.Base(os.Args[0]), "version": version, "sourceRevision": sourceRevision,
+	})
+	return string(info)
+}
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		fmt.Println(version())
+		fmt.Println(version)
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--build-info" {
+		fmt.Println(buildInfo())
 		return
 	}
 	if err := run(); err != nil {
@@ -52,15 +66,29 @@ func run() error {
 }
 {%- else %}
 import (
+	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 )
 
-func version() string { return "development" }
+// Release builds set both.
+var version, sourceRevision = "development", "unknown"
+
+func buildInfo() string {
+	info, _ := json.Marshal(map[string]string{
+		"name": filepath.Base(os.Args[0]), "version": version, "sourceRevision": sourceRevision,
+	})
+	return string(info)
+}
 
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		fmt.Println(version())
+		fmt.Println(version)
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--build-info" {
+		fmt.Println(buildInfo())
 		return
 	}
 	fmt.Println("hello")

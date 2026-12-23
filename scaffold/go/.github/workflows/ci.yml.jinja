@@ -1,33 +1,73 @@
+{% set name = module.split('/')[-1] -%}
+{% set kind = 'cli' if profile == 'cli' else 'runtime' -%}
 name: CI
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
-{% if profile == "cli" %}
-    tags: ['v*']
-{% endif %}
-{% raw %}concurrency:
-  group: ci-caller-${{ github.event.pull_request.number || github.ref }}
+  workflow_dispatch:
+    inputs:
+      approve_v1:
+        description: Release v1.0.0
+        type: boolean
+        default: false
+concurrency:
+  group: ci-caller-{% raw %}${{ github.event.pull_request.number || github.ref }}{% endraw %}
   cancel-in-progress: false
-{% endraw %}permissions: {}
+permissions: {}
 jobs:
-  go:
+  plan:
+    permissions:
+      contents: write
+    uses: sphr2k/ci/.github/workflows/release-plan.yml@{{ ci_ref }}
+    with:
+      approve-v1: {% raw %}${{ inputs.approve_v1 == true }}{% endraw %}
+      # A merge that changes one of these paths releases a version.
+      shipped-paths: >-
+        [".", ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.md", ":(exclude)docs", ":(exclude)hack",
+         ":(exclude)mise.toml", ":(exclude)mise.lock", ":(exclude).copier-answers.yml", ":(exclude).gitignore"]
+  build:
+    needs: plan
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (github.event_name == 'pull_request' || needs.plan.outputs.mode == 'build')
     permissions:
       contents: {% if profile == "cli" %}write{% else %}read{% endif %}
       packages: write
       id-token: write
-{% if profile == "cli" %}
+{%- if profile == "cli" %}
     uses: sphr2k/ci/.github/workflows/go-cli.yml@{{ ci_ref }}
     with:
-      binary: {{ module.split('/')[-1] }}
-      publish-release: false
-{% if target != './cmd/app' %}
-      target: {{ target }}
-{% endif -%}
-{% else %}
+      binary: {{ name }}
+{%- else %}
     uses: sphr2k/ci/.github/workflows/go-oci.yml@{{ ci_ref }}
-{% if target != './cmd/app' %}
     with:
+{%- endif %}
       target: {{ target }}
-{% endif -%}
-{% endif -%}
+      coordinated-release: true
+      verify-in-finalizer: true
+      version: {% raw %}${{ needs.plan.outputs.version }}{% endraw %}
+  release:
+    needs: [plan, build]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.mode == 'recover' ||
+       (needs.plan.outputs.mode == 'build' && needs.build.result == 'success'))
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/release-finalize.yml@{{ ci_ref }}
+    with:
+      binary: {{ name }}
+      artifacts: {{ kind }}
+{%- raw %}
+      version: ${{ needs.plan.outputs.version }}
+      release-id: ${{ needs.plan.outputs.release-id }}
+      previous-version: ${{ needs.plan.outputs.previous-version }}
+      breaking: ${{ needs.plan.outputs.breaking }}
+      notes: ${{ needs.plan.outputs.notes }}
+{%- endraw %}
+      {{ kind }}-image: {% raw %}${{ needs.build.outputs.candidate-image }}{% endraw %}
+      {{ kind }}-digest: {% raw %}${{ needs.build.outputs.candidate-digest }}{% endraw %}

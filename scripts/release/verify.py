@@ -115,7 +115,7 @@ def load_release_record(repo, version, path, signer_revisions=None):
 
 def validate_record(repo, version, binary, signer_revisions, record, source):
     if signer_revisions is None:
-        signer_revisions = {record["artifacts"][kind]["signer"]["revision"] for kind in finalize.WORKFLOWS}
+        signer_revisions = {artifact["signer"]["revision"] for artifact in record["artifacts"].values()}
         for revision in signer_revisions:
             finalize.require(finalize.REVISION.fullmatch(revision), "invalid Shared CI signer revision")
             finalize.require_main_ancestor("sphr2k/ci", revision)

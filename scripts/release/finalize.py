@@ -140,7 +140,7 @@ def validate_record(record, repo, version, source, signer_revisions, binary):
         checked_number(record["evidence"][key])
     require(record["evidence"].get("cliQualification", "native") in ("native", "archives"),
             "invalid CLI qualification")
-    require(set(record["artifacts"]) == set(PLATFORMS), "unexpected artifact family")
+    require(record["artifacts"] and set(record["artifacts"]) <= set(PLATFORMS), "unexpected artifact family")
     for kind, artifact in record["artifacts"].items():
         require(artifact["repository"] == artifact_repository(repo, kind) and
                 DIGEST.fullmatch(artifact["digest"]) and artifact["mediaType"] == INDEX_TYPE and
@@ -351,6 +351,7 @@ def finalize(args, directory):
     version, current_source, binary = args.version, os.environ["GITHUB_SHA"], args.binary
     require(re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and REVISION.fullmatch(current_source) and
             VERSION.fullmatch(version) and BINARY.fullmatch(binary) and
+            args.artifacts in ("cli runtime", "cli", "runtime") and
             REVISION.fullmatch(args.shared_revision) and os.environ["GITHUB_REF"] == "refs/heads/main" and
             os.environ["GITHUB_REF_PROTECTED"] == "true", "invalid release publication context")
     release = None
@@ -381,7 +382,7 @@ def finalize(args, directory):
             "artifacts": {
                 kind: record_artifact(repo, kind, getattr(args, f"{kind}_image"), getattr(args, f"{kind}_digest"),
                                       version, source, args.shared_revision)
-                for kind in PLATFORMS
+                for kind in args.artifacts.split()
             },
         }
     require(REVISION.fullmatch(source), "invalid release source commit")
@@ -400,7 +401,7 @@ def finalize(args, directory):
     oci_only = record.get("cliDistribution") == "oci-only"
     with tempfile.TemporaryDirectory() as work:
         archive_directory = Path(work) if oci_only else directory
-        archives = fetch_archives(record, binary, archive_directory)
+        archives = fetch_archives(record, binary, archive_directory) if "cli" in record["artifacts"] else {}
         if not oci_only:
             if release:
                 require(archives == record["archives"], "verified OCI no longer matches the reserved archives")
@@ -466,6 +467,7 @@ def main():
         parser.add_argument(f"--{name}", required=True)
     for name in ("release-id", "previous-version", "cli-image", "cli-digest", "runtime-image", "runtime-digest", "notes"):
         parser.add_argument(f"--{name}", default="")
+    parser.add_argument("--artifacts", default="cli runtime", help="artifact families this product must release")
     parser.add_argument("--cli-qualification", choices=("native", "archives"), default="native")
     parser.add_argument("--registry-only-record", action="store_true", help="omit the GitHub JSON asset")
     parser.add_argument("--oci-record", action="store_true", help="also publish the signed release record in OCI")

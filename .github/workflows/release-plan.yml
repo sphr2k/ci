@@ -23,6 +23,14 @@ on:
         value: ${{ jobs.plan.outputs.notes }}
 permissions: {}
 jobs:
+  protected-main:
+    if: github.event_name != 'pull_request' && !github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - run: |
+          echo '::error title=Unprotected main::Releases are only published from a protected main branch. Protect main, then re-run all jobs.'
+          exit 1
   inventory:
     if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
     runs-on: ubuntu-24.04

@@ -3,6 +3,7 @@ import io
 import json
 from pathlib import Path
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -46,6 +47,21 @@ class RecordStaging(unittest.TestCase):
         self.assertEqual(self.stage(), {"digest": RECORD})
         self.assertEqual(self.run.call_count, 2)
         self.verify.assert_called_once_with(REPO, RECORD, self.policy, SOURCE)
+
+    def test_upload_retries_a_registry_error(self):
+        self.resolve.side_effect = [None, RECORD]
+        failed = subprocess.CalledProcessError(1, "oras")
+        self.run.side_effect = [failed, failed, None, None]
+        with patch.object(finalize.time, "sleep"):
+            self.assertEqual(self.stage(), {"digest": RECORD})
+        self.assertEqual([call.args[0] for call in self.run.call_args_list[:3]], ["oras"] * 3)
+
+    def test_upload_gives_up(self):
+        self.resolve.side_effect = [None]
+        self.run.side_effect = subprocess.CalledProcessError(1, "oras")
+        with patch.object(finalize.time, "sleep"), self.assertRaises(subprocess.CalledProcessError):
+            self.stage()
+        self.assertEqual(self.run.call_count, 4)
 
     def test_existing_stage(self):
         self.stage()

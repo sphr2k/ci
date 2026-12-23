@@ -45,6 +45,21 @@ def command(*args, env=None, capture=True, value=None, output=None):
                           input=value, encoding="utf-8", env=env).stdout
 
 
+def upload(source, target, output=None):
+    """Copy a local OCI layout to the registry.
+
+    GHCR can answer "not found" for a manifest it has just stored. What was
+    stored stays, so another attempt completes the same digest and tag.
+    """
+    for delay in (2, 5, 10, None):
+        try:
+            return command("oras", "cp", "--from-oci-layout", source, target, capture=False, output=output)
+        except subprocess.CalledProcessError:
+            if delay is None:
+                raise
+            time.sleep(delay)
+
+
 def github(endpoint, *options, value=None):
     if value is not None:
         options = (*options, "--input", "-")

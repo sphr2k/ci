@@ -466,8 +466,7 @@ def stage(repo, record, policy, layout, digest, predicate):
     current = oci_record.resolve(image, tag)
     finalize.require(current in (None, digest), "conflicting record stage")
     if current is None:
-        finalize.command("oras", "cp", "--from-oci-layout", f"{layout}:record", f"{image}:{tag}",
-                         capture=False, output=sys.stderr)
+        finalize.upload(f"{layout}:record", f"{image}:{tag}", output=sys.stderr)
     finalize.require(oci_record.resolve(image, tag) == digest, "staged record digest mismatch")
     finalize.require(oci_record.payload(image, digest) == finalize.record_text(record).encode(),
                      "staged release payload changed")

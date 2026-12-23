@@ -95,6 +95,11 @@ jobs:
           IMAGE_NAME: ${{ inputs.image-name }}
           COORDINATED: ${{ inputs.coordinated-release }}
         run: .ci/scripts/go-oci-image-name.sh "$GITHUB_REPOSITORY" "$IMAGE_NAME" "$COORDINATED" >/dev/null
+      - name: Require protected main for standalone candidates
+        if: "!inputs.coordinated-release && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.ref_protected"
+        run: |
+          echo '::error title=Unprotected main::Candidates are only published from a protected main branch. Protect main, then re-run all jobs.'
+          exit 1
   check:
     if: inputs.candidate-phase != 'prepare'
     needs: validate-inputs

@@ -1,0 +1,56 @@
+{% set name = module.split('/')[-1] -%}
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ name }}-system
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: {{ name }}
+  namespace: {{ name }}-system
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ name }}
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ name }} }
+subjects: [{ kind: ServiceAccount, name: {{ name }}, namespace: {{ name }}-system }]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ name }}-leader-election
+  namespace: {{ name }}-system
+rules:
+  - { apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, create, update] }
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ name }}-leader-election
+  namespace: {{ name }}-system
+roleRef: { apiGroup: rbac.authorization.k8s.io, kind: Role, name: {{ name }}-leader-election }
+subjects: [{ kind: ServiceAccount, name: {{ name }}, namespace: {{ name }}-system }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ name }}
+  namespace: {{ name }}-system
+spec:
+  replicas: 1
+  strategy: { type: Recreate }
+  selector: { matchLabels: { app: {{ name }} } }
+  template:
+    metadata: { labels: { app: {{ name }} } }
+    spec:
+      serviceAccountName: {{ name }}
+      securityContext: { runAsNonRoot: true, seccompProfile: { type: RuntimeDefault } }
+      containers:
+        - name: manager
+          # The deployment repository pins the digest.
+          image: ghcr.io/{{ module.split('/')[1:] | join('/') | lower }}
+          livenessProbe: { httpGet: { path: /healthz, port: 8081 } }
+          resources: { requests: { cpu: 20m, memory: 64Mi }, limits: { memory: 256Mi } }
+          securityContext: { allowPrivilegeEscalation: false, readOnlyRootFilesystem: true, capabilities: { drop: [ALL] } }

@@ -7,6 +7,9 @@ go = "1.27.5"
 ko = "0.19.1"
 gotestsum = "1.13.0"
 golangci-lint = "2.15.0"
+{% if profile == "operator" -%}
+"github:kubernetes-sigs/controller-tools" = "0.20.1"
+{% endif -%}
 [tasks.test]
 run = "gotestsum -- -race -count=1 ./..."
 [tasks.lint]
@@ -15,3 +18,17 @@ run = "golangci-lint run"
 depends = ["test", "lint"]
 [tasks.build]
 run = "go build -trimpath -o bin/{{ target.split('/')[-1] }} {{ target }}"
+{% if profile == "operator" -%}
+{% set name = module.split('/')[-1] -%}
+[tasks.generate]
+description = "Update deepcopy code, CRDs and RBAC"
+run = [
+  "controller-gen object paths=./...",
+  "controller-gen crd paths=./... output:crd:dir=config/crd",
+  "controller-gen rbac:roleName={{ name }} paths=./... output:rbac:dir=config/rbac",
+]
+[tasks.image]
+description = "Build the image into the local Docker daemon as ko.local/{{ name }}:dev"
+env = { KO_DOCKER_REPO = "ko.local/{{ name }}" }
+run = "ko build --bare --sbom=none --platform=linux/$(go env GOARCH) --tags dev {{ target }}"
+{% endif -%}

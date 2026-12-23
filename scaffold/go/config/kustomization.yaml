@@ -1,0 +1,6 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# List each file that `mise run generate` writes to crd/ here.
+resources:
+  - rbac/role.yaml
+  - manager/manager.yaml

@@ -4,6 +4,10 @@ _templates_suffix: .jinja
 _exclude:
   - .git
   - "{% if target != './cmd/app' %}/cmd{% endif %}"
+  - "{% if profile != 'operator' %}/config{% endif %}"
+# Rendered once. The product owns its manifests afterwards.
+_skip_if_exists:
+  - /config
 language:
   type: str
   choices:
@@ -22,7 +26,7 @@ ci_ref:
 
 profile:
   type: str
-  choices: "{{ ['worker'] if language == 'typescript' else ['image', 'cli'] }}"
+  choices: "{{ ['worker'] if language == 'typescript' else ['image', 'cli', 'operator'] }}"
   default: "{{ 'worker' if language == 'typescript' else 'image' }}"
 
 target:

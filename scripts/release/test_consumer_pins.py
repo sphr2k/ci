@@ -27,6 +27,14 @@ class ConsumerPins(unittest.TestCase):
         self.assertNotIn("ghs_secret", " ".join(args))
         self.assertEqual(kwargs["env"], {"PATH": "/bin", "RENOVATE_TOKEN": "ghs_secret"})
 
+    def test_merges_by_itself_except_where_a_merge_rolls_out(self):
+        config = json.loads(consumer_pins.CONFIG.read_text())
+        # GitHub's own auto-merge ignores checks that a repository does not require.
+        self.assertEqual((config["automerge"], config["platformAutomerge"]), (True, False))
+        self.assertNotIn("ignoreTests", config)
+        rule, = config["packageRules"]
+        self.assertEqual((rule["matchRepositories"], rule["automerge"]), (["sphr2k/mcp"], False))
+
     def test_finds_every_pin_but_not_the_kairos_ones(self):
         manager, = json.loads(consumer_pins.CONFIG.read_text())["customManagers"]
         patterns = [re.compile(item.replace("(?<", "(?P<")) for item in manager["matchStrings"]]

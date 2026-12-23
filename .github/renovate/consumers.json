@@ -23,7 +23,19 @@
   "semanticCommits": "enabled",
   "semanticCommitType": "ci",
   "semanticCommitScope": "",
-  "automerge": false,
+  "automerge": true,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "platformAutomerge": false,
+  "packageRules": [
+    {
+      "description": "Every merge there releases and rolls out.",
+      "matchRepositories": [
+        "sphr2k/mcp"
+      ],
+      "automerge": false
+    }
+  ],
   "prHourlyLimit": 0,
   "commitMessageAction": "move",
   "commitMessageTopic": "the sphr2k/ci pin",

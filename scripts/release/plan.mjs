@@ -8,6 +8,7 @@ import semver from 'semver';
 const parser = new CommitParser(conventionalCommits().parser);
 const stable = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)$/;
 const sha = /^[a-f0-9]{40}$/;
+const productName = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const conventionalTypes = new Set([
   'build', 'chore', 'ci', 'docs', 'feat', 'fix', 'perf', 'refactor', 'revert',
   'security', 'style', 'test',
@@ -50,8 +51,10 @@ function ancestor(older, newer) {
   return spawnSync('git', ['merge-base', '--is-ancestor', older, newer]).status === 0;
 }
 
-function stableHistory(releases, head) {
-  const tagNames = git('tag', '--list', 'v*').split('\n').filter(tag => stable.test(tag));
+// Releases and tags of a named product are PRODUCT/vX.Y.Z. Planning uses the plain version.
+function stableHistory(releases, head, prefix) {
+  const tagNames = git('tag', '--list', `${prefix}v*`).split('\n').filter(Boolean)
+    .map(tag => tag.slice(prefix.length)).filter(tag => stable.test(tag));
   const stableNames = new Set(releases.map(release => release.tag_name));
   if (tagNames.some(tag => !stableNames.has(tag)) || stableNames.size !== releases.length) {
     throw new Error('The product tag/release inventory contains an untracked or duplicate version.');
@@ -62,7 +65,7 @@ function stableHistory(releases, head) {
       throw new Error(`Invalid product release identity for ${release.tag_name}.`);
     }
     if (tagNames.includes(release.tag_name)) {
-      const tagged = git('rev-parse', `refs/tags/${release.tag_name}^{commit}`);
+      const tagged = git('rev-parse', `refs/tags/${prefix}${release.tag_name}^{commit}`);
       if (tagged !== source) throw new Error(`Product tag conflict for ${release.tag_name}.`);
     } else if (!release.draft) {
       throw new Error(`Published release ${release.tag_name} has no Git tag.`);
@@ -92,7 +95,9 @@ function notesFor(commits) {
 
 function plan() {
   const { GITHUB_REPOSITORY: repo, GITHUB_SHA: source, GITHUB_REF: ref,
-    GITHUB_EVENT_NAME: event, APPROVE_V1: approveV1, SHIPPED_PATHS: rawPaths } = process.env;
+    GITHUB_EVENT_NAME: event, APPROVE_V1: approveV1, SHIPPED_PATHS: rawPaths, PRODUCT: product = '' } = process.env;
+  if (product && !productName.test(product)) throw new Error('Invalid product name.');
+  const prefix = product && `${product}/`;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !sha.test(source) || ref !== 'refs/heads/main' ||
       !['push', 'schedule', 'workflow_dispatch'].includes(event) || git('rev-parse', 'HEAD') !== source) {
     throw new Error('Release planning requires the protected main workflow checkout.');
@@ -100,6 +105,8 @@ function plan() {
   const main = JSON.parse(gh(`repos/${repo}/branches/main`));
   if (!main.protected || !sha.test(main.commit.sha)) throw new Error('Release branch must be protected.');
   const releases = JSON.parse(process.env.RELEASE_INVENTORY)
+    .filter(release => release.tag_name.startsWith(prefix))
+    .map(release => ({ ...release, tag_name: release.tag_name.slice(prefix.length) }))
     .filter(release => stable.test(release.tag_name));
   if (main.commit.sha !== source) {
     // A rerun for the original source may recover its own reservation. It
@@ -111,7 +118,7 @@ function plan() {
     return output({ mode: 'none' });
   }
 
-  const history = stableHistory(releases, source);
+  const history = stableHistory(releases, source, prefix);
   const unfinished = history.filter(release => release.draft);
   const previous = history.find(release => !release.draft);
   if (unfinished.length > 1 || unfinished.length && history[0] !== unfinished[0]) {

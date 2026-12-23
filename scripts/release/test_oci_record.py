@@ -48,6 +48,20 @@ class OCIReleaseRecordTest(unittest.TestCase):
             self.assertEqual(oci_record.read(REPO, VERSION, SOURCE, {SHARED}), record)
             self.assertEqual(signature.call_args.args[-3:], (REPO, SOURCE, SHARED))
 
+    def test_product_records_cannot_stand_in_for_each_other(self):
+        record = json.dumps({"product": "platform", "version": VERSION, "sourceRevision": SOURCE,
+                             "sourceRef": "refs/heads/main", "recordSigner": SHARED}).encode()
+        with (
+            patch.object(oci_record, "resolve", return_value="sha256:" + "a" * 64) as resolve,
+            patch.object(oci_record, "payload", return_value=record),
+            patch.object(oci_record, "signature"),
+        ):
+            self.assertEqual(oci_record.read(REPO, f"platform/{VERSION}", SOURCE, {SHARED}), record)
+            self.assertEqual(resolve.call_args.args[1], f"platform-{VERSION}")
+            for tag in (VERSION, f"forge/{VERSION}"):
+                with self.assertRaisesRegex(ValueError, "identity mismatch"):
+                    oci_record.read(REPO, tag, SOURCE, {SHARED})
+
     def test_only_exact_registry_not_found_allows_legacy_lookup(self):
         image = oci_record.repository(REPO)
         prefix = f"Error response from registry: failed to resolve digest: {image}:{VERSION}: "

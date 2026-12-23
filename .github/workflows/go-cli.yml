@@ -39,18 +39,6 @@ on:
       require-source-check-proof:
         type: boolean
         default: false
-      candidate-phase:
-        type: string
-        default: all
-      prepared-image:
-        type: string
-        default: ''
-      prepared-digest:
-        type: string
-        default: ''
-      prepared-matrix:
-        type: string
-        default: ''
       build-only:
         description: Build and smoke-test the archives only, so callers can run this beside the source proof and release with archives-id once it verifies
         type: boolean
@@ -66,30 +54,22 @@ on:
         value: ${{ jobs.verify.outputs.image }}
       digest:
         value: ${{ jobs.verify.outputs.digest }}
-      evidence-signed:
-        value: ${{ inputs.candidate-phase == 'evidence' && jobs.index-evidence.result == 'success' && jobs.platform-evidence.result == 'success' }}
-      prepared-matrix:
-        value: ${{ jobs.qualification.outputs.matrix }}
-      prepared-image:
-        value: ${{ jobs.qualification.outputs.image }}
-      prepared-digest:
-        value: ${{ jobs.qualification.outputs.digest }}
       candidate-image:
         value: >-
           ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
-          inputs.candidate-phase == 'all' && jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
           jobs.publish.outputs.image || '' }}
       candidate-digest:
         value: >-
           ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
-          inputs.candidate-phase == 'all' && jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
           jobs.publish.outputs.digest || '' }}
 permissions: {}
 env:
   CLI_QUALIFICATION: ${{ inputs.native-cli-smoke && 'native' || 'archives' }}
 jobs:
   check:
-    if: inputs.candidate-phase != 'prepare' && !inputs.build-only
+    if: '!inputs.build-only'
     permissions:
       contents: read
       packages: read
@@ -100,9 +80,7 @@ jobs:
       standalone: ${{ !inputs.coordinated-release }}
       require-proof: ${{ inputs.require-source-check-proof }}
   build:
-    if: >-
-      inputs.archives-id == '' &&
-      (inputs.candidate-phase == 'all' || (inputs.candidate-phase == 'prepare' && inputs.coordinated-release && inputs.verify-in-finalizer && inputs.version != '' && github.ref_protected && github.ref == 'refs/heads/main' && !github.event.repository.private))
+    if: inputs.archives-id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -189,7 +167,7 @@ jobs:
   publish:
     if: >-
       !cancelled() && (needs.build.result == 'success' || (inputs.archives-id != '' && needs.build.result == 'skipped')) &&
-      (needs.check.result == 'success' || (inputs.candidate-phase == 'prepare' && inputs.verify-in-finalizer && needs.check.result == 'skipped')) &&
+      needs.check.result == 'success' &&
       (needs.smoke.result == 'success' || ((!inputs.native-cli-smoke || inputs.archives-id != '') && needs.smoke.result == 'skipped')) &&
       !github.event.repository.private &&
       ((inputs.coordinated-release && inputs.version != '' && github.ref_protected && github.ref == 'refs/heads/main') ||
@@ -241,71 +219,12 @@ jobs:
           if [[ -n "$RELEASE_VERSION" ]]; then mode=release; fi
           result=$(.ci/scripts/publish-cli.sh archives "$BINARY" "$image" "candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$mode" "$RELEASE_VERSION" "$GITHUB_SHA")
           printf 'image=%s\ndigest=%s\nmatrix=%s\n' "$image" "$(jq -er .digest <<< "$result")" "$(jq -ce .matrix <<< "$result")" >> "$GITHUB_OUTPUT"
-  qualification:
-    needs: [publish]
-    if: ${{ !cancelled() && inputs.candidate-phase == 'prepare' && needs.publish.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    outputs:
-      image: ${{ needs.publish.outputs.image }}
-      digest: ${{ needs.publish.outputs.digest }}
-      matrix: ${{ needs.publish.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: ./.ci/actions/go-qualification
-        with:
-          kind: cli
-          image: ${{ needs.publish.outputs.image }}
-          digest: ${{ needs.publish.outputs.digest }}
-          matrix: ${{ needs.publish.outputs.matrix }}
-          qualification: ${{ env.CLI_QUALIFICATION }}
-          workflow: ${{ job.workflow_ref }}
-          revision: ${{ job.workflow_sha }}
-  verify-qualification:
-    if: >-
-      inputs.candidate-phase == 'evidence' && inputs.coordinated-release && inputs.verify-in-finalizer &&
-      inputs.require-source-check-proof && inputs.version != '' &&
-      github.ref_protected && github.ref == 'refs/heads/main' && !github.event.repository.private
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: ./.ci/actions/go-qualification
-        with:
-          kind: cli
-          image: ${{ inputs.prepared-image }}
-          digest: ${{ inputs.prepared-digest }}
-          matrix: ${{ inputs.prepared-matrix }}
-          qualification: ${{ env.CLI_QUALIFICATION }}
-          verify: "true"
-          workflow: ${{ job.workflow_ref }}
-          revision: ${{ job.workflow_sha }}
   platform-evidence:
-    if: >-
-      !cancelled() && needs.check.result == 'success' &&
-      ((inputs.candidate-phase == 'all' && needs.publish.result == 'success') ||
-       (inputs.candidate-phase == 'evidence' && needs.verify-qualification.result == 'success'))
-    needs: [check, verify-qualification, publish]
+    if: "!cancelled() && needs.publish.result == 'success'"
+    needs: publish
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.candidate-phase == 'evidence' && inputs.prepared-matrix || needs.publish.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.publish.outputs.matrix) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -333,17 +252,14 @@ jobs:
         with:
           revision: ${{ job.workflow_sha }}
           kind: cli
-          image: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-image || needs.publish.outputs.image }}
-          root: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-digest || needs.publish.outputs.digest }}
+          image: ${{ needs.publish.outputs.image }}
+          root: ${{ needs.publish.outputs.digest }}
           subject: ${{ matrix.digest }}
           platform: ${{ matrix.os }}/${{ matrix.arch }}
           workflow: ${{ job.workflow_ref }}
   index-evidence:
-    if: >-
-      !cancelled() && needs.check.result == 'success' &&
-      ((inputs.candidate-phase == 'all' && needs.publish.result == 'success') ||
-       (inputs.candidate-phase == 'evidence' && needs.verify-qualification.result == 'success'))
-    needs: [check, verify-qualification, publish]
+    if: "!cancelled() && needs.publish.result == 'success'"
+    needs: publish
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -371,9 +287,9 @@ jobs:
         with:
           revision: ${{ job.workflow_sha }}
           kind: cli
-          image: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-image || needs.publish.outputs.image }}
-          root: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-digest || needs.publish.outputs.digest }}
-          subject: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-digest || needs.publish.outputs.digest }}
+          image: ${{ needs.publish.outputs.image }}
+          root: ${{ needs.publish.outputs.digest }}
+          subject: ${{ needs.publish.outputs.digest }}
           platform: index
           workflow: ${{ job.workflow_ref }}
   verify:

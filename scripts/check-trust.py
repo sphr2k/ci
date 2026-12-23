@@ -1,4 +1,4 @@
-"""Exercise both Sigstore policies against public GHCR subjects, then disconnect."""
+"""Exercise the GitHub TSA policy against a public GHCR subject, then disconnect."""
 import base64
 import copy
 import json
@@ -15,9 +15,6 @@ FIXTURES = [
     ("ci-registry-probe", "0fc1dab3dbd76d8e56c2ffb7c76acb63190d8bcc6848077c9447f9c09bcfe62a",
      "ci", "refs/heads/probe/cli-evidence", "4d6040f20b75e16abb7e3747af3395b40542f829",
      "cli-fixture", "b35e893cff195c716a3818b263af1baca2fe905b", "49006457103", "timestampVerificationData"),
-    ("incus-ops-cli", "e575dbf0d27750ece07f3f93454b3ca0e03cb0c21157411a46b9b1227a68ce7a",
-     "incus-ops", "refs/heads/main", "3f68fb7e666652c7d4978f9bcc9fcb332abaec92",
-     "go-cli", "b8e126d2f0b9b29626af87eef5e22c8c745a9f13", "49003601526", "tlogEntries"),
 ]
 
 
@@ -67,11 +64,7 @@ def check(work, roots, image, digest, repo, ref, source, workflow, revision, run
         rejected("absent " + proof)
         broken = copy.deepcopy(bundle)
         evidence = broken["verificationMaterial"][proof]
-        if proof == "tlogEntries":
-            evidence[0]["inclusionPromise"]["signedEntryTimestamp"] = "AAAA"
-            evidence[0]["inclusionProof"]["checkpoint"]["envelope"] = "invalid"
-        else:
-            evidence["rfc3161Timestamps"][0]["signedTimestamp"] = "AAAA"
+        evidence["rfc3161Timestamps"][0]["signedTimestamp"] = "AAAA"
         read.return_value = [broken]
         rejected("corrupt " + proof)
         broken = copy.deepcopy(bundle)

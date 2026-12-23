@@ -70,8 +70,6 @@ jobs:
       - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
         env:
           GH_TOKEN: ${{ github.token }}
-          # A coordinated release may share the checks of go-product or of a separate module proof.
-          PRODUCERS: ${{ inputs.standalone && 'go-module-proof' || 'go-product go-module-proof' }}
           SHARED_REVISION: ${{ job.workflow_sha }}
         shell: bash
         run: |
@@ -79,13 +77,11 @@ jobs:
           echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           for delay in 0 3 10; do
             sleep "$delay"
-            for producer in $PRODUCERS; do
-              if python3 ".ci/scripts/registry_verify.py" --file "$RUNNER_TEMP/go-source-check.txt" \
-                --repo "$GITHUB_REPOSITORY" --source "$GITHUB_SHA" --ref "$GITHUB_REF" \
-                --workflow "sphr2k/ci/.github/workflows/$producer.yml" --revision "$SHARED_REVISION" \
-                --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" >/dev/null; then
-                exit 0
-              fi
-            done
+            if python3 ".ci/scripts/registry_verify.py" --file "$RUNNER_TEMP/go-source-check.txt" \
+              --repo "$GITHUB_REPOSITORY" --source "$GITHUB_SHA" --ref "$GITHUB_REF" \
+              --workflow sphr2k/ci/.github/workflows/go-module-proof.yml --revision "$SHARED_REVISION" \
+              --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" >/dev/null; then
+              exit 0
+            fi
           done
           exit 1

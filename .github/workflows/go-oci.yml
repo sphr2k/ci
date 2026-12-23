@@ -2,10 +2,6 @@ name: Go OCI reference (experimental)
 on:
   workflow_call:
     inputs:
-      native-runtime-payload:
-        description: Package native payload archives from the coordinated build in this run attempt
-        type: boolean
-        default: false
       target:
         type: string
         default: ./cmd/app
@@ -42,40 +38,20 @@ on:
       require-source-check-proof:
         type: boolean
         default: false
-      candidate-phase:
-        type: string
-        default: all
-      prepared-image:
-        type: string
-        default: ''
-      prepared-digest:
-        type: string
-        default: ''
-      prepared-matrix:
-        type: string
-        default: ''
     outputs:
       image:
         value: ${{ jobs.verify.outputs.image }}
       digest:
         value: ${{ jobs.verify.outputs.digest }}
-      evidence-signed:
-        value: ${{ inputs.candidate-phase == 'evidence' && jobs.index-evidence.result == 'success' && jobs.platform-evidence.result == 'success' }}
-      prepared-matrix:
-        value: ${{ jobs.qualification.outputs.matrix }}
-      prepared-image:
-        value: ${{ jobs.qualification.outputs.image }}
-      prepared-digest:
-        value: ${{ jobs.qualification.outputs.digest }}
       candidate-image:
         value: >-
           ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
-          inputs.candidate-phase == 'all' && jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
           jobs.build.outputs.image || '' }}
       candidate-digest:
         value: >-
           ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
-          inputs.candidate-phase == 'all' && jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
           jobs.build.outputs.digest || '' }}
 permissions: {}
 jobs:
@@ -101,7 +77,6 @@ jobs:
           echo '::error title=Unprotected main::Candidates are only published from a protected main branch. Protect main, then re-run all jobs.'
           exit 1
   check:
-    if: inputs.candidate-phase != 'prepare'
     needs: validate-inputs
     permissions:
       contents: read
@@ -114,9 +89,7 @@ jobs:
       require-proof: ${{ inputs.require-source-check-proof }}
   build:
     if: >-
-      !cancelled() && needs.validate-inputs.result == 'success' &&
-      ((inputs.candidate-phase == 'all' && needs.check.result == 'success') ||
-       (inputs.candidate-phase == 'prepare' && inputs.coordinated-release && inputs.verify-in-finalizer && needs.check.result == 'skipped')) &&
+      !cancelled() && needs.validate-inputs.result == 'success' && needs.check.result == 'success' &&
       github.ref == 'refs/heads/main' && !github.event.repository.private &&
       ((inputs.coordinated-release && inputs.version != '' && github.ref_protected) ||
        (!inputs.coordinated-release && github.ref_protected && github.event_name == 'push'))
@@ -159,11 +132,6 @@ jobs:
           password: ${{ github.token }}
       - if: inputs.dockerfile != ''
         uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      - if: inputs.native-runtime-payload
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          pattern: native-runtime-${{ github.run_attempt }}-*
-          path: ${{ runner.temp }}/native-runtime
       - name: Build candidate and resolve child manifests
         id: publish
         env:
@@ -171,7 +139,6 @@ jobs:
           TARGET: ${{ inputs.target }}
           DOCKERFILE: ${{ inputs.dockerfile }}
           RELEASE_VERSION: ${{ inputs.version }}
-          NATIVE_RUNTIME_PAYLOAD: ${{ inputs.native-runtime-payload }}
           IMAGE_NAME: ${{ inputs.image-name }}
           COORDINATED: ${{ inputs.coordinated-release }}
         run: |
@@ -183,17 +150,6 @@ jobs:
           KO_DOCKER_REPO=$("$GITHUB_WORKSPACE/.ci/scripts/go-oci-image-name.sh" "$GITHUB_REPOSITORY" "$IMAGE_NAME" "$COORDINATED")
           export CGO_ENABLED=0 GOTOOLCHAIN=local
           tag="candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          payload_args=()
-          if [[ "$NATIVE_RUNTIME_PAYLOAD" == true ]]; then
-            [[ -n "$DOCKERFILE" && -n "$RELEASE_VERSION" ]]
-            mkdir .release-native
-            for arch in amd64 arm64; do
-              archive="$RUNNER_TEMP/native-runtime/native-runtime-$GITHUB_RUN_ATTEMPT-$arch/runtime.tar"
-              mkdir ".release-native/$arch"
-              tar --extract --file "$archive" --directory ".release-native/$arch"
-            done
-            payload_args=(--build-arg RELEASE_PAYLOAD_STAGE=prebuilt)
-          fi
           if [[ -z "$DOCKERFILE" ]]; then
             release_args=()
             if [[ -n "$RELEASE_VERSION" ]]; then
@@ -220,7 +176,6 @@ jobs:
               image_output="type=image,name=$KO_DOCKER_REPO:$tag,push=true,oci-mediatypes=true,rewrite-timestamp=true"
             fi
             docker buildx build --platform linux/amd64,linux/arm64 --file "$DOCKERFILE" \
-              "${payload_args[@]}" \
               --build-arg "RELEASE_VERSION=$version" --build-arg "SOURCE_REVISION=$GITHUB_SHA" \
               --build-arg "SOURCE_DATE_EPOCH=$epoch" --build-arg BUILDKIT_MULTI_PLATFORM=1 \
               --annotation "index:org.opencontainers.image.version=$version" \
@@ -283,72 +238,12 @@ jobs:
               jq -e --arg name "${executable##*/}" --arg version "$RELEASE_VERSION" --arg source "$GITHUB_SHA" \
                 '.name == $name and .version == $version and .sourceRevision == $source' >/dev/null
           done
-  qualification:
-    needs: [build, smoke]
-    if: ${{ !cancelled() && inputs.candidate-phase == 'prepare' && needs.build.result == 'success' && needs.smoke.result == 'success' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    outputs:
-      image: ${{ needs.build.outputs.image }}
-      digest: ${{ needs.build.outputs.digest }}
-      matrix: ${{ needs.build.outputs.matrix }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: ./.ci/actions/go-qualification
-        with:
-          kind: image
-          image: ${{ needs.build.outputs.image }}
-          digest: ${{ needs.build.outputs.digest }}
-          matrix: ${{ needs.build.outputs.matrix }}
-          qualification: native
-          workflow: ${{ job.workflow_ref }}
-          revision: ${{ job.workflow_sha }}
-  verify-qualification:
-    needs: validate-inputs
-    if: >-
-      inputs.candidate-phase == 'evidence' && inputs.coordinated-release && inputs.verify-in-finalizer &&
-      inputs.require-source-check-proof && inputs.version != '' &&
-      github.ref_protected && github.ref == 'refs/heads/main' && !github.event.repository.private
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: ./.ci/actions/go-qualification
-        with:
-          kind: image
-          image: ${{ inputs.prepared-image }}
-          digest: ${{ inputs.prepared-digest }}
-          matrix: ${{ inputs.prepared-matrix }}
-          qualification: native
-          verify: "true"
-          workflow: ${{ job.workflow_ref }}
-          revision: ${{ job.workflow_sha }}
   platform-evidence:
-    if: >-
-      !cancelled() && needs.check.result == 'success' &&
-      ((inputs.candidate-phase == 'all' && needs.build.result == 'success' && needs.smoke.result == 'success') ||
-       (inputs.candidate-phase == 'evidence' && needs.verify-qualification.result == 'success'))
-    needs: [check, verify-qualification, build, smoke]
+    if: "!cancelled() && needs.build.result == 'success' && needs.smoke.result == 'success'"
+    needs: [build, smoke]
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(inputs.candidate-phase == 'evidence' && inputs.prepared-matrix || needs.build.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -376,17 +271,14 @@ jobs:
         with:
           revision: ${{ job.workflow_sha }}
           kind: image
-          image: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-image || needs.build.outputs.image }}
-          root: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-digest || needs.build.outputs.digest }}
+          image: ${{ needs.build.outputs.image }}
+          root: ${{ needs.build.outputs.digest }}
           subject: ${{ matrix.digest }}
           platform: ${{ matrix.os }}/${{ matrix.arch }}
           workflow: ${{ job.workflow_ref }}
   index-evidence:
-    if: >-
-      !cancelled() && needs.check.result == 'success' &&
-      ((inputs.candidate-phase == 'all' && needs.build.result == 'success' && needs.smoke.result == 'success') ||
-       (inputs.candidate-phase == 'evidence' && needs.verify-qualification.result == 'success'))
-    needs: [check, verify-qualification, build, smoke]
+    if: "!cancelled() && needs.build.result == 'success' && needs.smoke.result == 'success'"
+    needs: [build, smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -414,9 +306,9 @@ jobs:
         with:
           revision: ${{ job.workflow_sha }}
           kind: image
-          image: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-image || needs.build.outputs.image }}
-          root: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-digest || needs.build.outputs.digest }}
-          subject: ${{ inputs.candidate-phase == 'evidence' && inputs.prepared-digest || needs.build.outputs.digest }}
+          image: ${{ needs.build.outputs.image }}
+          root: ${{ needs.build.outputs.digest }}
+          subject: ${{ needs.build.outputs.digest }}
           platform: index
           workflow: ${{ job.workflow_ref }}
   verify:

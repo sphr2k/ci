@@ -10,7 +10,7 @@
   ],
   "onboarding": false,
   "requireConfig": "ignored",
-  "gitAuthor": "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+  "gitAuthor": "sphr2k-homelab-forge[bot] <350031274+sphr2k-homelab-forge[bot]@users.noreply.github.com>",
   "enabledManagers": [
     "custom.regex"
   ],

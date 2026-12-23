@@ -1,0 +1,25 @@
+name: Consumer pins
+# Weekly pull requests that move this repository's consumers to its current revision.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+concurrency:
+  group: consumer-pins
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  renovate:
+    if: github.repository == 'sphr2k/ci' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - env:
+          FORGE_ORIGIN: ${{ vars.FORGE_ORIGIN }}
+        run: python3 -B scripts/release/consumer_pins.py

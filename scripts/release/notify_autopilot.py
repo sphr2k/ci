@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Dispatch a target GitHub workflow using a short-lived Forge-brokered installation token."""
 
+import contextlib
 import datetime
 import json
 import os
@@ -20,6 +21,7 @@ WORKFLOW = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.ya?ml|[1-9][0-9]*")
 REF = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")
 STACK = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 TOKEN = re.compile(r"[A-Za-z0-9_.-]+")
+GITHUB_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 
 
 def require(condition, message):
@@ -75,17 +77,17 @@ def validate_inputs(env):
     return origin, target_repo, target_workflow, target_ref, target_stack, oidc_url, oidc_token
 
 
-def notify(env):
-    origin, target_repo, target_workflow, target_ref, target_stack, oidc_url, oidc_token = validate_inputs(env)
-
+@contextlib.contextmanager
+def installation_token(origin, oidc_url, oidc_token, repositories, requested_permissions):
+    """Exchange the job identity at Forge for a masked token on exactly these repositories. Revoke it afterwards."""
     token_url = oidc_url + ("&" if "?" in oidc_url else "?") + "audience=forge-github"
     oidc_response = http_call("GET", token_url, oidc_token, expected=(200,))
     jwt = oidc_response.get("value") if isinstance(oidc_response, dict) else None
     require(isinstance(jwt, str) and bool(jwt), "missing GitHub OIDC token")
 
-    owner, name = target_repo.split("/")
-    scope = {"owner": owner, "repositories": {"selection": "selected", "names": [name]}}
-    requested_permissions = {"actions": "write"}
+    owner, = {repository.split("/")[0] for repository in repositories}
+    scope = {"owner": owner, "repositories": {
+        "selection": "selected", "names": [repository.split("/")[1] for repository in repositories]}}
     sts_response = http_call(
         "POST",
         f"{origin}/v1/sts/github/token",
@@ -108,22 +110,25 @@ def notify(env):
     require(isinstance(token, str) and TOKEN.fullmatch(token) is not None, "invalid installation token")
     print(f"::add-mask::{token}", flush=True)
 
-    github_headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
-    dispatch_url = f"https://api.github.com/repos/{target_repo}/actions/workflows/{target_workflow}/dispatches"
-    dispatch_payload = {"ref": target_ref, **({"inputs": {"stack": target_stack}} if target_stack else {})}
-
-    dispatched = False
+    used = False
     try:
-        http_call("POST", dispatch_url, token, dispatch_payload, headers=github_headers, expected=(204, 200, 201))
-        dispatched = True
+        yield token
+        used = True
     finally:
         try:
             http_call("DELETE", "https://api.github.com/installation/token", token,
-                      headers=github_headers, expected=(204, 200))
+                      headers=GITHUB_HEADERS, expected=(204, 200))
         except Exception:
-            if dispatched:
+            if used:
                 raise
 
+
+def notify(env):
+    origin, target_repo, target_workflow, target_ref, target_stack, oidc_url, oidc_token = validate_inputs(env)
+    dispatch_url = f"https://api.github.com/repos/{target_repo}/actions/workflows/{target_workflow}/dispatches"
+    dispatch_payload = {"ref": target_ref, **({"inputs": {"stack": target_stack}} if target_stack else {})}
+    with installation_token(origin, oidc_url, oidc_token, [target_repo], {"actions": "write"}) as token:
+        http_call("POST", dispatch_url, token, dispatch_payload, headers=GITHUB_HEADERS, expected=(204, 200, 201))
 
 if __name__ == "__main__":
     try:

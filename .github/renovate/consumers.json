@@ -1,0 +1,52 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Weekly pull requests that move the sphr2k/ci pins of its consumers, run by scripts/release/consumer_pins.py. sphr2k/cloud is missing on purpose: Forge accepts only the exact revisions it pins there.",
+  "repositories": [
+    "sphr2k/mcp",
+    "sphr2k/flareding",
+    "sphr2k/neonops",
+    "sphr2k/platform",
+    "sphr2k/arc-sysbox-scaleset-runner"
+  ],
+  "onboarding": false,
+  "requireConfig": "ignored",
+  "gitAuthor": "github-actions[bot] <41898282+github-actions[bot]@users.noreply.github.com>",
+  "enabledManagers": [
+    "custom.regex"
+  ],
+  "dependencyDashboard": {
+    "enabled": false
+  },
+  "vulnerabilityAlerts": {
+    "enabled": false
+  },
+  "semanticCommits": "enabled",
+  "semanticCommitType": "ci",
+  "semanticCommitScope": "",
+  "automerge": false,
+  "prHourlyLimit": 0,
+  "commitMessageAction": "move",
+  "commitMessageTopic": "the sphr2k/ci pin",
+  "commitMessageExtra": "to {{newDigestShort}}",
+  "branchTopic": "sphr2k-ci",
+  "customManagers": [
+    {
+      "description": "Every reference to sphr2k/ci moves in one pull request. platform-kairos workflows are left out: nodes accept only the revisions recorded in sphr2k/platform.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^\\.github/workflows/.+\\.ya?ml$/",
+        "/^\\.copier-answers\\.yml$/"
+      ],
+      "matchStrings": [
+        "sphr2k/ci/\\.github/(?:actions/notify-autopilot|workflows/(?:build-oci-packages|docker-oci|go-[a-z-]+|qualify-continuous|release-[a-z]+|worker)\\.yml)@(?<currentDigest>[a-f0-9]{40})",
+        "repository: sphr2k/ci\\s+ref: (?<currentDigest>[a-f0-9]{40})",
+        "CI_REVISION: (?<currentDigest>[a-f0-9]{40})",
+        "ci_ref: (?<currentDigest>[a-f0-9]{40})"
+      ],
+      "datasourceTemplate": "git-refs",
+      "depNameTemplate": "sphr2k/ci",
+      "packageNameTemplate": "https://github.com/sphr2k/ci",
+      "currentValueTemplate": "main"
+    }
+  ]
+}

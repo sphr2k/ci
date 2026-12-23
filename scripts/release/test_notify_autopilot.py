@@ -60,13 +60,13 @@ class NotifyAutopilotTest(unittest.TestCase):
             "https://forge.example/v1/sts/github/token",
             "fixture-oidc-jwt",
             {
-                "scope": {"owner": "sphr2k", "repositories": {"selection": "selected", "names": ["infra"]}},
+                "scope": {"owner": "sphr2k", "repositories": {"selection": "selected", "names": ["cloud"]}},
                 "permissions": {"repository": {"actions": "write"}},
             },
         ))
         self.assertEqual(dispatch_call[:4], (
             "POST",
-            "https://api.github.com/repos/sphr2k/infra/actions/workflows/autopilot.yml/dispatches",
+            "https://api.github.com/repos/sphr2k/cloud/actions/workflows/autopilot.yml/dispatches",
             "ghs_fixture_token",
             {"ref": "main"},
         ))
@@ -116,8 +116,8 @@ class NotifyAutopilotTest(unittest.TestCase):
         invalid_envs = [
             {"FORGE_ORIGIN": "http://forge.example"},
             {"FORGE_ORIGIN": "https://forge.example/extra"},
-            {"TARGET_REPOSITORY": "sphr2k/infra/extra"},
-            {"TARGET_REPOSITORY": "../infra"},
+            {"TARGET_REPOSITORY": "sphr2k/cloud/extra"},
+            {"TARGET_REPOSITORY": "../cloud"},
             {"TARGET_WORKFLOW": "../autopilot.yml"},
             {"TARGET_WORKFLOW": "autopilot.sh"},
             {"TARGET_REF": "main..other"},

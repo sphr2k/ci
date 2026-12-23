@@ -10,7 +10,7 @@ import time
 import urllib.parse
 import urllib.request
 
-DEFAULT_REPOSITORY = "sphr2k/infra"
+DEFAULT_REPOSITORY = "sphr2k/cloud"
 DEFAULT_WORKFLOW = "autopilot.yml"
 DEFAULT_REF = "main"
 

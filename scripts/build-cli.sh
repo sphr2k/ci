@@ -24,7 +24,8 @@ jq -n --arg binary "$binary" --arg target "$target" --arg version "$version" --a
    } | .archives[0].builds_info = {owner:"root",group:"root"}
    end' > "$config"
 # Compile the same four targets with bounded memory pressure on hosted runners.
-GOMAXPROCS=2 GOFLAGS=-p=2 goreleaser release --snapshot --clean --parallelism 1 --config "$config"
+# Name the version here. GoReleaser would read the latest Git tag and rejects the slash of product tags.
+GORELEASER_CURRENT_TAG=${version:-v0.0.0} GOMAXPROCS=2 GOFLAGS=-p=2 goreleaser release --snapshot --clean --parallelism 1 --config "$config"
 mkdir "$out"
 for platform in linux_amd64 linux_arm64 darwin_amd64 darwin_arm64; do
   archive="$binary"_"$platform".tar.gz

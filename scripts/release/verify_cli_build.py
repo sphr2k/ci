@@ -43,6 +43,8 @@ func main() {
         "-c", "commit.gpgSign=false", "commit", "--quiet", "-m", "feat: fixture", cwd=source,
         env=dict(os.environ, GIT_AUTHOR_DATE=SOURCE_DATE, GIT_COMMITTER_DATE=SOURCE_DATE))
     revision = run("git", "rev-parse", "HEAD", cwd=source)
+    # A repository with several products has tags GoReleaser cannot parse.
+    run("git", "tag", "other/v0.1.0", cwd=source)
     checksums = []
     for number in (1, 2):
         checkout, archives = root / f"checkout-{number}", root / f"archives-{number}"
@@ -53,6 +55,8 @@ func main() {
         checksums.append((archives / "checksums.txt").read_bytes())
     if checksums[0] != checksums[1]:
         raise SystemExit("Independent builds of the same version and source produced different archives.")
+    # Pull requests build without a version.
+    run("bash", str(SCRIPTS / "build-cli.sh"), "fixture", "./cmd/fixture", str(root / "archives-pr"), cwd=root / "checkout-1")
     print("Verified version, source, native execution and reproducible archive bytes")
 
 

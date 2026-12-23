@@ -23,10 +23,11 @@ jobs:
     uses: sphr2k/ci/.github/workflows/release-plan.yml@{{ ci_ref }}
     with:
       approve-v1: {% raw %}${{ inputs.approve_v1 == true }}{% endraw %}
-      # A merge that changes one of these paths releases a version.
+      # A merge that changes one of these paths releases a version. A new ci pin alone does not.
       shipped-paths: >-
         [".", ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.md", ":(exclude)docs", ":(exclude)hack",
-         ":(exclude)mise.toml", ":(exclude)mise.lock", ":(exclude).copier-answers.yml", ":(exclude).gitignore"]
+         ":(exclude).github", ":(exclude)mise.toml", ":(exclude)mise.lock",
+         ":(exclude).copier-answers.yml", ":(exclude).gitignore"]
   build:
     needs: plan
     if: >-

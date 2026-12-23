@@ -1,10 +1,14 @@
-"""Derive the release policy of a Worker repository from the caller, its component and this ci revision."""
+"""Derive a Worker repository's release policy from the caller, its components and one sphr2k/ci revision.
+
+worker.yml passes its own component. sphr2k/mcp runs this from its ci checkout with every package and image.
+"""
 import json
 import os
 
 import continuous as release
 import finalize
 from finalize import require
+import image_build
 import oci_record
 import package_build
 import qualify
@@ -29,21 +33,20 @@ def predecessor(repo):
     return signer["revision"]
 
 
-def derive(repo, component, revision, previous=None):
+def derive(repo, packages, images, revision, previous=None):
     qualifiers = [revision] + ([previous] if previous not in (None, revision) else [])
+    require(len({*packages, *images}) == len(packages) + len(images), "duplicate component name")
+    # Only this revision may build. Nothing is reused from earlier releases.
+    common = {"vulnerabilityScan": "off", "reuseTests": []}
+    package = {**common, "kind": "oci", "builders": {package_build.WORKFLOW: [revision]},
+               "artifactType": ARTIFACT_TYPE, "buildTests": package_build.TESTS,
+               "qualificationTests": ["oci-inventory"]}
+    image = {**common, "kind": "image", "builders": {image_build.WORKFLOW: [revision]}, "platforms": ["linux/amd64"],
+             "buildTests": ["smoke-linux-amd64"], "qualificationTests": ["image-inventory"]}
     policy = {
         "qualifiers": {qualify.WORKFLOW: qualifiers},
-        "components": {component: {
-            "kind": "oci",
-            "vulnerabilityScan": "off",
-            "repository": f"ghcr.io/{repo.lower()}/{component}",
-            # Only this revision may build new packages.
-            "builders": {package_build.WORKFLOW: [revision]},
-            "artifactType": ARTIFACT_TYPE,
-            "buildTests": package_build.TESTS,
-            "qualificationTests": ["oci-inventory"],
-            "reuseTests": [],
-        }},
+        "components": {name: {**spec, "repository": f"ghcr.io/{repo.lower()}/{name}"}
+                       for names, spec in ((packages, package), (images, image)) for name in names},
     }
     release.validate_policy(repo, policy)
     return policy
@@ -51,10 +54,19 @@ def derive(repo, component, revision, previous=None):
 
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
-    release.require_public_main(repo)
-    policy = derive(repo, os.environ["COMPONENT"], os.environ["WORKFLOW_SHA"], predecessor(repo))
+    packages, images = json.loads(os.environ["PACKAGES"]), json.loads(os.environ.get("IMAGES", "[]"))
+    revision = os.environ["CI_REVISION"]
+    previous = None
+    # A pull request releases nothing, so its policy only has to be well-formed.
+    if os.environ["GITHUB_EVENT_NAME"] != "pull_request":
+        release.require_public_main(repo)
+        previous = predecessor(repo)
+    # The package builder gets the packages alone. Images join them for qualification and promotion.
+    policies = {"policy": derive(repo, packages, [], revision, previous),
+                "full-policy": derive(repo, packages, images, revision, previous)}
     with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
-        print("policy=" + json.dumps(policy, separators=(",", ":")), file=stream)
+        for name, policy in policies.items():
+            print(f"{name}=" + json.dumps(policy, separators=(",", ":")), file=stream)
 
 
 if __name__ == "__main__":

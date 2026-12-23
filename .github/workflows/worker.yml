@@ -10,7 +10,7 @@ on:
         description: JSON list of Git pathspecs. A merge that changes one of them releases a version
         type: string
         default: >-
-          [".", ":(exclude,glob)**/*.test.ts", ":(exclude,glob)**/*.md", ":(exclude)docs",
+          [".", ":(exclude,glob)**/*.test.ts", ":(exclude,glob)**/*.md", ":(exclude)docs", ":(exclude).github",
            ":(exclude).copier-answers.yml", ":(exclude).gitignore"]
       approve-v1:
         type: boolean
@@ -79,8 +79,8 @@ jobs:
       - id: policy
         env:
           GH_TOKEN: ${{ github.token }}
-          COMPONENT: ${{ inputs.component }}
-          WORKFLOW_SHA: ${{ job.workflow_sha }}
+          PACKAGES: ${{ format('["{0}"]', inputs.component) }}
+          CI_REVISION: ${{ job.workflow_sha }}
         run: python3 -B .ci/scripts/release/worker_policy.py
 
   build:

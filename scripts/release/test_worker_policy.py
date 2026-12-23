@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 import finalize
+import image_build
 import oci_record
 import package_build
 import qualify
@@ -15,7 +16,7 @@ DIGEST = "sha256:" + "a" * 64
 
 class Policy(unittest.TestCase):
     def derive(self, previous):
-        policy = worker_policy.derive(REPO, "demo", PIN, previous)
+        policy = worker_policy.derive(REPO, ["demo"], [], PIN, previous)
         return policy["qualifiers"][qualify.WORKFLOW], policy["components"]["demo"]["builders"]
 
     def test_previous_revision_qualifies_but_never_builds(self):
@@ -23,6 +24,13 @@ class Policy(unittest.TestCase):
         self.assertEqual(self.derive(None), ([PIN], builders))
         self.assertEqual(self.derive(PIN), ([PIN], builders))
         self.assertEqual(self.derive(PREVIOUS), ([PIN, PREVIOUS], builders))
+
+    def test_images_are_built_by_the_image_workflow(self):
+        components = worker_policy.derive(REPO, ["demo"], ["runtime"], PIN, PREVIOUS)["components"]
+        self.assertEqual(components["runtime"]["builders"], {image_build.WORKFLOW: [PIN]})
+        self.assertEqual({name: spec["kind"] for name, spec in components.items()}, {"demo": "oci", "runtime": "image"})
+        with self.assertRaises(ValueError):
+            worker_policy.derive(REPO, ["demo"], ["demo"], PIN)
 
     def predecessor(self, workflow=qualify.WORKFLOW, status="ahead"):
         record = {"qualification": {"workflow": workflow, "revision": PREVIOUS}}

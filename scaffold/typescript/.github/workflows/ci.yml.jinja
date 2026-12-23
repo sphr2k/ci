@@ -3,7 +3,10 @@ on:
   pull_request:
   push:
     branches: [main]
-permissions: {}
+{% raw %}concurrency:
+  group: ci-caller-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: false
+{% endraw %}permissions: {}
 jobs:
   worker:
     permissions:

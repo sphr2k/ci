@@ -4,9 +4,10 @@ Cloudflare Worker scaffolded from [sphr2k/ci](https://github.com/sphr2k/ci).
 
 ```sh
 mise install
+mise lock
 bun install
 mise run check
 bunx cf dev
 ```
 
-Commit `bun.lock` before you publish. After a merge, CI releases a signed OCI package. The stack `{{ name }}` in the delivery repository rolls it out and owns bindings, secrets and routes.
+Commit `mise.lock` and `bun.lock` before you publish, and protect `main`. After a merge, CI releases a signed OCI package. The stack `{{ name }}` in the delivery repository rolls it out and owns bindings, secrets and routes.

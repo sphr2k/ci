@@ -11,6 +11,18 @@ on:
         value: ${{ jobs.promote.outputs.record }}
 permissions: {}
 jobs:
+  protected-main:
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main' && !github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - run: |
+          echo "::error::main is not protected, so no release can be published. Add a branch ruleset and run again."
+          exit 1
+
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 30

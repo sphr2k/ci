@@ -22,6 +22,11 @@ def repository(repo):
     return f"ghcr.io/{repo.lower()}-release"
 
 
+def record_tag(tag):
+    """An OCI tag cannot contain the slash of a product tag."""
+    return tag.replace("/", "-")
+
+
 def digest_of(data):
     return "sha256:" + hashlib.sha256(data).hexdigest()
 
@@ -81,17 +86,19 @@ def prepare_layout(root, layout, data):
     return digest_of(exported.read_bytes())
 
 
-def read(repo, version, source, trusted_revisions=None):
+def read(repo, tag, source, trusted_revisions=None):
     from finalize import REVISION, require, require_main_ancestor
     image = repository(repo)
-    digest = resolve(image, version)
+    digest = resolve(image, record_tag(tag))
     if digest is None:
         return None
     # Parse only bounded bytes to find the signer; they are not trusted until
     # the signature and the independent signer policy both succeed.
     data = payload(image, digest)
     record = json.loads(data)
-    require(record.get("version") == version and record.get("sourceRevision") == source and
+    product, _, version = tag.rpartition("/")
+    require(record.get("version") == version and record.get("product", "") == product and
+            record.get("sourceRevision") == source and
             record.get("sourceRef") == "refs/heads/main", "OCI release record identity mismatch")
     signer = record.get("recordSigner", "")
     require(isinstance(signer, str) and REVISION.fullmatch(signer), "invalid OCI record signer revision")
@@ -116,7 +123,7 @@ def verify_registry(image, digest, repo, source, signer, record):
             "--run", record["evidence"]["runId"], "--attempt", record["evidence"]["runAttempt"])
 
 
-def publish(repo, version, source, signer, path, *, stage_only=False):
+def publish(repo, tag, source, signer, path, *, stage_only=False):
     from finalize import command, require, set_alias, upload, SCRIPTS
     image = repository(repo)
     expected = path.read_bytes()
@@ -126,7 +133,7 @@ def publish(repo, version, source, signer, path, *, stage_only=False):
         root = Path(work)
         layout = root / "layout"
         digest = prepare_layout(root, layout, expected)
-        current = resolve(image, version)
+        current = resolve(image, record_tag(tag))
         if current is None:
             stage = "record-" + digest.removeprefix("sha256:")
             existing = resolve(image, stage)
@@ -140,7 +147,7 @@ def publish(repo, version, source, signer, path, *, stage_only=False):
             verify_registry(image, digest, repo, source, signer, record)
             if stage_only:
                 return
-            set_alias({"repository": image, "digest": digest}, version)
+            set_alias({"repository": image, "digest": digest}, record_tag(tag))
         else:
             require(current == digest, "immutable OCI release record tag conflict")
-        require(read(repo, version, source, {signer}) == expected, "published OCI release record changed")
+        require(read(repo, tag, source, {signer}) == expected, "published OCI release record changed")

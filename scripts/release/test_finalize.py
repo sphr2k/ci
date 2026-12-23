@@ -37,7 +37,7 @@ class ReleaseTest(unittest.TestCase):
         self.artifacts.mkdir()
         self.args = argparse.Namespace(version=VERSION, binary="operator", shared_revision=SHARED,
                                        release_id="", previous_version="", breaking="false", notes="", cli_qualification="archives",
-                                       artifacts="cli runtime", oci_only=False, oci_record=False, registry_only_record=False,
+                                       artifacts="cli runtime", product="", images="{}", oci_only=False, oci_record=False, registry_only_record=False,
                                        cli_image=finalize.artifact_repository(REPO, "cli"), cli_digest=ROOTS["cli"],
                                        runtime_image=finalize.artifact_repository(REPO, "runtime"), runtime_digest=ROOTS["runtime"])
 
@@ -283,6 +283,35 @@ class ReleaseTest(unittest.TestCase):
                     self.execute()
                 self.assertEqual(set(json.loads(staged[0])["artifacts"]), {kind})
                 self.assertEqual([write for write in self.writes if write in ROOTS.values()], [ROOTS[kind]])
+
+    def test_named_product_releases_its_images_and_cli_under_its_own_tag(self):
+        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
+        self.args.product, self.args.artifacts = "platform", "cli"
+        self.args.runtime_image = self.args.runtime_digest = ""
+        self.args.images = json.dumps({"agent": ROOTS["runtime"], "operator": "sha256:" + "e" * 64})
+        staged = []
+        with (
+            patch.object(finalize.oci_record, "publish",
+                         side_effect=lambda repo, tag, source, signer, path, **_: staged.append((tag, path.read_bytes()))),
+            patch.object(finalize.oci_record, "read", side_effect=lambda *args: staged[-1][1]),
+        ):
+            self.execute()
+        self.assertEqual({tag for tag, _ in staged}, {f"platform/{VERSION}"})
+        self.assertEqual(self.release["tag_name"], f"platform/{VERSION}")
+        self.assertIn(f"{finalize.oci_record.repository(REPO)}:platform-{VERSION}`", self.release["body"])
+        record = json.loads(staged[0][1])
+        self.assertEqual((record["product"], record["version"]), ("platform", VERSION))
+        self.assertEqual({name: artifact["repository"] for name, artifact in record["artifacts"].items()}, {
+            "cli": f"ghcr.io/{REPO}-cli", "agent": f"ghcr.io/{REPO}/agent", "operator": f"ghcr.io/{REPO}/operator"})
+        with self.assertRaisesRegex(ValueError, "release identity"):
+            finalize.validate_record(record, REPO, VERSION, SOURCE, {SHARED}, "operator", "forge")
+
+    def test_missing_named_image_never_reserves_a_release(self):
+        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
+        self.args.artifacts, self.args.images = "", '{"forge": ""}'
+        with self.assertRaisesRegex(ValueError, "index digest"):
+            self.execute()
+        self.assertIsNone(self.release)
 
     def test_missing_declared_artifact_never_reserves_a_release(self):
         self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True

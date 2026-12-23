@@ -22,6 +22,7 @@ VERSION = re.compile(r"v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)")
 REVISION = re.compile(r"[a-f0-9]{40}")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 BUILD_NUMBER = re.compile(r"[1-9][0-9]*")
+NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 BINARY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 INDEX_TYPE = "application/vnd.oci.image.index.v1+json"
 PLATFORMS = {
@@ -82,8 +83,17 @@ def sha256(path):
         return "sha256:" + hashlib.file_digest(file, "sha256").hexdigest()
 
 
-def artifact_repository(repo, kind):
-    suffix = "-cli" if kind == "cli" else ""
+def release_tag(product, version):
+    return f"{product}/{version}" if product else version
+
+
+def artifact_kind(name):
+    """The CLI has one fixed name. `runtime` is the repository's image, any other name an image below it."""
+    return "cli" if name == "cli" else "runtime"
+
+
+def artifact_repository(repo, name):
+    suffix = {"cli": "-cli", "runtime": ""}.get(name, f"/{name}")
     return f"ghcr.io/{repo.lower()}{suffix}"
 
 
@@ -105,8 +115,9 @@ def load_index(repository, digest, kind, version, revision):
     return platforms
 
 
-def record_artifact(repo, kind, repository, digest, version, source, shared_revision):
-    require(repository == artifact_repository(repo, kind) and DIGEST.fullmatch(digest),
+def record_artifact(repo, name, repository, digest, version, source, shared_revision):
+    kind = artifact_kind(name)
+    require(repository == artifact_repository(repo, name) and DIGEST.fullmatch(digest),
             "unexpected artifact repository or index digest")
     return {
         "repository": repository, "digest": digest, "mediaType": INDEX_TYPE,
@@ -126,8 +137,8 @@ def draft_record(release):
     return json.loads(base64.b64decode(marker[1], validate=True))
 
 
-def validate_record(record, repo, version, source, signer_revisions, binary):
-    require(record["schemaVersion"] == 1 and record["version"] == version and
+def validate_record(record, repo, version, source, signer_revisions, binary, product=""):
+    require(record["schemaVersion"] == 1 and record["version"] == version and record.get("product", "") == product and
             record["sourceRevision"] == source and record["sourceRef"] == "refs/heads/main" and
             isinstance(record["breaking"], bool), "invalid release identity")
     previous = record["previousVersion"]
@@ -140,15 +151,16 @@ def validate_record(record, repo, version, source, signer_revisions, binary):
         checked_number(record["evidence"][key])
     require(record["evidence"].get("cliQualification", "native") in ("native", "archives"),
             "invalid CLI qualification")
-    require(record["artifacts"] and set(record["artifacts"]) <= set(PLATFORMS), "unexpected artifact family")
-    for kind, artifact in record["artifacts"].items():
-        require(artifact["repository"] == artifact_repository(repo, kind) and
+    require(record["artifacts"] and all(NAME.fullmatch(name) for name in record["artifacts"]), "unexpected artifact name")
+    for name, artifact in record["artifacts"].items():
+        kind = artifact_kind(name)
+        require(artifact["repository"] == artifact_repository(repo, name) and
                 DIGEST.fullmatch(artifact["digest"]) and artifact["mediaType"] == INDEX_TYPE and
                 artifact["signer"]["workflow"] == WORKFLOWS[kind] and
                 artifact["signer"]["revision"] in signer_revisions and
                 tuple(sorted(artifact["platforms"])) == PLATFORMS[kind] and
                 all(DIGEST.fullmatch(child) for child in artifact["platforms"].values()),
-                f"invalid or untrusted {kind} descriptor")
+                f"invalid or untrusted {name} descriptor")
     distribution = record.get("cliDistribution", "github-and-oci")
     require(distribution in ("github-and-oci", "oci-only"), "unknown CLI distribution")
     if "recordSigner" in record:
@@ -185,7 +197,8 @@ def verify_artifacts(repo, record, output=None, cli_archives=None):
                        CLI_QUALIFICATION=record["evidence"].get("cliQualification", "native"),
                        RELEASE_CLI_ARCHIVES=str(cli_archives.resolve()) if cli_archives else "")
 
-    def verify(kind, artifact):
+    def verify(name, artifact):
+        kind = artifact_kind(name)
         repository, digest = artifact["repository"], artifact["digest"]
         platforms = load_index(repository, digest, kind, record["version"], record["sourceRevision"])
         require(platforms == artifact["platforms"], "OCI index platform mapping changed")
@@ -195,7 +208,7 @@ def verify_artifacts(repo, record, output=None, cli_archives=None):
                 signer["revision"], env=environment, capture=False, output=output)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
-        futures = [executor.submit(verify, kind, artifact) for kind, artifact in record["artifacts"].items()]
+        futures = [executor.submit(verify, name, artifact) for name, artifact in record["artifacts"].items()]
         for future in futures:
             future.result()
 
@@ -254,13 +267,13 @@ def set_alias(artifact, version):
             f"OCI release tag failed readback in {repository}")
 
 
-def ensure_git_tag(repo, version, source, create=False):
-    endpoint = f"repos/{repo}/git/matching-refs/tags/{version}"
-    ref = f"refs/tags/{version}"
+def ensure_git_tag(repo, tag, source, create=False):
+    endpoint = f"repos/{repo}/git/matching-refs/tags/{tag}"
+    ref = f"refs/tags/{tag}"
     matching = [entry for entry in github(endpoint) if entry["ref"] == ref]
     if not matching and create:
         github(f"repos/{repo}/git/refs", "--method", "POST", value={"ref": ref, "sha": source})
-    result = github(f"repos/{repo}/git/ref/tags/{version}")
+    result = github(f"repos/{repo}/git/ref/tags/{tag}")
     require(result["object"]["type"] == "commit" and result["object"]["sha"] == source,
             "immutable Git release tag conflict")
 
@@ -311,9 +324,9 @@ def upload_missing(repo, release, directory):
     print(f"Uploaded and verified {len(pending)} draft assets", flush=True)
 
 
-def verify_published(repo, release, version, source, directory, registry=False):
+def verify_published(repo, release, tag, source, directory, registry=False):
     require(release["draft"] is False and release["immutable"] is True and
-            release["tag_name"] == version and release["target_commitish"] == source,
+            release["tag_name"] == tag and release["target_commitish"] == source,
             "GitHub release is not published and immutable at the expected source")
     if registry:
         require(release["assets"] == [] and not any(directory.iterdir()), "unexpected GitHub release assets")
@@ -323,21 +336,21 @@ def verify_published(repo, release, version, source, directory, registry=False):
         if delay:
             time.sleep(delay)
         try:
-            verified = json.loads(command("gh", "release", "verify", version, "--repo", repo, "--format", "json"))
+            verified = json.loads(command("gh", "release", "verify", tag, "--repo", repo, "--format", "json"))
         except subprocess.CalledProcessError:
             if delay == 10:
                 raise
             continue
-        assets = attested_assets(verified, repo, version, source)
+        assets = attested_assets(verified, repo, tag, source)
         require(assets == expected, "verified release asset names or digests differ from local files")
         print(f"Verified the signed release source and {len(assets)} exact asset digests", flush=True)
         return
 
 
-def attested_assets(verified, repo, version, source):
+def attested_assets(verified, repo, tag, source):
     statement = verified["verificationResult"]["statement"]
     predicate = statement["predicate"]
-    require(predicate["repository"] == repo and predicate["tag"] == version,
+    require(predicate["repository"] == repo and predicate["tag"] == tag,
             "verified release attestation names a different repository or tag")
     subjects = statement["subject"]
     commits = [subject["digest"] for subject in subjects if not subject.get("name")]
@@ -349,16 +362,19 @@ def attested_assets(verified, repo, version, source):
 def finalize(args, directory):
     repo = os.environ["GITHUB_REPOSITORY"]
     version, current_source, binary = args.version, os.environ["GITHUB_SHA"], args.binary
+    product, images = args.product, json.loads(args.images)
+    tag = release_tag(product, version)
     require(re.fullmatch(r"[\w.-]+/[\w.-]+", repo) and REVISION.fullmatch(current_source) and
             VERSION.fullmatch(version) and BINARY.fullmatch(binary) and
-            args.artifacts in ("cli runtime", "cli", "runtime") and
+            args.artifacts in ("cli runtime", "cli", "runtime", "") and (not product or NAME.fullmatch(product)) and
+            isinstance(images, dict) and not set(images) & set(PLATFORMS) and
             REVISION.fullmatch(args.shared_revision) and os.environ["GITHUB_REF"] == "refs/heads/main" and
             os.environ["GITHUB_REF_PROTECTED"] == "true", "invalid release publication context")
     release = None
     recovered_record = None
     if args.release_id:
         release = request_release(repo, args.release_id)
-        require(release["tag_name"] == version and not release["prerelease"], "unexpected release reservation")
+        require(release["tag_name"] == tag and not release["prerelease"], "unexpected release reservation")
         source = release["target_commitish"]
         require(isinstance(source, str) and REVISION.fullmatch(source), "invalid reserved release source")
         if release["draft"] or RECORD_MARKER in (release.get("body") or ""):
@@ -366,11 +382,11 @@ def finalize(args, directory):
         else:
             require(release["immutable"] is True and release["assets"] == [],
                     "published reservation without a record must be immutable and asset-free")
-            recovered_record = oci_record.read(repo, version, source, {args.shared_revision})
+            recovered_record = oci_record.read(repo, tag, source, {args.shared_revision})
             require(recovered_record is not None, "published reservation has no signed OCI record")
             record = json.loads(recovered_record)
             require(record.get("recordDistribution") == "oci-only", "expected registry-only reservation")
-        validate_record(record, repo, version, source, {args.shared_revision}, binary)
+        validate_record(record, repo, version, source, {args.shared_revision}, binary, product)
     else:
         source = current_source
         evidence = {"runId": os.environ["GITHUB_RUN_ID"], "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"]}
@@ -380,11 +396,15 @@ def finalize(args, directory):
             "schemaVersion": 1, "version": version, "sourceRevision": source, "sourceRef": "refs/heads/main",
             "previousVersion": args.previous_version or None, "breaking": args.breaking == "true", "evidence": evidence,
             "artifacts": {
-                kind: record_artifact(repo, kind, getattr(args, f"{kind}_image"), getattr(args, f"{kind}_digest"),
-                                      version, source, args.shared_revision)
-                for kind in args.artifacts.split()
+                name: record_artifact(repo, name, repository, digest, version, source, args.shared_revision)
+                for name, repository, digest in (
+                    *((kind, getattr(args, f"{kind}_image"), getattr(args, f"{kind}_digest"))
+                      for kind in args.artifacts.split()),
+                    *((name, artifact_repository(repo, name), digest) for name, digest in images.items()))
             },
         }
+        if product:
+            record["product"] = product
     require(REVISION.fullmatch(source), "invalid release source commit")
     require_main_ancestor(repo, source)
     # The reservation, not the current caller's inputs, chooses the retry format.
@@ -407,7 +427,7 @@ def finalize(args, directory):
                 require(archives == record["archives"], "verified OCI no longer matches the reserved archives")
             else:
                 record["archives"] = archives
-        validate_record(record, repo, version, source, {args.shared_revision}, binary)
+        validate_record(record, repo, version, source, {args.shared_revision}, binary, product)
         for artifact in record["artifacts"].values():
             alias_exists(artifact, version)
         verify_artifacts(repo, record, cli_archives=archive_directory)
@@ -422,21 +442,21 @@ def finalize(args, directory):
             with tempfile.TemporaryDirectory() as work:
                 path = Path(work) / "release.json"
                 path.write_bytes(expected_record)
-                oci_record.publish(repo, version, source, record["recordSigner"], path, stage_only=True)
+                oci_record.publish(repo, tag, source, record["recordSigner"], path, stage_only=True)
         notes = base64.b64decode(args.notes, validate=True).decode("utf-8").replace(RECORD_MARKER, "")
         reserved = base64.b64encode(record_text(record).encode()).decode()
-        location = (f"`{oci_record.repository(repo)}:{version}`" if registry_only else "`release.json`")
+        location = (f"`{oci_record.repository(repo)}:{oci_record.record_tag(tag)}`" if registry_only else "`release.json`")
         body = f"{notes}\n\nVerified artifacts and source identity are recorded in {location}.\n\n{RECORD_MARKER}{reserved} -->"
         release = github(f"repos/{repo}/releases", "--method", "POST", value={
-            "tag_name": version, "target_commitish": source, "name": version, "body": body,
+            "tag_name": tag, "target_commitish": source, "name": tag, "body": body,
             "draft": True, "prerelease": False, "make_latest": "false",
         })
-        require(release["draft"] is True and release["tag_name"] == version and
+        require(release["draft"] is True and release["tag_name"] == tag and
                 release["target_commitish"] == source, "unexpected GitHub release reservation")
     checked_number(str(release["id"]))
     if release["draft"]:
         upload_missing(repo, release, directory)
-        ensure_git_tag(repo, version, source, create=True)
+        ensure_git_tag(repo, tag, source, create=True)
         for artifact in record["artifacts"].values():
             set_alias(artifact, version)
         require_main_ancestor(repo, source)
@@ -444,18 +464,18 @@ def finalize(args, directory):
             with tempfile.TemporaryDirectory() as work:
                 path = Path(work) / "release.json"
                 path.write_bytes(expected_record)
-                oci_record.publish(repo, version, source, record["recordSigner"], path)
+                oci_record.publish(repo, tag, source, record["recordSigner"], path)
         update = {"draft": False, "make_latest": "false"}
         if registry_only:
             update["body"] = release["body"].rsplit(RECORD_MARKER, 1)[0].rstrip()
         github(f"repos/{repo}/releases/{release['id']}", "--method", "PATCH", value=update)
     published = request_release(repo, release["id"])
-    ensure_git_tag(repo, version, source)
+    ensure_git_tag(repo, tag, source)
     for artifact in record["artifacts"].values():
         require(alias_exists(artifact, version), "published OCI tag is missing")
-    verify_published(repo, published, version, source, directory, record["evidence"].get("transport") == "ghcr-v1")
+    verify_published(repo, published, tag, source, directory, record["evidence"].get("transport") == "ghcr-v1")
     if "recordSigner" in record:
-        require(oci_record.read(repo, version, source, {record["recordSigner"]}) ==
+        require(oci_record.read(repo, tag, source, {record["recordSigner"]}) ==
                 expected_record, "OCI record differs from published release")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         output.write(f"version={version}\nsource-revision={source}\n")
@@ -468,6 +488,8 @@ def main():
     for name in ("release-id", "previous-version", "cli-image", "cli-digest", "runtime-image", "runtime-digest", "notes"):
         parser.add_argument(f"--{name}", default="")
     parser.add_argument("--artifacts", default="cli runtime", help="artifact families this product must release")
+    parser.add_argument("--product", default="", help="name of one of several products in the repository")
+    parser.add_argument("--images", default="{}", help="JSON object of image names below the repository and their digests")
     parser.add_argument("--cli-qualification", choices=("native", "archives"), default="native")
     parser.add_argument("--registry-only-record", action="store_true", help="omit the GitHub JSON asset")
     parser.add_argument("--oci-record", action="store_true", help="also publish the signed release record in OCI")

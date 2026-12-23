@@ -67,7 +67,7 @@ test('plans from first-parent shipped history and recovers a draft before new ve
     writeFileSync(join(dir, 'gh'), '#!/bin/sh\nprintf "%s" "$MAIN_RESPONSE"\n', { mode: 0o755 });
     const inventory = [{ id: 1, tag_name: 'v0.1.0', target_commitish: base, immutable: true,
       draft: false, prerelease: false }];
-    const run = (checkout, main = checkout) => {
+    const run = (checkout, main = checkout, product = '') => {
       git('checkout', '--quiet', '--detach', checkout);
       const output = join(dir, 'output');
       writeFileSync(output, '');
@@ -76,13 +76,20 @@ test('plans from first-parent shipped history and recovers a draft before new ve
         env: { ...process.env, PATH: `${dir}${delimiter}${process.env.PATH}`, GITHUB_REPOSITORY: 'example/product',
           GITHUB_SHA: checkout, GITHUB_REF: 'refs/heads/main', GITHUB_EVENT_NAME: 'push', GITHUB_OUTPUT: output,
           MAIN_RESPONSE: JSON.stringify({ protected: true, commit: { sha: main } }),
-          SHIPPED_PATHS: '["product.go"]', RELEASE_INVENTORY: JSON.stringify(inventory) },
+          PRODUCT: product, SHIPPED_PATHS: '["product.go"]', RELEASE_INVENTORY: JSON.stringify(inventory) },
       });
       return readFileSync(output, 'utf8');
     };
     assert.equal(run(docs), 'mode=none\n');
     assert.match(run(shipped), /^mode=build\nversion=v0\.1\.1\n/);
     assert.equal(run(docs, shipped), 'mode=none\n');
+    // Each named product has its own history.
+    assert.match(run(shipped, shipped, 'forge'), /^mode=build\nversion=v0\.1\.0\n/);
+    git('tag', 'forge/v0.3.0', docs);
+    inventory.push({ id: 3, tag_name: 'forge/v0.3.0', target_commitish: docs, immutable: true,
+      draft: false, prerelease: false });
+    assert.match(run(shipped, shipped, 'forge'), /^mode=build\nversion=v0\.3\.1\nprevious-version=v0\.3\.0\n/);
+    assert.match(run(shipped), /^mode=build\nversion=v0\.1\.1\n/);
     inventory.push({ id: 2, tag_name: 'v0.1.1', target_commitish: docs, immutable: false,
       draft: true, prerelease: false });
     const recovery = 'mode=recover\nversion=v0.1.1\nrelease-id=2\n';

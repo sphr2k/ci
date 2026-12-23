@@ -15,18 +15,18 @@ class ImageNameTest(unittest.TestCase):
             ("Example/Project", "", "false", "ghcr.io/example/project"),
             ("sphr2k/platform", "forge", "false", "ghcr.io/sphr2k/platform/forge"),
             ("sphr2k/project", "", "true", "ghcr.io/sphr2k/project"),
+            ("sphr2k/platform", "forge", "true", "ghcr.io/sphr2k/platform/forge"),
         ):
             with self.subTest(repository=repository, name=name):
                 result = self.run_name(repository, name, coordinated)
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(result.stdout.strip(), expected)
 
-    def test_rejects_escape_and_unsupported_release_mode(self):
+    def test_rejects_escape_and_invalid_mode(self):
         for repository, name, coordinated in (
             ("sphr2k/platform", "../forge", "false"),
             ("sphr2k/platform", "forge/other", "false"),
             ("sphr2k/platform", "Forge", "false"),
-            ("sphr2k/platform", "forge", "true"),
             ("sphr2k/platform/other", "forge", "false"),
             ("sphr2k/platform", "forge", "invalid"),
         ):

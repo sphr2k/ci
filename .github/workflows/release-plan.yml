@@ -8,6 +8,10 @@ on:
       approve-v1:
         type: boolean
         default: false
+      product:
+        description: Name of one of several products in this repository. Its tags are PRODUCT/vX.Y.Z
+        type: string
+        default: ''
     outputs:
       mode:
         value: ${{ jobs.plan.outputs.mode }}
@@ -94,5 +98,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           APPROVE_V1: ${{ inputs.approve-v1 }}
           SHIPPED_PATHS: ${{ inputs.shipped-paths }}
+          PRODUCT: ${{ inputs.product }}
           RELEASE_INVENTORY: ${{ needs.inventory.outputs.releases }}
         run: node ../.ci/scripts/release/plan.mjs

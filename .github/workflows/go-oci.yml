@@ -13,7 +13,7 @@ on:
         type: string
         default: .
       image-name:
-        description: Optional single package name below the caller repository, for standalone candidates
+        description: Optional single package name below the caller repository
         type: string
         default: ''
       publish-latest:

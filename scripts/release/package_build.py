@@ -102,8 +102,7 @@ def publish(root, repo, policy, record, inventories, results):
         current = oci_record.resolve(image, tag)
         require(current in (None, digest), "conflicting package stage")
         if current is None:
-            finalize.command("oras", "cp", "--from-oci-layout", f"{root / 'layout'}@{digest}",
-                             f"{image}:{tag}", capture=False)
+            finalize.upload(f"{root / 'layout'}@{digest}", f"{image}:{tag}")
         require(oci_record.resolve(image, tag) == digest, "stage readback mismatch")
         command = (str(finalize.SCRIPTS / "registry/publish.sh"), image, digest, WORKFLOW, signer["revision"])
         finalize.command(*command, capture=False)

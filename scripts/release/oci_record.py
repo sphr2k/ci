@@ -117,7 +117,7 @@ def verify_registry(image, digest, repo, source, signer, record):
 
 
 def publish(repo, version, source, signer, path, *, stage_only=False):
-    from finalize import command, require, set_alias, SCRIPTS
+    from finalize import command, require, set_alias, upload, SCRIPTS
     image = repository(repo)
     expected = path.read_bytes()
     # Generate deterministic manifest bytes before touching the registry. A
@@ -131,7 +131,7 @@ def publish(repo, version, source, signer, path, *, stage_only=False):
             stage = "record-" + digest.removeprefix("sha256:")
             existing = resolve(image, stage)
             if existing is None:
-                command("oras", "cp", "--from-oci-layout", f"{layout}:record", f"{image}:{stage}", capture=False)
+                upload(f"{layout}:record", f"{image}:{stage}")
             require(resolve(image, stage) == digest, "staged OCI release record changed")
             record = json.loads(expected)
             require(record["evidence"]["transport"] == "ghcr-v1", "expected registry-native release")

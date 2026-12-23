@@ -149,7 +149,7 @@ def validate_record(record, repo, version, source, signer_revisions, binary, pro
         require(record.get("recordDistribution") == "oci-only", "registry evidence requires an OCI-only record")
     for key in ("runId", "runAttempt"):
         checked_number(record["evidence"][key])
-    require(record["evidence"].get("cliQualification", "native") in ("native", "archives"),
+    require(record["evidence"].get("cliQualification", "native") in ("linux", "native", "archives"),
             "invalid CLI qualification")
     require(record["artifacts"] and all(NAME.fullmatch(name) for name in record["artifacts"]), "unexpected artifact name")
     for name, artifact in record["artifacts"].items():
@@ -390,7 +390,7 @@ def finalize(args, directory):
     else:
         source = current_source
         evidence = {"runId": os.environ["GITHUB_RUN_ID"], "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"]}
-        if args.cli_qualification != "native":
+        if args.cli_qualification != "native" and "cli" in args.artifacts.split():
             evidence["cliQualification"] = args.cli_qualification
         record = {
             "schemaVersion": 1, "version": version, "sourceRevision": source, "sourceRef": "refs/heads/main",
@@ -490,7 +490,7 @@ def main():
     parser.add_argument("--artifacts", default="cli runtime", help="artifact families this product must release")
     parser.add_argument("--product", default="", help="name of one of several products in the repository")
     parser.add_argument("--images", default="{}", help="JSON object of image names below the repository and their digests")
-    parser.add_argument("--cli-qualification", choices=("native", "archives"), default="native")
+    parser.add_argument("--cli-qualification", choices=("linux", "native", "archives"), default="native")
     parser.add_argument("--registry-only-record", action="store_true", help="omit the GitHub JSON asset")
     parser.add_argument("--oci-record", action="store_true", help="also publish the signed release record in OCI")
     parser.add_argument("--oci-only", action="store_true", help="publish no GitHub CLI archives")

@@ -2,9 +2,6 @@ name: Go native CLI and OCI (experimental)
 on:
   workflow_call:
     inputs:
-      native-cli-smoke:
-        type: boolean
-        default: true
       binary:
         type: string
         required: true
@@ -14,9 +11,6 @@ on:
       directory:
         type: string
         default: .
-      darwin-pr-smoke:
-        type: boolean
-        default: true
       publish-candidate:
         type: boolean
         default: true
@@ -66,7 +60,8 @@ on:
           jobs.publish.outputs.digest || '' }}
 permissions: {}
 env:
-  CLI_QUALIFICATION: ${{ inputs.native-cli-smoke && 'native' || 'archives' }}
+  # Linux archives are started. Darwin archives are only validated, macOS runners are too scarce to gate a release.
+  CLI_QUALIFICATION: linux
 jobs:
   check:
     if: '!inputs.build-only'
@@ -129,17 +124,16 @@ jobs:
           compression-level: 0
           retention-days: 30
   smoke:
-    if: inputs.native-cli-smoke && inputs.archives-id == ''
+    if: inputs.archives-id == ''
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        include: >-
-          ${{ fromJSON(
-            github.event_name == 'pull_request' && !inputs.darwin-pr-smoke &&
-            '[{"platform":"linux_amd64","runner":"ubuntu-24.04"},{"platform":"linux_arm64","runner":"ubuntu-24.04-arm"}]' ||
-            '[{"platform":"linux_amd64","runner":"ubuntu-24.04"},{"platform":"linux_arm64","runner":"ubuntu-24.04-arm"},{"platform":"darwin_amd64","runner":"macos-15-intel"},{"platform":"darwin_arm64","runner":"macos-15"}]'
-          ) }}
+        include:
+          - platform: linux_amd64
+            runner: ubuntu-24.04
+          - platform: linux_arm64
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -168,7 +162,7 @@ jobs:
     if: >-
       !cancelled() && (needs.build.result == 'success' || (inputs.archives-id != '' && needs.build.result == 'skipped')) &&
       needs.check.result == 'success' &&
-      (needs.smoke.result == 'success' || ((!inputs.native-cli-smoke || inputs.archives-id != '') && needs.smoke.result == 'skipped')) &&
+      (needs.smoke.result == 'success' || (inputs.archives-id != '' && needs.smoke.result == 'skipped')) &&
       !github.event.repository.private &&
       ((inputs.coordinated-release && inputs.version != '' && github.ref_protected && github.ref == 'refs/heads/main') ||
        (!inputs.coordinated-release && inputs.publish-candidate && github.ref_protected && github.event_name == 'push' &&

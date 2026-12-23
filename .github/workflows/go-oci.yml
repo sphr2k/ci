@@ -404,7 +404,10 @@ jobs:
           platform: index
           workflow: ${{ job.workflow_ref }}
   verify:
-    if: ${{ !(inputs.coordinated-release && inputs.verify-in-finalizer) }}
+    if: >-
+      !cancelled() && !(inputs.coordinated-release && inputs.verify-in-finalizer) &&
+      needs.build.result == 'success' && needs.platform-evidence.result == 'success' &&
+      needs.index-evidence.result == 'success'
     needs: [build, platform-evidence, index-evidence]
     outputs:
       image: ${{ needs.build.outputs.image }}
@@ -439,7 +442,10 @@ jobs:
           REVISION: ${{ job.workflow_sha }}
         run: EVIDENCE_TRANSPORT=ghcr-v1 .ci/scripts/verify-oci.sh image "$IMAGE" "$ROOT" "$WORKFLOW" "$REVISION"
   promote:
-    if: '!inputs.coordinated-release && inputs.publish-latest && github.ref_protected && github.ref == ''refs/heads/main'''
+    if: >-
+      !cancelled() && needs.build.result == 'success' && needs.verify.result == 'success' &&
+      !inputs.coordinated-release && inputs.publish-latest &&
+      github.ref_protected && github.ref == 'refs/heads/main'
     needs: [build, verify]
     concurrency:
       group: image-latest-${{ needs.build.outputs.image }}

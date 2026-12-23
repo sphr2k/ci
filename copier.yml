@@ -1,5 +1,9 @@
 _subdirectory: "scaffold/{{ language }}"
 _templates_suffix: .jinja
+# Adopted projects bring their own command. Setting _exclude replaces Copier's defaults.
+_exclude:
+  - .git
+  - "{% if target != './cmd/app' %}/cmd{% endif %}"
 language:
   type: str
   choices:

@@ -1,8 +1,10 @@
 name: Consumer pins
 # Weekly pull requests that move this repository's consumers to its current revision.
+# The second run merges those whose checks have passed. Renovate only merges while it runs.
 on:
   schedule:
     - cron: "17 5 * * 1"
+    - cron: "17 7 * * 1"
   workflow_dispatch:
 concurrency:
   group: consumer-pins

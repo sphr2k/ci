@@ -1,9 +1,12 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-func TestVersion(t *testing.T) {
-	if version() == "" {
-		t.Fatal("missing version")
+func TestBuildInfo(t *testing.T) {
+	if info := buildInfo(); !strings.Contains(info, `"version":"development"`) {
+		t.Fatal(info)
 	}
 }

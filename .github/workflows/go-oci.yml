@@ -195,8 +195,16 @@ jobs:
             payload_args=(--build-arg RELEASE_PAYLOAD_STAGE=prebuilt)
           fi
           if [[ -z "$DOCKERFILE" ]]; then
-            [[ -z "$RELEASE_VERSION" ]]
-            ref=$(ko build --bare --sbom=none --platform=linux/amd64,linux/arm64 --tags "$tag" "$TARGET")
+            release_args=()
+            if [[ -n "$RELEASE_VERSION" ]]; then
+              [[ "$RELEASE_VERSION" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]
+              export GOFLAGS="'-ldflags=-s -w -X main.version=$RELEASE_VERSION -X main.sourceRevision=$GITHUB_SHA'"
+              for option in image-annotation image-label; do
+                release_args+=("--$option=org.opencontainers.image.version=$RELEASE_VERSION")
+                release_args+=("--$option=org.opencontainers.image.revision=$GITHUB_SHA")
+              done
+            fi
+            ref=$(ko build --bare --sbom=none --platform=linux/amd64,linux/arm64 --tags "$tag" "${release_args[@]}" "$TARGET")
             digest=${ref##*@}
           else
             [[ "$DOCKERFILE" =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ && "$DOCKERFILE" != *..* && -f "$DOCKERFILE" ]]
@@ -252,6 +260,8 @@ jobs:
           ARCH: ${{ matrix.arch }}
           RELEASE_VERSION: ${{ inputs.version }}
           EXECUTABLES: ${{ inputs.release-executables }}
+          TARGET: ${{ inputs.target }}
+          DOCKERFILE: ${{ inputs.dockerfile }}
         run: |
           set -euo pipefail
           options=(--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --platform "linux/$ARCH")
@@ -264,6 +274,7 @@ jobs:
           docker image inspect "$ref" | jq -e --arg version "$RELEASE_VERSION" --arg source "$GITHUB_SHA" '
             .[0].Config.Labels | .["org.opencontainers.image.version"] == $version and
             .["org.opencontainers.image.revision"] == $source' >/dev/null
+          if [[ -z "$EXECUTABLES" && -z "$DOCKERFILE" ]]; then EXECUTABLES="/ko-app/${TARGET##*/}"; fi
           read -r -a executables <<< "$EXECUTABLES"
           [[ ${#executables[@]} -gt 0 ]]
           for executable in "${executables[@]}"; do

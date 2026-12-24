@@ -1,7 +1,4 @@
-"""Derive a Worker repository's release policy from the caller, its components and one sphr2k/ci revision.
-
-worker.yml passes its own component. sphr2k/mcp runs this from its ci checkout with every package and image.
-"""
+"""Derive a Worker repository's release policy from the caller, its components and the sphr2k/ci revision of worker.yml."""
 import json
 import os
 
@@ -54,7 +51,7 @@ def derive(repo, packages, images, revision, previous=None):
 
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
-    packages, images = json.loads(os.environ["PACKAGES"]), json.loads(os.environ.get("IMAGES", "[]"))
+    packages, images = json.loads(os.environ["PACKAGES"]), json.loads(os.environ["IMAGES"])
     revision = os.environ["CI_REVISION"]
     previous = None
     # A pull request releases nothing, so its policy only has to be well-formed.

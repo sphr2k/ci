@@ -23,7 +23,7 @@ jobs:
       attestations: read
     uses: sphr2k/ci/.github/workflows/worker.yml@{{ ci_ref }}
     with:
-      component: {{ name }}
+      packages: {{ name }}
       approve-v1: {% raw %}${{ inputs.approve_v1 == true }}{% endraw %}
 
   # Forge authorizes this workflow, so the job stays in the calling repository.

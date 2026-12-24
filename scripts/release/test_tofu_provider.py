@@ -69,7 +69,7 @@ class TofuProvider(unittest.TestCase):
 
     def test_versions_come_from_the_plan(self):
         self.assertEqual(tofu_provider.number("v1.2.3"), "1.2.3")
-        self.assertEqual(tofu_provider.number(""), "0.0.0")
+        self.assertEqual(tofu_provider.number(""), "0.0.1")
         with self.assertRaises(ValueError):
             tofu_provider.number("1.2.3")
 

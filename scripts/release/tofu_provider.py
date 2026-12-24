@@ -26,9 +26,9 @@ def run(*args, cwd=None, env=None):
 
 
 def number(version):
-    """Pull requests have no planned version."""
+    """Pull requests have no planned version. OpenTofu refuses to install 0.0.0."""
     require(not version or finalize.VERSION.fullmatch(version), "invalid release version")
-    return version.removeprefix("v") or "0.0.0"
+    return version.removeprefix("v") or "0.0.1"
 
 
 def package(provider, version, platform):

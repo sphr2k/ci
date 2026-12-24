@@ -1,32 +1,19 @@
 name: Go source checks
+# Runs the product's own `mise run check`.
 on:
   workflow_call:
     inputs:
       directory:
         type: string
         default: .
-      suite:
-        type: string
-        default: all
-    outputs:
-      runner:
-        value: ${{ jobs.check.outputs.runner }}
 permissions: {}
 jobs:
   check:
-    strategy:
-      fail-fast: false
-      matrix:
-        suite: ${{ fromJSON(inputs.suite == 'all' && '["race","analysis"]' || format('["{0}"]', inputs.suite)) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
-    outputs:
-      runner: ${{ steps.runner.outputs.value }}
     steps:
-      - id: runner
-        run: printf 'value=%s:%s\n' "$ImageOS" "$ImageVersion" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: source
@@ -39,31 +26,11 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
         with:
-          install: false
+          working_directory: source/${{ inputs.directory }}
           cache: false
-      - run: .ci/scripts/install-tools.sh go gotestsum golangci-lint
       - uses: ./.ci/actions/go-cache
         with:
           directory: ${{ inputs.directory }}
-          scope: ${{ matrix.suite }}
-      - env:
-          DIRECTORY: ${{ inputs.directory }}
-          SUITE: ${{ matrix.suite }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
-          [[ "$SUITE" == race || "$SUITE" == analysis ]]
-          # Tests see the checked tree, not event-specific Git metadata or tokens.
-          rm -rf -- source/.git
-          cd "source/$DIRECTORY"
-          env -i HOME="$HOME" PATH="$PATH" LANG=C.UTF-8 GOTOOLCHAIN=local SUITE="$SUITE" bash -euo pipefail <<'CHECK'
-          if [[ "$SUITE" == race ]]; then
-            gotestsum -- -race -count=1 ./...
-          elif [[ "$SUITE" == analysis ]]; then
-            go vet ./...
-            go mod verify
-            golangci-lint run
-          fi
-          CHECK
-
+          scope: check
+      - working-directory: source/${{ inputs.directory }}
+        run: mise run check

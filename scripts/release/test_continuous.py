@@ -335,6 +335,16 @@ class PromotionTest(unittest.TestCase):
             continuous.promote(REPO, RECORD, self.policy)
         self.assertEqual(self.tagged, [])
 
+    def test_data_release_repeats_a_commit_in_its_own_channel(self):
+        repeated = {**self.records[OLD_RECORD], "sourceRevision": SOURCE}
+        self.aliases.update({"data-main": OLD_RECORD, ALIAS: OLD_RECORD})
+        self.ancestry = False
+        with patch.object(continuous, "verified_record", side_effect=[self.records[RECORD], repeated]):
+            continuous.promote(REPO, RECORD, self.policy, "data-main")
+        self.assertEqual((self.aliases["data-main"], self.aliases[ALIAS]), (RECORD, OLD_RECORD))
+        with self.assertRaisesRegex(ValueError, "invalid release channel"):
+            continuous.promote(REPO, RECORD, self.policy, "data")
+
     def test_stale_channel_or_tip_is_rejected_before_alias_writes(self):
         self.ancestry = False
         with self.assertRaisesRegex(ValueError, "stale or conflicting channel promotion"):

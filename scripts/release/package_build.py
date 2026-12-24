@@ -34,7 +34,7 @@ def context():
             and release.matches(finalize.REVISION, revision)
             and os.environ["BUILDER_REF"] == f"{WORKFLOW}@{revision}"
             and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
-            and os.environ["GITHUB_EVENT_NAME"] in ("push", "workflow_dispatch"), "unexpected build context")
+            and os.environ["GITHUB_EVENT_NAME"] in release.RELEASE_EVENTS, "unexpected build context")
     source = release.require_public_main(repo)
     finalize.require_main_ancestor(repo, source, require_tip=True)
     policy = release.read_record(os.environ["RELEASE_POLICY"].encode())

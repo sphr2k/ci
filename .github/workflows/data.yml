@@ -1,0 +1,106 @@
+name: Check and release a data build
+# Data is rebuilt on a schedule, so its releases are identified by digest instead of a version.
+# The newest one has the tag NAME-main next to the repository's other release records.
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: Name of the data artifact, such as stations-index
+        type: string
+        required: true
+      directory:
+        description: Directory of the pipeline. Its mise.toml has the tasks check and build. Build writes to dist
+        type: string
+        required: true
+    outputs:
+      record:
+        description: Released record with its digest. Empty if this run released nothing
+        value: ${{ jobs.promote.outputs.record }}
+permissions: {}
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          working_directory: ${{ inputs.directory }}
+          cache: false
+      - working-directory: ${{ inputs.directory }}
+        run: mise run check
+      - if: github.event_name == 'pull_request'
+        working-directory: ${{ inputs.directory }}
+        run: mise run build
+
+  policy:
+    needs: check
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      policy: ${{ steps.policy.outputs.policy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh gh oras
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: policy
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ inputs.name }}
+          CI_REVISION: ${{ job.workflow_sha }}
+        run: python3 -B .ci/scripts/release/worker_policy.py "$NAME"
+
+  build:
+    needs: policy
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/build-oci-packages.yml
+    with:
+      policy: ${{ needs.policy.outputs.policy }}
+      data-directory: ${{ inputs.directory }}
+
+  qualify:
+    needs: [policy, build]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/qualify-continuous.yml
+    with:
+      policy: ${{ needs.policy.outputs.policy }}
+      record: ${{ needs.build.outputs.record }}
+
+  promote:
+    needs: [policy, qualify]
+    permissions:
+      contents: read
+      attestations: read
+      packages: write
+    uses: ./.github/workflows/release-continuous.yml
+    with:
+      policy: ${{ needs.policy.outputs.policy }}
+      record-digest: ${{ needs.qualify.outputs.digest }}
+      channel: ${{ inputs.name }}-main

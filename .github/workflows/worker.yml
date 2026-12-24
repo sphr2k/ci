@@ -33,9 +33,6 @@ on:
         default: >-
           [".", ":(exclude,glob)**/*.test.ts", ":(exclude,glob)**/*.md", ":(exclude)docs", ":(exclude).github",
            ":(exclude).copier-answers.yml", ":(exclude).gitignore"]
-      approve-v1:
-        type: boolean
-        default: false
     outputs:
       record:
         description: Released record with its digest. Empty if this run released nothing
@@ -43,6 +40,10 @@ on:
       version:
         value: ${{ jobs.version.outputs.version }}
 permissions: {}
+# The caller sets no concurrency of its own. A second group with this name would block the run.
+concurrency:
+  group: worker-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   plan:
     if: inputs.semver
@@ -52,7 +53,6 @@ jobs:
     uses: ./.github/workflows/release-plan.yml
     with:
       shipped-paths: ${{ inputs.shipped-paths }}
-      approve-v1: ${{ inputs.approve-v1 }}
 
   check:
     runs-on: ubuntu-24.04
@@ -222,3 +222,24 @@ jobs:
           VERSION: ${{ needs.plan.outputs.version }}
           NOTES: ${{ needs.plan.outputs.notes }}
         run: python3 -B .ci/scripts/release/worker_version.py
+
+  # Forge accepts this workflow for the callers in its policy.
+  notify:
+    needs: [promote, version]
+    if: >-
+      !cancelled() && vars.DELIVERY_REPOSITORY != '' &&
+      (needs.version.outputs.record != '' || !inputs.semver && needs.promote.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - env:
+          FORGE_ORIGIN: ${{ vars.FORGE_ORIGIN }}
+          DELIVERY_REPOSITORY: ${{ vars.DELIVERY_REPOSITORY }}
+        run: python3 -B scripts/release/notify_autopilot.py

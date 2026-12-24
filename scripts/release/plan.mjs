@@ -21,15 +21,9 @@ export function validateTitle(title) {
   }
 }
 
-export function releasePolicy(previous, changes, approveV1) {
+export function releasePolicy(previous, changes) {
   const commits = changes.map(message => parser.parse(message));
   const breaking = commits.some(commit => commit.notes.length > 0);
-  if (approveV1) {
-    if (!previous || semver.major(previous) !== 0 || !commits.length) {
-      throw new Error('The one-time v1 approval requires an existing 0.x release and shipped changes.');
-    }
-    return { version: 'v1.0.0', breaking, commits };
-  }
   if (!previous) return { version: 'v0.1.0', breaking, commits };
   if (!commits.length) return { version: '', breaking: false, commits };
 
@@ -95,7 +89,7 @@ function notesFor(commits) {
 
 function plan() {
   const { GITHUB_REPOSITORY: repo, GITHUB_SHA: source, GITHUB_REF: ref,
-    GITHUB_EVENT_NAME: event, APPROVE_V1: approveV1, SHIPPED_PATHS: rawPaths, PRODUCT: product = '' } = process.env;
+    GITHUB_EVENT_NAME: event, SHIPPED_PATHS: rawPaths, PRODUCT: product = '' } = process.env;
   if (product && !productName.test(product)) throw new Error('Invalid product name.');
   const prefix = product && `${product}/`;
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo) || !sha.test(source) || ref !== 'refs/heads/main' ||
@@ -142,7 +136,7 @@ function plan() {
       }
     }
   }
-  const release = releasePolicy(previous?.tag_name, changed, event === 'workflow_dispatch' && approveV1 === 'true');
+  const release = releasePolicy(previous?.tag_name, changed);
   if (!release.version) return output({ mode: 'none' });
   output({ mode: 'build', version: release.version, 'previous-version': previous?.tag_name ?? '',
     breaking: release.breaking, notes: Buffer.from(notesFor(release.commits)).toString('base64') });

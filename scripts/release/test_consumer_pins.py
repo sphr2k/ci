@@ -40,7 +40,7 @@ class ConsumerPins(unittest.TestCase):
             return any(pattern.search(text) for pattern in patterns)
         for text in (f"uses: sphr2k/ci/.github/workflows/go.yml@{pin}",
                      f"uses: sphr2k/ci/.github/workflows/go-oci.yml@{pin}", f"ci_ref: {pin}", f"CI_REVISION: {pin}",
-                     f"uses: sphr2k/ci/.github/actions/notify-autopilot@{pin}",
+                     f"uses: sphr2k/ci/.github/workflows/data.yml@{pin}",
                      f"repository: sphr2k/ci\n          ref: {pin}"):
             self.assertTrue(found(text), text)
         self.assertFalse(found(f"uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@{pin}"))

@@ -32,6 +32,10 @@ on:
     outputs:
       digest:
         value: ${{ jobs.image.outputs.digest }}
+# The caller sets no concurrency of its own. A second group with this name would block the run.
+concurrency:
+  group: private-${{ inputs.image }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
     if: github.event.repository.private

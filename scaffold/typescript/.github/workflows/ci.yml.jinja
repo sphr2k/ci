@@ -6,31 +6,19 @@ on:
 {%- endif %}
   push:
     branches: [main]
-{%- if semver %}
-  workflow_dispatch:
-    inputs:
-      approve_v1:
-        description: Release v1.0.0
-        type: boolean
-        default: false
-{%- endif %}
-concurrency:
-  group: ci-caller-{% raw %}${{ github.event.pull_request.number || github.ref }}{% endraw %}
-  cancel-in-progress: false
-permissions: {}
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+  attestations: read
 jobs:
   worker:
-    permissions:
-      contents: write
-      packages: write
-      id-token: write
-      attestations: read
     uses: sphr2k/ci/.github/workflows/worker.yml@{{ ci_ref }}
+{%- if packages or adapter or image or not semver %}
     with:
+{%- endif %}
 {%- if packages %}
       packages: {{ packages }}
-{%- else %}
-      # Package names come from `mise run packages`.
 {%- endif %}
 {%- if adapter %}
       adapter: {{ adapter }}
@@ -41,31 +29,7 @@ jobs:
       image-smoke-entrypoint: {{ image_smoke_entrypoint }}
       image-smoke-argument: {{ image_smoke_argument }}
 {%- endif %}
-{%- if semver %}
-      approve-v1: {% raw %}${{ inputs.approve_v1 == true }}{% endraw %}
-{%- else %}
+{%- if not semver %}
       # Every merge releases, identified by commit and digest.
       semver: false
-{%- endif %}
-
-  # Forge authorizes this workflow, so the job stays in the calling repository.
-  notify:
-    needs: worker
-    if: "!cancelled() && needs.worker.result == 'success' && needs.worker.outputs.record != ''"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: sphr2k/ci/.github/actions/notify-autopilot@{{ ci_ref }}
-        with:
-{%- raw %}
-          forge-origin: ${{ vars.FORGE_ORIGIN }}
-          target-repository: ${{ vars.DELIVERY_REPOSITORY }}
-{%- endraw %}
-{%- if stack %}
-          stack: {{ stack }}
-{%- else %}
-          # No stack: the autopilot picks the stacks that use this release.
 {%- endif %}

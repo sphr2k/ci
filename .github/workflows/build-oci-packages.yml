@@ -5,24 +5,8 @@ on:
       policy:
         type: string
         required: true
-      bun-version:
-        description: Optional Bun version to install; empty string skips setup-bun
-        type: string
-        default: '1.4.3'
-      uv-version:
-        description: Optional uv version to install; empty string skips setup-uv
-        type: string
-        default: '0.13.13'
-      adapter:
-        description: Repo-relative path to the application package builder script
-        type: string
-        default: './scripts/build-oci-packages'
-      cloudflare-worker:
-        description: Build one Cloudflare Worker with the built-in adapter and the tools from its mise.toml. Ignores adapter, bun-version and uv-version
-        type: boolean
-        default: false
       data-directory:
-        description: Build data with the pipeline in this directory and the tools from its mise.toml. Ignores adapter, bun-version and uv-version
+        description: Build data with the pipeline in this directory. Empty builds every Cloudflare Worker of the repository
         type: string
         default: ''
     outputs:
@@ -57,26 +41,15 @@ jobs:
           BUILDER_REF: ${{ job.workflow_ref }}
           BUILDER_SHA: ${{ job.workflow_sha }}
         run: python3 -B .ci/scripts/release/package_build.py prepare "$RUNNER_TEMP"
-      - if: inputs.bun-version != '' && !inputs.cloudflare-worker && inputs.data-directory == ''
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
-        with:
-          bun-version: ${{ inputs.bun-version }}
-      - if: inputs.uv-version != '' && !inputs.cloudflare-worker && inputs.data-directory == ''
-        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
-        with:
-          version: ${{ inputs.uv-version }}
-          enable-cache: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
           path: source
           persist-credentials: false
-      - name: Build and package the Cloudflare Worker
-        if: inputs.cloudflare-worker
+      # The tools come from the caller's mise.toml.
+      - name: Build and package the Workers
+        if: inputs.data-directory == ''
         working-directory: source
-        env:
-          OCI_BUILD_JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
-          OCI_BUILD_JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: >-
           python3 -B "$GITHUB_WORKSPACE/.ci/scripts/release/worker_package.py"
           "$RUNNER_TEMP/packages" "$RUNNER_TEMP/policy.json" "$RUNNER_TEMP/qualification.json"
@@ -85,25 +58,9 @@ jobs:
         working-directory: source
         env:
           DATA_DIRECTORY: ${{ inputs.data-directory }}
-          OCI_BUILD_JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
-          OCI_BUILD_JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
         run: >-
           python3 -B "$GITHUB_WORKSPACE/.ci/scripts/release/data_package.py" "$DATA_DIRECTORY"
           "$RUNNER_TEMP/packages" "$RUNNER_TEMP/policy.json" "$RUNNER_TEMP/qualification.json"
-      - name: Run the application package adapter
-        if: ${{ !inputs.cloudflare-worker && inputs.data-directory == '' }}
-        working-directory: source
-        env:
-          OCI_BUILD_JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
-          OCI_BUILD_JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
-          ADAPTER: ${{ inputs.adapter }}
-        run: |
-          if [[ ! "$ADAPTER" =~ ^(\./)?[A-Za-z0-9_./-]+$ || "$ADAPTER" == /* || "$ADAPTER" == *..* ]]; then
-            echo "::error::Invalid adapter path"
-            exit 1
-          fi
-          "./${ADAPTER#./}" "$RUNNER_TEMP/packages" "$RUNNER_TEMP/policy.json" \
-            "$RUNNER_TEMP/qualification.json" "$GITHUB_WORKSPACE/.ci"
       - name: Transfer the OCI layout and evidence as one opaque file
         run: |
           tar --format=ustar -cf "$RUNNER_TEMP/packages-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.tar" \

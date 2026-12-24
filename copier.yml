@@ -106,19 +106,7 @@ durable_object:
   default: false
   help: Add a SQLite Durable Object?
 
-# The inputs of worker.yml. A scaffolded project releases one Worker with its own name.
-packages:
-  type: str
-  when: "{{ language == 'typescript' and workflow_only }}"
-  default: "{{ '' if workflow_only else name }}"
-  help: Package names, separated by spaces. Empty reads them from `mise run packages`
-
-adapter:
-  type: str
-  when: "{{ language == 'typescript' and workflow_only }}"
-  default: ""
-  help: Repository script that builds the packages. Empty builds one Worker
-
+# The inputs of worker.yml.
 image:
   type: str
   when: "{{ language == 'typescript' and workflow_only }}"
@@ -140,11 +128,11 @@ image_smoke_argument:
   when: "{{ language == 'typescript' and image != '' }}"
   default: "--version"
 
-semver:
-  type: bool
+shipped_paths:
+  type: str
   when: "{{ language == 'typescript' and workflow_only }}"
-  default: true
-  help: Release versions? Otherwise every merge releases, identified by commit and digest
+  default: ""
+  help: JSON list of Git pathspecs that release a version, if the default does not fit
 
 # The inputs of private.yml.
 bake_file:

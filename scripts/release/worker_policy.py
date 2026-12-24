@@ -10,6 +10,7 @@ import image_build
 import oci_record
 import package_build
 import qualify
+import worker_package
 
 ARTIFACT_TYPE = "application/vnd.mcp-gateway.worker-build-output.v1"
 DATA_TYPE = "application/vnd.sphr2k.data.v1"
@@ -67,7 +68,8 @@ def data(name):
 
 def main():
     repo = os.environ["GITHUB_REPOSITORY"]
-    packages, images = json.loads(os.environ["PACKAGES"]), json.loads(os.environ["IMAGES"])
+    packages = sorted(worker_package.workers(os.environ["SOURCE"], repo))
+    images = [os.environ["IMAGE"]] if os.environ["IMAGE"] else []
     revision = os.environ["CI_REVISION"]
     previous = None
     # A pull request releases nothing, so its policy only has to be well-formed.

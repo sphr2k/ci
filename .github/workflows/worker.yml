@@ -2,14 +2,6 @@ name: Check and release Cloudflare Workers
 on:
   workflow_call:
     inputs:
-      packages:
-        description: Package names, separated by spaces. Empty takes the JSON list that `mise run packages` prints
-        type: string
-        default: ''
-      adapter:
-        description: Repository script that builds the packages. Empty builds one Worker, named like the package in cloudflare.config.ts
-        type: string
-        default: ''
       image:
         description: Name of a linux/amd64 image released together with the packages
         type: string
@@ -23,10 +15,6 @@ on:
       image-smoke-argument:
         type: string
         default: --version
-      semver:
-        description: Release a version when shipped paths change. Otherwise every push to main releases, identified by commit and digest
-        type: boolean
-        default: true
       shipped-paths:
         description: JSON list of Git pathspecs. A merge that changes one of them releases a version
         type: string
@@ -36,7 +24,7 @@ on:
     outputs:
       record:
         description: Released record with its digest. Empty if this run released nothing
-        value: ${{ jobs.version.outputs.record || (!inputs.semver && jobs.promote.outputs.record) || '' }}
+        value: ${{ jobs.version.outputs.record }}
       version:
         value: ${{ jobs.version.outputs.version }}
 permissions: {}
@@ -46,7 +34,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   plan:
-    if: inputs.semver
     permissions:
       # GitHub hides draft releases from contents-read tokens.
       contents: write
@@ -59,38 +46,35 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    outputs:
-      packages: ${{ steps.packages.outputs.packages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
         with:
+          working_directory: source
           cache: false
-      - run: mise run check
-      - id: packages
-        env:
-          PACKAGES: ${{ inputs.packages }}
-        run: |
-          set -euo pipefail
-          if [[ -n "$PACKAGES" ]]; then
-            read -r -a names <<< "$PACKAGES"
-            packages=$(jq -nc '$ARGS.positional' --args "${names[@]}")
-          else
-            packages=$(mise run --quiet packages)
-          fi
-          packages=$(jq -ce 'select(type == "array" and length > 0 and all(.[]; type == "string"))' <<< "$packages")
-          printf 'packages=%s\n' "$packages" >> "$GITHUB_OUTPUT"
+      - working-directory: source
+        run: mise run check
+      # The release builds the same way.
+      - if: github.event_name == 'pull_request'
+        working-directory: source
+        run: python3 -B ../.ci/scripts/release/worker_package.py
 
   policy:
     needs: [plan, check]
     # `recover` completes an interrupted release. Pull requests need the policy only to build an image.
     if: >-
-      !cancelled() && needs.check.result == 'success' && (!inputs.semver || needs.plan.result == 'success') &&
+      !cancelled() && needs.check.result == 'success' && needs.plan.result == 'success' &&
       (github.event_name == 'pull_request' && inputs.image != '' ||
-       inputs.semver && (needs.plan.outputs.mode == 'build' || needs.plan.outputs.mode == 'recover') ||
-       !inputs.semver && github.event_name == 'push')
+       needs.plan.outputs.mode == 'build' || needs.plan.outputs.mode == 'recover')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -106,6 +90,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          persist-credentials: false
       - uses: ./.ci/actions/setup
         with:
           tools: gh oras
@@ -113,16 +101,15 @@ jobs:
       - id: policy
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGES: ${{ needs.check.outputs.packages }}
-          IMAGES: ${{ inputs.image != '' && format('["{0}"]', inputs.image) || '[]' }}
+          SOURCE: source
+          IMAGE: ${{ inputs.image }}
           CI_REVISION: ${{ job.workflow_sha }}
         run: python3 -B .ci/scripts/release/worker_policy.py
 
   build:
     needs: [plan, policy]
     if: >-
-      !cancelled() && needs.policy.result == 'success' && github.event_name != 'pull_request' &&
-      (!inputs.semver || needs.plan.outputs.mode == 'build')
+      !cancelled() && needs.policy.result == 'success' && needs.plan.outputs.mode == 'build'
     permissions:
       contents: read
       packages: write
@@ -130,15 +117,13 @@ jobs:
     uses: ./.github/workflows/build-oci-packages.yml
     with:
       policy: ${{ needs.policy.outputs.packages }}
-      adapter: ${{ inputs.adapter }}
-      cloudflare-worker: ${{ inputs.adapter == '' }}
 
   # Pull requests build and smoke-test the image without publishing it.
   image:
     needs: [plan, policy]
     if: >-
       !cancelled() && needs.policy.result == 'success' && inputs.image != '' &&
-      (github.event_name == 'pull_request' || !inputs.semver || needs.plan.outputs.mode == 'build')
+      (github.event_name == 'pull_request' || needs.plan.outputs.mode == 'build')
     permissions:
       contents: read
       packages: write
@@ -182,7 +167,7 @@ jobs:
   version:
     needs: [plan, policy, promote]
     if: >-
-      !cancelled() && inputs.semver && needs.policy.result == 'success' &&
+      !cancelled() && needs.policy.result == 'success' &&
       (needs.promote.result == 'success' || needs.plan.outputs.mode == 'recover')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -213,10 +198,8 @@ jobs:
 
   # Forge accepts this workflow for the callers in its policy.
   notify:
-    needs: [promote, version]
-    if: >-
-      !cancelled() && vars.DELIVERY_REPOSITORY != '' &&
-      (needs.version.outputs.record != '' || !inputs.semver && needs.promote.result == 'success')
+    needs: version
+    if: "!cancelled() && vars.DELIVERY_REPOSITORY != '' && needs.version.outputs.record != ''"
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

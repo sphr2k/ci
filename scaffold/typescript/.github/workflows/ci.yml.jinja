@@ -1,9 +1,7 @@
 name: CI
 on:
   pull_request:
-{%- if semver %}
     types: [opened, synchronize, reopened, edited]
-{%- endif %}
   push:
     branches: [main]
 permissions:
@@ -14,14 +12,8 @@ permissions:
 jobs:
   worker:
     uses: sphr2k/ci/.github/workflows/worker.yml@{{ ci_ref }}
-{%- if packages or adapter or image or not semver %}
+{%- if image or shipped_paths %}
     with:
-{%- endif %}
-{%- if packages %}
-      packages: {{ packages }}
-{%- endif %}
-{%- if adapter %}
-      adapter: {{ adapter }}
 {%- endif %}
 {%- if image %}
       image: {{ image }}
@@ -29,7 +21,6 @@ jobs:
       image-smoke-entrypoint: {{ image_smoke_entrypoint }}
       image-smoke-argument: {{ image_smoke_argument }}
 {%- endif %}
-{%- if not semver %}
-      # Every merge releases, identified by commit and digest.
-      semver: false
+{%- if shipped_paths %}
+      shipped-paths: {{ shipped_paths | tojson }}
 {%- endif %}

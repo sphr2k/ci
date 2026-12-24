@@ -22,6 +22,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - env:
-          FORGE_ORIGIN: ${{ vars.FORGE_ORIGIN }}
-        run: python3 -B scripts/release/consumer_pins.py
+      - uses: ./actions/forge
+        with:
+          origin: ${{ vars.FORGE_ORIGIN }}
+          run: python3 -B scripts/release/consumer_pins.py

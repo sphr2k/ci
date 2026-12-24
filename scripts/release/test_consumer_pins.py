@@ -1,28 +1,15 @@
-"""Check the token scope and that the token never appears on a command line."""
-import contextlib
+"""Check that the token never appears on a command line."""
 import json
 import re
 import unittest
-from unittest.mock import patch
 
 import consumer_pins
-import notify_autopilot
-from test_notify_autopilot import BASE_ENV
 
 
 class ConsumerPins(unittest.TestCase):
-    def test_leases_exactly_the_configured_repositories(self):
-        leases, runs = [], []
-
-        @contextlib.contextmanager
-        def lease(*args):
-            leases.append(args)
-            yield "ghs_secret"
-        with patch.object(notify_autopilot, "installation_token", lease):
-            consumer_pins.main({**BASE_ENV, "PATH": "/bin"}, run=lambda args, **kwargs: runs.append((args, kwargs)))
-        repositories = json.loads(consumer_pins.CONFIG.read_text())["repositories"]
-        self.assertEqual(leases[0][3:], (repositories, consumer_pins.PERMISSIONS))
-        self.assertNotIn("sphr2k/cloud", repositories)
+    def test_token_only_reaches_renovate(self):
+        runs = []
+        consumer_pins.main({"GH_TOKEN": "ghs_secret", "PATH": "/bin"}, run=lambda args, **kwargs: runs.append((args, kwargs)))
         (args, kwargs), = runs
         self.assertNotIn("ghs_secret", " ".join(args))
         self.assertTrue((consumer_pins.ROOT / "scripts/renovate/copier_update.py").is_file())

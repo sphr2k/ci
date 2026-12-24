@@ -1,0 +1,30 @@
+name: Forge
+description: Lease the credentials that the Forge policy grants this job. The job needs id-token write.
+inputs:
+  origin:
+    description: HTTPS origin of Forge
+    required: true
+  run:
+    description: Command that alone gets the credentials as environment variables. Empty passes them to all later steps.
+    default: ''
+  types:
+    description: Space-separated credential types (github, doppler, oracle, cloudflare-api, cloudflare-r2). Empty takes every grant.
+    default: ''
+  r2-prefix:
+    description: Selects the R2 grant for this directory if the job holds several
+    default: ''
+  secrets:
+    description: Space-separated secrets to read from the granted Doppler config
+    default: ''
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ACTION: ${{ github.action_path }}
+        FORGE_ORIGIN: ${{ inputs.origin }}
+        FORGE_RUN: ${{ inputs.run }}
+        FORGE_TYPES: ${{ inputs.types }}
+        FORGE_R2_PREFIX: ${{ inputs.r2-prefix }}
+        FORGE_SECRETS: ${{ inputs.secrets }}
+      run: python3 -B "$ACTION/forge.py"

@@ -18,13 +18,12 @@ on:
         required: true
       setup:
         description: >-
-          Caller script, relative to the caller repository. Called as
-          `setup plan` or `setup apply`. It obtains credentials and appends
-          masked variables to GITHUB_ENV, including TOFU_PLAN_PASSPHRASE.
-          With state_bucket it is also called as `setup backup` after an apply
-          and replaces the S3 credentials with ones for `_backup/<stack>/`.
+          Optional caller script, relative to the caller repository, for what
+          the stack needs besides its Forge grants, such as release references.
+          Called as `setup plan` or `setup apply` with the stack in STACK. It
+          appends variables to GITHUB_ENV.
         type: string
-        required: true
+        default: ''
       runner_label:
         type: string
         default: ubuntu-24.04
@@ -139,13 +138,22 @@ jobs:
           fi
           echo "command=apply" >> "$GITHUB_OUTPUT"
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
-      - name: Obtain credentials
+      # The Forge policy decides what this stack and event may hold. A pull request only reads.
+      - name: Lease the stack's credentials
+        uses: ./.ci/actions/forge
+        with:
+          origin: ${{ vars.FORGE_ORIGIN }}
+          r2-prefix: ${{ inputs.stack }}/
+          secrets: TOFU_PLAN_PASSPHRASE
+      - name: Prepare the stack
+        if: inputs.setup != ''
         working-directory: source
         env:
           GH_TOKEN: ${{ github.token }}
-          FORGE_ORIGIN: ${{ vars.DELIVERY_BROKER_ORIGIN }}
+          FORGE_ORIGIN: ${{ vars.FORGE_ORIGIN }}
           COMMAND: ${{ steps.mode.outputs.command }}
           SETUP: ${{ inputs.setup }}
+          STACK: ${{ inputs.stack }}
         run: |
           [[ "$SETUP" =~ ^[A-Za-z0-9_./-]+$ && "$SETUP" != *..* ]]
           "./$SETUP" "$COMMAND"
@@ -207,14 +215,13 @@ jobs:
           ROOT: source/${{ inputs.working_directory }}
           STACK: ${{ inputs.stack }}
         run: python3 .ci/scripts/state_backup.py pull "$ROOT" "$STACK"
-      - name: Obtain backup credentials
+      - name: Lease write access to the backup directory only
         if: steps.state.outcome == 'success'
-        working-directory: source
-        env:
-          FORGE_ORIGIN: ${{ vars.DELIVERY_BROKER_ORIGIN }}
-          SETUP: ${{ inputs.setup }}
-        run: |
-          "./$SETUP" backup
+        uses: ./.ci/actions/forge
+        with:
+          origin: ${{ vars.FORGE_ORIGIN }}
+          types: cloudflare-r2
+          r2-prefix: _backup/${{ inputs.stack }}/
       - name: Write the state copy
         if: steps.state.outcome == 'success'
         env:

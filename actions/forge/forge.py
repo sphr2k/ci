@@ -43,9 +43,10 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-def call(label, url, bearer, body=None, method=None):
+def call(label, url, bearer, body=None, method=None, headers=None):
     message = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode(),
-                                     headers={"Authorization": "Bearer " + bearer, "Content-Type": "application/json"})
+                                     headers={"Authorization": "Bearer " + bearer, "Content-Type": "application/json",
+                                              **(headers or {})})
     try:
         with urllib.request.build_opener(NoRedirect).open(message, timeout=30) as response:
             raw = response.read(1 << 20)
@@ -76,7 +77,10 @@ def identity(env, audience):
 def forge(env, path, audience, body=None):
     origin = env.get("FORGE_ORIGIN", "")
     require(re.fullmatch(r"https://[A-Za-z0-9.-]+", origin), "invalid FORGE_ORIGIN")
-    return call("Forge " + audience, f"{origin}/v1/sts/{path}", identity(env, "forge-" + audience), body)
+    # All stacks share one caller workflow, so a stack's job has to name its stack.
+    stack = env.get("FORGE_STACK")
+    return call("Forge " + audience, f"{origin}/v1/sts/{path}", identity(env, "forge-" + audience), body,
+                headers={"Forge-Stack": stack} if stack else None)
 
 
 def grants(env, types=(), r2_prefix=""):

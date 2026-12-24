@@ -10,6 +10,9 @@ inputs:
   types:
     description: Space-separated credential types (github, doppler, oracle, cloudflare-api, cloudflare-r2). Empty takes every grant.
     default: ''
+  stack:
+    description: OpenTofu stack this job runs for. Only tofu-stack.yml sets it
+    default: ''
   r2-prefix:
     description: Selects the R2 grant for this directory if the job holds several
     default: ''
@@ -25,6 +28,7 @@ runs:
         FORGE_ORIGIN: ${{ inputs.origin }}
         FORGE_RUN: ${{ inputs.run }}
         FORGE_TYPES: ${{ inputs.types }}
+        FORGE_STACK: ${{ inputs.stack }}
         FORGE_R2_PREFIX: ${{ inputs.r2-prefix }}
         FORGE_SECRETS: ${{ inputs.secrets }}
       run: python3 -B "$ACTION/forge.py"

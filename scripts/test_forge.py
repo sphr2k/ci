@@ -28,13 +28,14 @@ DOPPLER = {"type": "doppler", "request": {"project": "cloud", "config": "prd_web
 
 class ForgeTest(unittest.TestCase):
     def setUp(self):
-        self.calls, self.grants, self.lifetime = [], [], 900
+        self.calls, self.headers, self.grants, self.lifetime = [], [], [], 900
         self.out = io.StringIO()
         self.enterContext(patch.object(forge, "call", self.call))
         self.enterContext(contextlib.redirect_stdout(self.out))
 
-    def call(self, label, url, bearer, body=None, method=None):
+    def call(self, label, url, bearer, body=None, method=None, headers=None):
         self.calls.append((url, bearer, body))
+        self.headers.append((url, headers))
         if url.startswith("https://runner.example/"):
             return {"value": "jwt:" + url.rsplit("=", 1)[1]}
         if url == STS + "grants":
@@ -60,6 +61,15 @@ class ForgeTest(unittest.TestCase):
         self.assertIn("project=cloud&config=prd_web&format=json&secrets=PASS", [url for url, *_ in self.calls][-3])
         for secret in ("line1", "line2", "secret-token", "secret-session_token"):
             self.assertIn(f"::add-mask::{secret}\n", self.out.getvalue())
+
+    def test_names_the_stack_to_forge_only(self):
+        self.grants = [DOPPLER, API]
+        forge.lease({**ENV, "FORGE_STACK": "web"}, names=["PASS"])
+        for url, headers in self.headers:
+            self.assertEqual(headers, {"Forge-Stack": "web"} if url.startswith(STS) else None)
+        self.headers.clear()
+        forge.lease(ENV)
+        self.assertEqual({headers for _, headers in self.headers}, {None})
 
     def test_doppler_is_only_read_when_secrets_are_named(self):
         self.grants = [DOPPLER, API]

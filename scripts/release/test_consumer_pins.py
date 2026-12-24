@@ -25,6 +25,7 @@ class ConsumerPins(unittest.TestCase):
         self.assertNotIn("sphr2k/cloud", repositories)
         (args, kwargs), = runs
         self.assertNotIn("ghs_secret", " ".join(args))
+        self.assertTrue((consumer_pins.ROOT / "scripts/renovate/copier_update.py").is_file())
         self.assertEqual(kwargs["env"], {"PATH": "/bin", "RENOVATE_TOKEN": "ghs_secret"})
 
     def test_merges_only_where_green_checks_are_conclusive(self):
@@ -32,8 +33,16 @@ class ConsumerPins(unittest.TestCase):
         # GitHub's own auto-merge ignores checks that a repository does not require.
         self.assertEqual((config["automerge"], config["platformAutomerge"]), (True, False))
         self.assertNotIn("ignoreTests", config)
+        # Also a passing update sets the status, so a missing right shows before the first conflict.
+        self.assertEqual(config["statusCheckWhen"], {"artifactError": "always"})
         manual = {name for rule in config["packageRules"] if rule["automerge"] is False for name in rule["matchRepositories"]}
         self.assertEqual(set(config["repositories"]) - manual, {"sphr2k/flareding", "sphr2k/neonops"})
+
+    def test_finds_every_answers_file(self):
+        manager, = json.loads(consumer_pins.CONFIG.read_text())["customManagers"]
+        pattern = re.compile(manager["managerFilePatterns"][1].strip("/"))
+        for name, expected in ((".copier-answers.yml", True), (".copier-answers.forge.yml", True), ("a/.copier-answers.yml", False)):
+            self.assertEqual(bool(pattern.search(name)), expected, name)
 
     def test_finds_every_pin_but_not_the_kairos_ones(self):
         manager, = json.loads(consumer_pins.CONFIG.read_text())["customManagers"]

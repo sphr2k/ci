@@ -1,19 +1,23 @@
 name: CI
 on:
   pull_request:
+{%- if semver %}
     types: [opened, synchronize, reopened, edited]
+{%- endif %}
   push:
     branches: [main]
+{%- if semver %}
   workflow_dispatch:
     inputs:
       approve_v1:
         description: Release v1.0.0
         type: boolean
         default: false
-{% raw %}concurrency:
-  group: ci-caller-${{ github.event.pull_request.number || github.ref }}
+{%- endif %}
+concurrency:
+  group: ci-caller-{% raw %}${{ github.event.pull_request.number || github.ref }}{% endraw %}
   cancel-in-progress: false
-{% endraw %}permissions: {}
+permissions: {}
 jobs:
   worker:
     permissions:
@@ -23,8 +27,26 @@ jobs:
       attestations: read
     uses: sphr2k/ci/.github/workflows/worker.yml@{{ ci_ref }}
     with:
-      packages: {{ name }}
+{%- if packages %}
+      packages: {{ packages }}
+{%- else %}
+      # Package names come from `mise run packages`.
+{%- endif %}
+{%- if adapter %}
+      adapter: {{ adapter }}
+{%- endif %}
+{%- if image %}
+      image: {{ image }}
+      image-bake-file: {{ image_bake_file }}
+      image-smoke-entrypoint: {{ image_smoke_entrypoint }}
+      image-smoke-argument: {{ image_smoke_argument }}
+{%- endif %}
+{%- if semver %}
       approve-v1: {% raw %}${{ inputs.approve_v1 == true }}{% endraw %}
+{%- else %}
+      # Every merge releases, identified by commit and digest.
+      semver: false
+{%- endif %}
 
   # Forge authorizes this workflow, so the job stays in the calling repository.
   notify:
@@ -42,4 +64,8 @@ jobs:
           forge-origin: ${{ vars.FORGE_ORIGIN }}
           target-repository: ${{ vars.DELIVERY_REPOSITORY }}
 {%- endraw %}
-          stack: {{ name }}
+{%- if stack %}
+          stack: {{ stack }}
+{%- else %}
+          # No stack: the autopilot picks the stacks that use this release.
+{%- endif %}

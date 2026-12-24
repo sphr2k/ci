@@ -3,6 +3,11 @@ _templates_suffix: .jinja
 # Adopted projects bring their own command. Setting _exclude replaces Copier's defaults.
 _exclude:
   - .git
+  # Adopted repositories take only the workflow and the answers.
+  - "{% if workflow_only %}*{% endif %}"
+  - "{% if workflow_only %}!/.github{% endif %}"
+  - "{% if workflow_only %}!/.github/**{% endif %}"
+  - "{% if workflow_only %}!/{{ _copier_conf.answers_file }}{% endif %}"
   - "{% if target != './cmd/app' %}/cmd{% endif %}"
   - "{% if profile != 'operator' %}/config{% endif %}"
 # Rendered once. The product owns them afterwards.
@@ -15,9 +20,13 @@ language:
     - go
     - typescript
   default: go
+workflow_only:
+  type: bool
+  default: false
+  help: Take only the CI workflow, for an existing project?
 module:
   type: str
-  when: "{{ language == 'go' }}"
+  when: "{{ language == 'go' and not workflow_only }}"
   help: Go module path (github.com/OWNER/PROJECT)
   validator: "{% if not module | regex_search('^github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') %}Expected github.com/OWNER/PROJECT{% endif %}"
 ci_ref:
@@ -29,35 +38,113 @@ profile:
   type: str
   choices: "{{ ['worker'] if language == 'typescript' else ['image', 'cli', 'operator'] }}"
   default: "{{ 'worker' if language == 'typescript' else 'image' }}"
+  when: "{{ not workflow_only }}"
 
 target:
   type: str
-  when: "{{ language == 'go' }}"
+  when: "{{ language == 'go' and not workflow_only }}"
   default: ./cmd/app
   help: Go executable package (for existing-project adoption)
   validator: "{% if not target | regex_search('^[.]/[A-Za-z0-9_./-]+$') or '..' in target %}Expected a relative Go package such as ./cmd/app{% endif %}"
 
+# The inputs of go.yml. A scaffolded project derives them from its profile and target.
+product:
+  type: str
+  when: "{{ language == 'go' and workflow_only }}"
+  default: ""
+  help: Product name, if the repository holds several. Also names the workflow file
+
+directory:
+  type: str
+  when: "{{ language == 'go' and workflow_only }}"
+  default: "."
+  help: Module directory
+
+cli:
+  type: str
+  when: "{{ language == 'go' and workflow_only }}"
+  default: "{{ target if profile == 'cli' and not workflow_only else '' }}"
+  help: Go package released as a command-line tool
+
+images:
+  type: str
+  when: "{{ language == 'go' and workflow_only }}"
+  default: "{{ target if profile != 'cli' and not workflow_only else '' }}"
+  help: Go packages released as images, separated by spaces
+
+not_shipped:
+  type: str
+  when: "{{ language == 'go' and workflow_only }}"
+  default: ""
+  help: Further module paths that release nothing, separated by spaces
+
 repository:
   type: str
-  when: "{{ profile == 'worker' }}"
+  when: "{{ language == 'typescript' and not workflow_only }}"
   help: GitHub repository (OWNER/PROJECT)
   validator: "{% if not repository | regex_search('^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$') %}Expected OWNER/PROJECT{% endif %}"
 
 name:
   type: str
-  when: "{{ profile == 'worker' }}"
+  when: "{{ language == 'typescript' and not workflow_only }}"
   default: "{{ (repository or '').split('/')[-1] | lower }}"
   help: Worker, package and stack name
   validator: "{% if not name | regex_search('^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$') %}Expected lowercase letters, digits and hyphens{% endif %}"
 
 static_assets:
   type: bool
-  when: "{{ profile == 'worker' }}"
+  when: "{{ language == 'typescript' and not workflow_only }}"
   default: false
   help: Serve static assets next to the Worker?
 
 durable_object:
   type: bool
-  when: "{{ profile == 'worker' }}"
+  when: "{{ language == 'typescript' and not workflow_only }}"
   default: false
   help: Add a SQLite Durable Object?
+
+# The inputs of worker.yml. A scaffolded project releases one Worker with its own name.
+packages:
+  type: str
+  when: "{{ language == 'typescript' and workflow_only }}"
+  default: "{{ '' if workflow_only else name }}"
+  help: Package names, separated by spaces. Empty reads them from `mise run packages`
+
+adapter:
+  type: str
+  when: "{{ language == 'typescript' and workflow_only }}"
+  default: ""
+  help: Repository script that builds the packages. Empty builds one Worker
+
+image:
+  type: str
+  when: "{{ language == 'typescript' and workflow_only }}"
+  default: ""
+  help: Image released together with the packages
+
+image_bake_file:
+  type: str
+  when: "{{ language == 'typescript' and image != '' }}"
+  default: docker-bake.hcl
+
+image_smoke_entrypoint:
+  type: str
+  when: "{{ language == 'typescript' and image != '' }}"
+  default: ""
+
+image_smoke_argument:
+  type: str
+  when: "{{ language == 'typescript' and image != '' }}"
+  default: "--version"
+
+semver:
+  type: bool
+  when: "{{ language == 'typescript' and workflow_only }}"
+  default: true
+  help: Release versions? Otherwise every merge releases, identified by commit and digest
+
+stack:
+  type: str
+  when: "{{ language == 'typescript' and workflow_only }}"
+  default: "{{ '' if workflow_only else name }}"
+  help: Stack in the delivery repository. Empty lets the autopilot pick

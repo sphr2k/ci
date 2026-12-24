@@ -54,6 +54,9 @@
     ],
     "executionMode": "branch"
   },
+  "statusCheckWhen": {
+    "artifactError": "always"
+  },
   "prHourlyLimit": 0,
   "commitMessageAction": "move",
   "commitMessageTopic": "the sphr2k/ci pin",

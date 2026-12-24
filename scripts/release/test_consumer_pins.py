@@ -33,6 +33,8 @@ class ConsumerPins(unittest.TestCase):
         # GitHub's own auto-merge ignores checks that a repository does not require.
         self.assertEqual((config["automerge"], config["platformAutomerge"]), (True, False))
         self.assertNotIn("ignoreTests", config)
+        # Also a passing update sets the status, so a missing right shows before the first conflict.
+        self.assertEqual(config["statusCheckWhen"], {"artifactError": "always"})
         manual = {name for rule in config["packageRules"] if rule["automerge"] is False for name in rule["matchRepositories"]}
         self.assertEqual(set(config["repositories"]) - manual, {"sphr2k/flareding", "sphr2k/neonops"})
 

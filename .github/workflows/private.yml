@@ -1,7 +1,7 @@
-name: Build, test and publish a private image
+name: Check a private repository and publish its image
 # For private repositories, whose jobs run on a runner provider that
-# scripts/ci_runner.py selects. The job takes its permissions from the caller:
-# contents: read to check a pull request, plus packages: write and
+# scripts/ci_runner.py selects. The image job takes its permissions from the
+# caller: contents: read for a pull request, plus packages: write and
 # id-token: write to publish.
 on:
   workflow_call:
@@ -11,9 +11,9 @@ on:
         type: string
         required: true
       image:
-        description: Image name with registry and without tag
+        description: Image name with registry and without tag. Empty only runs the checks
         type: string
-        required: true
+        default: ''
       dockerfile:
         type: string
         default: Dockerfile
@@ -21,30 +21,47 @@ on:
         description: Build argument that receives the commit
         type: string
         default: ''
-      test:
+      image-test:
         description: Python script of the caller. It gets the built image as its argument
         type: string
-        required: true
-      gates:
-        description: Names of the passed tests in the signed test result, separated by spaces. The caller runs them before this job
+        default: ''
+      image-gate:
+        description: Name of the image test in the signed test result
         type: string
-        required: true
+        default: image-smoke
       publish:
-        description: Push the tested image from main and sign it with its test result
+        description: Push the tested image from main with its signed test result
         type: boolean
         default: false
     outputs:
       digest:
         value: ${{ jobs.image.outputs.digest }}
 jobs:
-  image:
+  check:
     if: github.event.repository.private
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          cache: false
+      - run: mise run check
+
+  image:
+    needs: check
+    if: inputs.image != ''
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
     outputs:
       digest: ${{ steps.publish.outputs.digest }}
     env:
       TAG: ${{ inputs.image }}:sha-${{ github.sha }}
+      PUBLISH: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -61,31 +78,38 @@ jobs:
           build-args: ${{ inputs.revision-arg != '' && format('{0}={1}', inputs.revision-arg, github.sha) || '' }}
       - name: Test the image
         env:
-          TEST: ${{ inputs.test }}
+          TEST: ${{ inputs.image-test }}
         run: python3 -B "$TEST" "$TAG"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: inputs.publish && github.ref == 'refs/heads/main'
+        if: env.PUBLISH == 'true'
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
-        if: inputs.publish && github.ref == 'refs/heads/main'
+        if: env.PUBLISH == 'true'
         with:
           install: false
           cache: false
-      - if: inputs.publish && github.ref == 'refs/heads/main'
-        run: .ci/scripts/install-tools.sh cosign
+      - if: env.PUBLISH == 'true'
+        run: .ci/scripts/install-tools.sh oras
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: env.PUBLISH == 'true'
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - if: env.PUBLISH == 'true'
+        run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        if: inputs.publish && github.ref == 'refs/heads/main'
+        if: env.PUBLISH == 'true'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
       - name: Publish the tested image with its test result
         id: publish
-        if: inputs.publish && github.ref == 'refs/heads/main'
+        if: env.PUBLISH == 'true'
         env:
-          GATES: ${{ inputs.gates }}
+          GATES: checks ${{ inputs.image-gate }}
         run: python3 -B .ci/scripts/release/private_image.py

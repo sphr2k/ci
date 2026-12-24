@@ -1,13 +1,19 @@
 #!/usr/bin/env python3
-"""Push a tested private image, then sign it and its test result."""
+"""Push a tested private image and attach its signed test result.
+
+GitHub's own Sigstore instance signs, so no private metadata reaches a public log (ADR-002).
+"""
 
 import datetime
 import json
 import os
 import subprocess
 import tempfile
+from pathlib import Path
 
 PREDICATE = "https://github.com/sphr2k/homelab-ci/test-result/v1"
+BUNDLE = "application/vnd.dev.sigstore.bundle.v0.3+json"
+SIGN = Path(__file__).resolve().parents[1] / "registry/sign.mjs"
 
 
 def test_result(image, env, now):
@@ -42,13 +48,17 @@ def main():
     subprocess.run(["docker", "push", "--quiet", tag], check=True)
     inspected = subprocess.check_output(["docker", "image", "inspect", "--format", "{{json .RepoDigests}}", tag])
     image = pushed_image(tag, json.loads(inspected))
-    with tempfile.NamedTemporaryFile("w", suffix=".json") as predicate:
-        json.dump(test_result(image, os.environ, datetime.datetime.now(datetime.timezone.utc)), predicate)
-        predicate.flush()
-        subprocess.run(["cosign", "sign", "--yes", image], check=True)
-        subprocess.run(["cosign", "attest", "--yes", "--type", PREDICATE, "--predicate", predicate.name, image], check=True)
+    name, _, digest = image.partition("@")
+    with tempfile.TemporaryDirectory() as directory:
+        predicate = Path(directory, "predicate.json")
+        predicate.write_text(json.dumps(test_result(image, os.environ, datetime.datetime.now(datetime.timezone.utc))))
+        subprocess.run(["node", SIGN, name, digest, PREDICATE, "bundle.json", predicate], cwd=directory, check=True)
+        subprocess.run(["oras", "attach", "--artifact-type", BUNDLE,
+                        "--annotation", "dev.sigstore.bundle.content=dsse-envelope",
+                        "--annotation", f"dev.sigstore.bundle.predicateType={PREDICATE}",
+                        image, f"bundle.json:{BUNDLE}"], cwd=directory, check=True)
     with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        output.write(f"digest={image.rpartition('@')[2]}\n")
+        output.write(f"digest={digest}\n")
 
 
 if __name__ == "__main__":

@@ -1,11 +1,32 @@
-name: Check and release a Cloudflare Worker
+name: Check and release Cloudflare Workers
 on:
   workflow_call:
     inputs:
-      component:
-        description: Package name, also the production Worker name in cloudflare.config.ts
+      packages:
+        description: Package names, separated by spaces. Empty takes the JSON list that `mise run packages` prints
         type: string
-        required: true
+        default: ''
+      adapter:
+        description: Repository script that builds the packages. Empty builds one Worker, named like the package in cloudflare.config.ts
+        type: string
+        default: ''
+      image:
+        description: Name of a linux/amd64 image released together with the packages
+        type: string
+        default: ''
+      image-bake-file:
+        type: string
+        default: docker-bake.hcl
+      image-smoke-entrypoint:
+        type: string
+        default: ''
+      image-smoke-argument:
+        type: string
+        default: --version
+      semver:
+        description: Release a version when shipped paths change. Otherwise every push to main releases, identified by commit and digest
+        type: boolean
+        default: true
       shipped-paths:
         description: JSON list of Git pathspecs. A merge that changes one of them releases a version
         type: string
@@ -18,12 +39,13 @@ on:
     outputs:
       record:
         description: Released record with its digest. Empty if this run released nothing
-        value: ${{ jobs.version.outputs.record }}
+        value: ${{ jobs.version.outputs.record || (!inputs.semver && jobs.promote.outputs.record) || '' }}
       version:
         value: ${{ jobs.version.outputs.version }}
 permissions: {}
 jobs:
   plan:
+    if: inputs.semver
     permissions:
       # GitHub hides draft releases from contents-read tokens.
       contents: write
@@ -37,6 +59,8 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      packages: ${{ steps.packages.outputs.packages }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -45,20 +69,36 @@ jobs:
         with:
           cache: false
       - run: mise run check
+      - id: packages
+        env:
+          PACKAGES: ${{ inputs.packages }}
+        run: |
+          set -euo pipefail
+          if [[ -n "$PACKAGES" ]]; then
+            read -r -a names <<< "$PACKAGES"
+            packages=$(jq -nc '$ARGS.positional' --args "${names[@]}")
+          else
+            packages=$(mise run --quiet packages)
+          fi
+          packages=$(jq -ce 'select(type == "array" and length > 0 and all(.[]; type == "string"))' <<< "$packages")
+          printf 'packages=%s\n' "$packages" >> "$GITHUB_OUTPUT"
 
   policy:
     needs: [plan, check]
-    # Planned only on protected main of a public repository. `recover` completes an interrupted release.
+    # `recover` completes an interrupted release. Pull requests need the policy only to build an image.
     if: >-
-      !cancelled() && needs.plan.result == 'success' && needs.check.result == 'success' &&
-      (needs.plan.outputs.mode == 'build' || needs.plan.outputs.mode == 'recover')
+      !cancelled() && needs.check.result == 'success' && (!inputs.semver || needs.plan.result == 'success') &&
+      (github.event_name == 'pull_request' && inputs.image != '' ||
+       inputs.semver && (needs.plan.outputs.mode == 'build' || needs.plan.outputs.mode == 'recover') ||
+       !inputs.semver && github.event_name == 'push')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
       contents: read
       packages: read
     outputs:
-      policy: ${{ steps.policy.outputs.policy }}
+      packages: ${{ steps.policy.outputs.policy }}
+      policy: ${{ steps.policy.outputs.full-policy }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -79,25 +119,50 @@ jobs:
       - id: policy
         env:
           GH_TOKEN: ${{ github.token }}
-          PACKAGES: ${{ format('["{0}"]', inputs.component) }}
+          PACKAGES: ${{ needs.check.outputs.packages }}
+          IMAGES: ${{ inputs.image != '' && format('["{0}"]', inputs.image) || '[]' }}
           CI_REVISION: ${{ job.workflow_sha }}
         run: python3 -B .ci/scripts/release/worker_policy.py
 
   build:
     needs: [plan, policy]
-    if: "!cancelled() && needs.policy.result == 'success' && needs.plan.outputs.mode == 'build'"
+    if: >-
+      !cancelled() && needs.policy.result == 'success' && github.event_name != 'pull_request' &&
+      (!inputs.semver || needs.plan.outputs.mode == 'build')
     permissions:
       contents: read
       packages: write
       id-token: write
     uses: ./.github/workflows/build-oci-packages.yml
     with:
-      policy: ${{ needs.policy.outputs.policy }}
-      cloudflare-worker: true
+      policy: ${{ needs.policy.outputs.packages }}
+      adapter: ${{ inputs.adapter }}
+      cloudflare-worker: ${{ inputs.adapter == '' }}
+
+  # Pull requests build and smoke-test the image without publishing it.
+  image:
+    needs: [plan, policy]
+    if: >-
+      !cancelled() && needs.policy.result == 'success' && inputs.image != '' &&
+      (github.event_name == 'pull_request' || !inputs.semver || needs.plan.outputs.mode == 'build')
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/docker-oci.yml
+    with:
+      image-name: ${{ inputs.image }}
+      bake-file: ${{ inputs.image-bake-file }}
+      platforms: linux/amd64
+      smoke-entrypoint: ${{ inputs.image-smoke-entrypoint }}
+      smoke-argument: ${{ inputs.image-smoke-argument }}
+      evidence-policy: ${{ needs.policy.outputs.policy }}
+      publish-on-dispatch: true
 
   qualify:
-    needs: [policy, build]
-    if: "!cancelled() && needs.build.result == 'success'"
+    needs: [policy, build, image]
+    if: >-
+      !cancelled() && needs.build.result == 'success' && (inputs.image == '' || needs.image.result == 'success')
     permissions:
       contents: read
       packages: write
@@ -106,6 +171,7 @@ jobs:
     with:
       policy: ${{ needs.policy.outputs.policy }}
       record: ${{ needs.build.outputs.record }}
+      candidates: ${{ inputs.image != '' && format('{{"{0}":{1}}}', inputs.image, needs.image.outputs.candidate) || '{}' }}
 
   promote:
     needs: [policy, qualify]
@@ -122,7 +188,7 @@ jobs:
   version:
     needs: [plan, policy, promote]
     if: >-
-      !cancelled() && needs.policy.result == 'success' &&
+      !cancelled() && inputs.semver && needs.policy.result == 'success' &&
       (needs.promote.result == 'success' || needs.plan.outputs.mode == 'recover')
     runs-on: ubuntu-24.04
     timeout-minutes: 10

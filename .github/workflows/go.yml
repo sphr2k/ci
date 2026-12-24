@@ -1,0 +1,229 @@
+name: Check and release a Go product
+on:
+  workflow_call:
+    inputs:
+      cli:
+        description: Go package released as a command-line tool, such as ./cmd/app
+        type: string
+        default: ''
+      images:
+        description: Go packages released as container images, separated by spaces
+        type: string
+        default: ''
+      directory:
+        description: Module directory
+        type: string
+        default: .
+      product:
+        description: Name of one of several products in this repository. Its tags are PRODUCT/vX.Y.Z, its images lie below the repository
+        type: string
+        default: ''
+      not-shipped:
+        description: Further paths in the module that do not release a version, separated by spaces
+        type: string
+        default: ''
+      approve-v1:
+        type: boolean
+        default: false
+    outputs:
+      version:
+        description: Released version. Empty if this run released nothing
+        value: ${{ jobs.release.outputs.version }}
+permissions: {}
+jobs:
+  targets:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      binary: ${{ steps.targets.outputs.binary }}
+      cli: ${{ steps.targets.outputs.cli }}
+      images: ${{ steps.targets.outputs.images }}
+      artifacts: ${{ steps.targets.outputs.artifacts }}
+      shared: ${{ steps.targets.outputs.shared }}
+      products: ${{ steps.targets.outputs.products }}
+      shipped-paths: ${{ steps.targets.outputs.shipped-paths }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - id: targets
+        env:
+          DIRECTORY: ${{ inputs.directory }}
+          PRODUCT: ${{ inputs.product }}
+          CLI: ${{ inputs.cli }}
+          IMAGES: ${{ inputs.images }}
+          NOT_SHIPPED: ${{ inputs.not-shipped }}
+        run: python3 -B .ci/scripts/release/go_targets.py settings
+
+  plan:
+    needs: targets
+    permissions:
+      # GitHub hides draft releases from contents-read tokens.
+      contents: write
+    uses: ./.github/workflows/release-plan.yml
+    with:
+      product: ${{ inputs.product }}
+      shipped-paths: ${{ needs.targets.outputs.shipped-paths }}
+      approve-v1: ${{ inputs.approve-v1 }}
+
+  # Several targets share one module check. Pull requests check and build only what they affect.
+  changes:
+    needs: targets
+    if: github.event_name == 'pull_request' && needs.targets.outputs.shared == 'true'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/go-affected.yml
+    with:
+      directory: ${{ inputs.directory }}
+      products: ${{ needs.targets.outputs.products }}
+  checks:
+    needs: [targets, changes]
+    # The CLI workflow already runs the module checks.
+    if: >-
+      needs.changes.outputs.check != '[]' &&
+      !(needs.targets.outputs.cli != '' && contains(fromJSON(needs.changes.outputs.build), needs.targets.outputs.binary))
+    permissions:
+      contents: read
+    uses: ./.github/workflows/go-check.yml
+    with:
+      directory: ${{ inputs.directory }}
+  proof:
+    needs: [targets, plan]
+    if: needs.targets.outputs.shared == 'true' && needs.plan.outputs.mode == 'build'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/go-module-proof.yml
+    with:
+      directory: ${{ inputs.directory }}
+
+  # Builds and smoke-tests beside the proof. Only the cli job waits for it.
+  cli-build:
+    needs: [targets, plan]
+    if: needs.targets.outputs.shared == 'true' && needs.targets.outputs.cli != '' && needs.plan.outputs.mode == 'build'
+    # GitHub checks every job of the called workflow against these, also skipped ones.
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/go-cli.yml
+    with:
+      binary: ${{ needs.targets.outputs.binary }}
+      directory: ${{ inputs.directory }}
+      target: ${{ needs.targets.outputs.cli }}
+      build-only: true
+      coordinated-release: true
+      verify-in-finalizer: true
+      version: ${{ needs.plan.outputs.version }}
+  cli:
+    needs: [targets, plan, changes, proof, cli-build]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.targets.outputs.cli != '' &&
+      ((needs.targets.outputs.shared == 'false' &&
+        (github.event_name == 'pull_request' || needs.plan.outputs.mode == 'build')) ||
+       (needs.changes.result == 'success' &&
+        contains(fromJSON(needs.changes.outputs.build), needs.targets.outputs.binary)) ||
+       (needs.proof.result == 'success' && needs.cli-build.result == 'success'))
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/go-cli.yml
+    with:
+      binary: ${{ needs.targets.outputs.binary }}
+      directory: ${{ inputs.directory }}
+      target: ${{ needs.targets.outputs.cli }}
+      archives-id: ${{ needs.cli-build.outputs.archives-id }}
+      require-source-check-proof: ${{ needs.targets.outputs.shared == 'true' && github.event_name != 'pull_request' }}
+      source-check-proof: ${{ needs.proof.outputs.proof }}
+      coordinated-release: true
+      verify-in-finalizer: true
+      version: ${{ needs.plan.outputs.version }}
+
+  images:
+    needs: [targets, plan, proof]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.targets.outputs.images != '[]' &&
+      ((needs.targets.outputs.shared == 'false' &&
+        (github.event_name == 'pull_request' || needs.plan.outputs.mode == 'build')) ||
+       needs.proof.result == 'success')
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(needs.targets.outputs.images) }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/go-oci.yml
+    with:
+      directory: ${{ inputs.directory }}
+      target: ${{ matrix.image.target }}
+      image-name: ${{ matrix.image.name }}
+      require-source-check-proof: ${{ needs.targets.outputs.shared == 'true' }}
+      source-check-proof: ${{ needs.proof.outputs.proof }}
+      coordinated-release: true
+      verify-in-finalizer: true
+      version: ${{ needs.plan.outputs.version }}
+  # Outputs of a matrix job overwrite each other, so every image leaves its digest in an artifact.
+  digests:
+    needs: [targets, plan, images]
+    if: "!cancelled() && needs.images.result == 'success' && needs.plan.outputs.mode == 'build'"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      images: ${{ steps.digests.outputs.images }}
+      runtime-image: ${{ steps.digests.outputs.runtime-image }}
+      runtime-digest: ${{ steps.digests.outputs.runtime-digest }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: go-oci-candidate-*
+          merge-multiple: true
+          path: candidates
+      - id: digests
+        env:
+          IMAGES: ${{ needs.targets.outputs.images }}
+        run: python3 -B .ci/scripts/release/go_targets.py collect candidates
+
+  release:
+    needs: [targets, plan, cli, digests]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.mode == 'recover' ||
+       (needs.plan.outputs.mode == 'build' &&
+        (needs.targets.outputs.cli == '' || needs.cli.result == 'success') &&
+        (needs.targets.outputs.images == '[]' || needs.digests.result == 'success')))
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/release-finalize.yml
+    with:
+      binary: ${{ needs.targets.outputs.binary }}
+      product: ${{ inputs.product }}
+      artifacts: ${{ needs.targets.outputs.artifacts }}
+      cli-image: ${{ needs.cli.outputs.candidate-image }}
+      cli-digest: ${{ needs.cli.outputs.candidate-digest }}
+      runtime-image: ${{ needs.digests.outputs.runtime-image }}
+      runtime-digest: ${{ needs.digests.outputs.runtime-digest }}
+      images: ${{ needs.digests.outputs.images || '{}' }}
+      version: ${{ needs.plan.outputs.version }}
+      release-id: ${{ needs.plan.outputs.release-id }}
+      previous-version: ${{ needs.plan.outputs.previous-version }}
+      breaking: ${{ needs.plan.outputs.breaking }}
+      notes: ${{ needs.plan.outputs.notes }}

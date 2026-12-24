@@ -1,5 +1,3 @@
-{% set name = module.split('/')[-1] -%}
-{% set kind = 'cli' if profile == 'cli' else 'runtime' -%}
 name: CI
 on:
   pull_request:
@@ -17,58 +15,12 @@ concurrency:
   cancel-in-progress: false
 permissions: {}
 jobs:
-  plan:
+  go:
     permissions:
       contents: write
-    uses: sphr2k/ci/.github/workflows/release-plan.yml@{{ ci_ref }}
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/go.yml@{{ ci_ref }}
     with:
+      {{ 'cli' if profile == 'cli' else 'images' }}: {{ target }}
       approve-v1: {% raw %}${{ inputs.approve_v1 == true }}{% endraw %}
-      # A merge that changes one of these paths releases a version. A new ci pin alone does not.
-      shipped-paths: >-
-        [".", ":(exclude,glob)**/*_test.go", ":(exclude,glob)**/*.md", ":(exclude)docs", ":(exclude)hack",
-         ":(exclude).github", ":(exclude)mise.toml", ":(exclude)mise.lock",
-         ":(exclude).copier-answers.yml", ":(exclude).gitignore"]
-  build:
-    needs: plan
-    if: >-
-      !cancelled() && needs.plan.result == 'success' &&
-      (github.event_name == 'pull_request' || needs.plan.outputs.mode == 'build')
-    permissions:
-      contents: {% if profile == "cli" %}write{% else %}read{% endif %}
-      packages: write
-      id-token: write
-{%- if profile == "cli" %}
-    uses: sphr2k/ci/.github/workflows/go-cli.yml@{{ ci_ref }}
-    with:
-      binary: {{ name }}
-{%- else %}
-    uses: sphr2k/ci/.github/workflows/go-oci.yml@{{ ci_ref }}
-    with:
-{%- endif %}
-      target: {{ target }}
-      coordinated-release: true
-      verify-in-finalizer: true
-      version: {% raw %}${{ needs.plan.outputs.version }}{% endraw %}
-  release:
-    needs: [plan, build]
-    if: >-
-      !cancelled() && needs.plan.result == 'success' &&
-      (needs.plan.outputs.mode == 'recover' ||
-       (needs.plan.outputs.mode == 'build' && needs.build.result == 'success'))
-    permissions:
-      contents: write
-      packages: write
-      id-token: write
-    uses: sphr2k/ci/.github/workflows/release-finalize.yml@{{ ci_ref }}
-    with:
-      binary: {{ name }}
-      artifacts: {{ kind }}
-{%- raw %}
-      version: ${{ needs.plan.outputs.version }}
-      release-id: ${{ needs.plan.outputs.release-id }}
-      previous-version: ${{ needs.plan.outputs.previous-version }}
-      breaking: ${{ needs.plan.outputs.breaking }}
-      notes: ${{ needs.plan.outputs.notes }}
-{%- endraw %}
-      {{ kind }}-image: {% raw %}${{ needs.build.outputs.candidate-image }}{% endraw %}
-      {{ kind }}-digest: {% raw %}${{ needs.build.outputs.candidate-digest }}{% endraw %}

@@ -10,6 +10,10 @@ on:
         description: Runner label, for example from vars.RUNNER_MEDIUM
         type: string
         required: true
+      apt-packages:
+        description: Ubuntu packages that the checks need, separated by spaces
+        type: string
+        default: ''
       image:
         description: Image name with registry and without tag. Empty only runs the checks
         type: string
@@ -50,6 +54,13 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
         with:
           cache: false
+      - if: inputs.apt-packages != ''
+        env:
+          PACKAGES: ${{ inputs.apt-packages }}
+        run: |
+          read -r -a packages <<< "$PACKAGES"
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends "${packages[@]}"
       - run: mise run check
 
   image:

@@ -121,9 +121,9 @@ adapter:
 
 image:
   type: str
-  when: "{{ language == 'private' or language == 'typescript' and workflow_only }}"
+  when: "{{ language == 'typescript' and workflow_only }}"
   default: ""
-  help: Image to release, if any. A private repository gives the full name, such as ghcr.io/OWNER/IMAGE
+  help: Image to release, if any
 
 image_bake_file:
   type: str
@@ -147,25 +147,14 @@ semver:
   help: Release versions? Otherwise every merge releases, identified by commit and digest
 
 # The inputs of private.yml.
-dockerfile:
+bake_file:
   type: str
-  when: "{{ language == 'private' and image != '' }}"
-  default: Dockerfile
-
-revision_arg:
-  type: str
-  when: "{{ language == 'private' and image != '' }}"
+  when: "{{ language == 'private' }}"
   default: ""
-  help: Build argument that receives the commit, if any
-
-image_test:
-  type: str
-  when: "{{ language == 'private' and image != '' }}"
-  help: Python script that tests the built image, which it gets as its argument
-  validator: "{% if not image_test %}The image needs a test{% endif %}"
+  help: Docker Bake file of the images to release, if any. The task test:images tests them
 
 image_gate:
   type: str
-  when: "{{ language == 'private' and image != '' }}"
+  when: "{{ language == 'private' and bake_file != '' }}"
   default: image-smoke
   help: Name of the image test in the signed test result

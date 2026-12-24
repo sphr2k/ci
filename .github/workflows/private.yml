@@ -1,40 +1,27 @@
-name: Check a private repository and publish its image
-# For private repositories. The jobs run on the provider that
-# scripts/ci_runner.py selects with the caller's RUNNER_* variables. The image
-# job takes its permissions from the caller: contents: read for a pull request,
-# plus packages: write and id-token: write to publish.
+name: Check a private repository and publish its images
+# For private repositories. The jobs run on the provider that scripts/ci_runner.py selects with the caller's
+# RUNNER_* variables. The caller's permissions are contents: read, and with images also packages: write and
+# id-token: write.
 on:
   workflow_call:
     inputs:
-      image:
-        description: Image name with registry and without tag. Empty only runs the checks
-        type: string
-        default: ''
-      dockerfile:
-        type: string
-        default: Dockerfile
-      revision-arg:
-        description: Build argument that receives the commit
-        type: string
-        default: ''
-      image-test:
-        description: Python script of the caller. It gets the built image as its argument
+      bake-file:
+        description: >-
+          Docker Bake file. Its default group is built, tested with `mise run test:images` and published from main.
+          Tags contain the variable REVISION. Empty only runs the checks
         type: string
         default: ''
       image-gate:
         description: Name of the image test in the signed test result
         type: string
         default: image-smoke
-      publish:
-        description: Push the tested image from main with its signed test result
-        type: boolean
-        default: false
     outputs:
-      digest:
-        value: ${{ jobs.image.outputs.digest }}
+      images:
+        description: JSON object from bake target to published image with its digest
+        value: ${{ jobs.images.outputs.images }}
 # The caller sets no concurrency of its own. A second group with this name would block the run.
 concurrency:
-  group: private-${{ inputs.image }}-${{ github.event.pull_request.number || github.ref }}
+  group: private-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
   check:
@@ -52,64 +39,53 @@ jobs:
           cache: false
       - run: mise run check
 
-  image:
+  images:
     needs: check
-    if: inputs.image != ''
-    runs-on: ${{ vars.RUNNER_MEDIUM || 'runcloud-standard-4' }}
-    timeout-minutes: 45
+    if: inputs.bake-file != ''
+    runs-on: ${{ vars.RUNNER_LARGE || 'runcloud-standard-8' }}
+    timeout-minutes: 60
     outputs:
-      digest: ${{ steps.publish.outputs.digest }}
+      images: ${{ steps.publish.outputs.images }}
     env:
-      TAG: ${{ inputs.image }}:sha-${{ github.sha }}
-      PUBLISH: ${{ inputs.publish && github.ref == 'refs/heads/main' }}
+      BAKE_FILE: ${{ inputs.bake-file }}
+      REVISION: ${{ github.sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
-        with:
-          context: .
-          file: ${{ inputs.dockerfile }}
-          platforms: linux/amd64
-          load: true
-          provenance: false
-          tags: ${{ env.TAG }}
-          build-args: ${{ inputs.revision-arg != '' && format('{0}={1}', inputs.revision-arg, github.sha) || '' }}
-      - name: Test the image
-        env:
-          TEST: ${{ inputs.image-test }}
-        run: python3 -B "$TEST" "$TAG"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: env.PUBLISH == 'true'
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
-        if: env.PUBLISH == 'true'
         with:
-          install: false
           cache: false
-      - if: env.PUBLISH == 'true'
+      # Images for arm64 are emulated.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - run: python3 -B .ci/scripts/release/private_images.py load
+      - run: mise run test:images
+      - if: github.ref != 'refs/heads/main'
+        run: python3 -B .ci/scripts/release/private_images.py build
+      - if: github.ref == 'refs/heads/main'
         run: .ci/scripts/install-tools.sh oras
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        if: env.PUBLISH == 'true'
+        if: github.ref == 'refs/heads/main'
         with:
           node-version: '24'
           package-manager-cache: false
-      - if: env.PUBLISH == 'true'
+      - if: github.ref == 'refs/heads/main'
         run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        if: env.PUBLISH == 'true'
+        if: github.ref == 'refs/heads/main'
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Publish the tested image with its test result
-        id: publish
-        if: env.PUBLISH == 'true'
+      - id: publish
+        if: github.ref == 'refs/heads/main'
         env:
           GATES: checks ${{ inputs.image-gate }}
-        run: python3 -B .ci/scripts/release/private_image.py
+        run: python3 -B .ci/scripts/release/private_images.py publish

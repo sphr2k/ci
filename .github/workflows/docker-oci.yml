@@ -43,18 +43,26 @@ on:
 permissions: {}
 jobs:
   build:
-    runs-on: ubuntu-24.04
+    name: build (${{ matrix.arch }})
+    strategy:
+      matrix:
+        arch: ${{ fromJSON(inputs.platforms == 'linux/amd64,linux/arm64' && '["amd64","arm64"]' || inputs.platforms == 'linux/arm64' && '["arm64"]' || '["amd64"]') }}
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: ${{ inputs.build-timeout-minutes }}
     permissions:
       contents: read
     steps:
+      - name: Validate the platform list
+        env:
+          PLATFORMS: ${{ inputs.platforms }}
+        run: |
+          case "$PLATFORMS" in
+            linux/amd64|linux/arm64|linux/amd64,linux/arm64) ;;
+            *) printf 'Unsupported platform list: %s\n' "$PLATFORMS" >&2; exit 1 ;;
+          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130
-        if: inputs.platforms != 'linux/amd64'
-        with:
-          platforms: arm64
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
       - uses: docker/bake-action@5be5f02ff8819ecd3092ea6b2e6261c31774f2b4
         with:
@@ -63,10 +71,11 @@ jobs:
           targets: ${{ inputs.target }}
           provenance: ${{ inputs.evidence-policy != '' && 'false' || 'mode=min' }}
           set: |
+            *.platform=linux/${{ matrix.arch }}
             *.output=type=oci,dest=image.tar
-            *.cache-from=type=gha,scope=${{ inputs.image-name }}
-            ${{ inputs.additional-cache-scope != '' && format('*.cache-from+=type=gha,scope={0}', inputs.additional-cache-scope) || '' }}
-            *.cache-to=type=gha,scope=${{ inputs.image-name }},mode=max
+            *.cache-from=type=gha,scope=${{ inputs.image-name }}-${{ matrix.arch }}
+            ${{ inputs.additional-cache-scope != '' && format('*.cache-from+=type=gha,scope={0}-{1}', inputs.additional-cache-scope, matrix.arch) || '' }}
+            *.cache-to=type=gha,scope=${{ inputs.image-name }}-${{ matrix.arch }},mode=max
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         if: inputs.evidence-policy != ''
         with:
@@ -77,18 +86,13 @@ jobs:
       - name: Preserve the runtime index as the published root
         if: inputs.evidence-policy != ''
         run: python3 -B .ci/scripts/release/wrap_image_archive.py image.tar
-      - name: Smoke-test each platform in the OCI archive
+      - name: Smoke-test the OCI archive
         env:
+          ARCH: ${{ matrix.arch }}
           SMOKE_ARGUMENT: ${{ inputs.smoke-argument }}
           SMOKE_ENTRYPOINT: ${{ inputs.smoke-entrypoint }}
-          PLATFORMS: ${{ inputs.platforms }}
         run: |
           set -euo pipefail
-          case "$PLATFORMS" in
-            linux/amd64|linux/arm64|linux/amd64,linux/arm64) ;;
-            *) printf 'Unsupported platform list: %s\n' "$PLATFORMS" >&2; exit 1 ;;
-          esac
-          IFS=, read -ra platforms <<< "$PLATFORMS"
           entrypoint=()
           if [[ -n "$SMOKE_ENTRYPOINT" ]]; then
             entrypoint=(--entrypoint "$SMOKE_ENTRYPOINT")
@@ -97,18 +101,15 @@ jobs:
           sudo apt-get install -y --no-install-recommends skopeo
           archive="oci-archive:image.tar"
           index=$(skopeo inspect --raw "$archive")
-          jq -e --arg platforms "$PLATFORMS" '[.manifests[] | select(.platform.os != "unknown") | .platform |
-            "\(.os)/\(.architecture)"] | sort == ($platforms | split(","))' <<< "$index"
-          for platform in "${platforms[@]}"; do
-            arch=${platform#linux/}
-            skopeo --override-os linux --override-arch "$arch" copy "$archive" "docker-daemon:ci-smoke:$arch"
-            docker run --rm --platform "$platform" --network none --read-only \
-              --cap-drop ALL --security-opt no-new-privileges "${entrypoint[@]}" "ci-smoke:$arch" "$SMOKE_ARGUMENT"
-          done
+          jq -e --arg platform "linux/$ARCH" '[.manifests[] | select(.platform.os != "unknown") | .platform |
+            "\(.os)/\(.architecture)"] == [$platform]' <<< "$index"
+          skopeo --override-os linux --override-arch "$ARCH" copy "$archive" docker-daemon:ci-smoke:latest
+          docker run --rm --platform "linux/$ARCH" --network none --read-only \
+            --cap-drop ALL --security-opt no-new-privileges "${entrypoint[@]}" ci-smoke:latest "$SMOKE_ARGUMENT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish-on-dispatch)) && github.ref == 'refs/heads/main' && !github.event.repository.private
         with:
-          name: docker-oci-${{ inputs.image-name }}
+          name: docker-oci-${{ inputs.image-name }}-${{ matrix.arch }}
           path: image.tar
           if-no-files-found: error
           compression-level: 0
@@ -119,37 +120,46 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
+      contents: read
       packages: write
     outputs:
       image: ${{ steps.publish.outputs.image }}
       digest: ${{ steps.publish.outputs.digest }}
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: contains(inputs.platforms, 'linux/amd64')
         with:
-          name: docker-oci-${{ inputs.image-name }}
-          path: ${{ runner.temp }}
+          name: docker-oci-${{ inputs.image-name }}-amd64
+          path: ${{ runner.temp }}/amd64
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        if: contains(inputs.platforms, 'linux/arm64')
+        with:
+          name: docker-oci-${{ inputs.image-name }}-arm64
+          path: ${{ runner.temp }}/arm64
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ github.token }}
-      - name: Publish the tested OCI archive
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - name: Publish the tested OCI archives
         id: publish
         env:
           IMAGE_NAME: ${{ inputs.image-name }}
+          PLATFORMS: ${{ inputs.platforms }}
         run: |
           set -euo pipefail
           [[ "$IMAGE_NAME" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends skopeo
           image="ghcr.io/${GITHUB_REPOSITORY,,}/$IMAGE_NAME"
-          tag="candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
-          archive="oci-archive:$RUNNER_TEMP/image.tar"
-          skopeo copy --all --preserve-digests "$archive" "docker://$image:$tag"
-          digest=$(skopeo inspect --raw "$archive" | sha256sum | cut -d ' ' -f 1)
-          remote=$(skopeo inspect --raw "docker://$image:$tag" | sha256sum | cut -d ' ' -f 1)
-          test "$digest" = "$remote"
-          printf 'image=%s\ndigest=sha256:%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
+          digest=$(python3 -B .ci/scripts/publish_image.py "$image" "candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$PLATFORMS" "$RUNNER_TEMP")
+          printf 'image=%s\ndigest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
   evidence:
     needs: [build, publish]
     if: >-

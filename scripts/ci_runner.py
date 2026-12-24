@@ -6,6 +6,7 @@
 """Switch the runner provider of private repositories without a commit.
 
 Workflows select a runner by size: `runs-on: ${{ vars.RUNNER_SMALL || '…' }}`.
+RUNNER_PROVIDER names the provider, for steps that only work with one of them.
 `use` sets those variables, then restarts runs that still wait for a runner of
 another provider. A repository takes part once it has a RUNNER_* variable;
 `use --repo NAME` adds one.
@@ -26,27 +27,30 @@ PROVIDERS = {
     "runcloud": {name: f"runcloud-standard-{cpus}" for name, cpus in SIZES.items()},
     "github": {name: "ubuntu-24.04" for name in SIZES},
 }
+for provider, variables in PROVIDERS.items():
+    variables["RUNNER_PROVIDER"] = provider
+NAMES = {*SIZES, "RUNNER_PROVIDER"}
 
 
 def provider_of(variables):
-    """Name the provider whose labels the variables hold."""
-    for provider, labels in PROVIDERS.items():
-        if variables == labels:
+    """Name the provider that set all the variables."""
+    for provider, expected in PROVIDERS.items():
+        if variables == expected:
             return provider
     return "mixed" if variables else "workflow defaults"
 
 
 def runner_variables(repo):
-    return {v.name: v.value for v in repo.get_variables() if v.name in SIZES}
+    return {v.name: v.value for v in repo.get_variables() if v.name in NAMES}
 
 
 def set_provider(repo, provider):
     current = runner_variables(repo)
-    for name, label in PROVIDERS[provider].items():
+    for name, value in PROVIDERS[provider].items():
         if name not in current:
-            repo.create_variable(name, label)
-        elif current[name] != label:
-            repo.get_variable(name).edit(label)
+            repo.create_variable(name, value)
+        elif current[name] != value:
+            repo.get_variable(name).edit(value)
 
 
 def open_runs(repo):

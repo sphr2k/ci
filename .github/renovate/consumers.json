@@ -5,8 +5,7 @@
     "sphr2k/mcp",
     "sphr2k/flareding",
     "sphr2k/neonops",
-    "sphr2k/platform",
-    "sphr2k/arc-sysbox-scaleset-runner"
+    "sphr2k/platform"
   ],
   "onboarding": false,
   "requireConfig": "ignored",
@@ -36,10 +35,9 @@
       "automerge": false
     },
     {
-      "description": "These have several workflows. One that a new revision keeps from starting leaves no check, so the others would look green.",
+      "description": "It has several workflows. One that a new revision keeps from starting leaves no check, so the others would look green.",
       "matchRepositories": [
-        "sphr2k/platform",
-        "sphr2k/arc-sysbox-scaleset-runner"
+        "sphr2k/platform"
       ],
       "automerge": false
     }

@@ -31,7 +31,8 @@ jobs:
   build:
     # Tests of the Quadlet provider use the runner's Podman and need 5.0 or newer. Ubuntu 24.04 has 4.9.
     runs-on: ubuntu-26.04
-    timeout-minutes: 30
+    # A large provider takes about nine minutes for each platform.
+    timeout-minutes: 60
     permissions:
       contents: read
     outputs:

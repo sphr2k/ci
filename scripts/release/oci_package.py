@@ -88,11 +88,12 @@ def inventory(root, name, payload, directory, source):
             archive.extractall(scan / "input", filter="data")
         with tarfile.open(fileobj=io.BytesIO(payload)) as archive:
             archive.extractall(scan / "bundle", filter="data")
-        # Syft gets no token and no configuration of the runner.
+        # Syft gets no configuration of the runner. The tools that build a Worker are development dependencies.
         result = subprocess.run(
             ["syft", "scan", f"dir:{scan}", "--source-name", name, "--source-version", source, "--quiet",
              "-o", "spdx-json"],
-            cwd=home, stdout=subprocess.PIPE, check=True, timeout=180)
+            cwd=home, env={**os.environ, "SYFT_JAVASCRIPT_INCLUDE_DEV_DEPENDENCIES": "true"},
+            stdout=subprocess.PIPE, check=True, timeout=180)
         return public(json.loads(result.stdout), str(scan))
 
 

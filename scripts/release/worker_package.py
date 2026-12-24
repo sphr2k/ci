@@ -25,7 +25,7 @@ def workers(root, repo):
     """Return the directory of every Worker by name."""
     files = subprocess.check_output(["git", "ls-files", "-z", CONFIG, f"**/{CONFIG}"], cwd=root, text=True)
     directories = [Path(file).parent for file in files.split("\0") if file]
-    found = {directory.name or repo.rpartition("/")[2]: directory.as_posix() for directory in directories}
+    found = {directory.name or repo.rpartition("/")[2].lower(): directory.as_posix() for directory in directories}
     require(found and len(found) == len(directories), "expected Workers with distinct names")
     return found
 

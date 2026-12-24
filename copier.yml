@@ -87,12 +87,11 @@ repository:
   help: GitHub repository (OWNER/PROJECT)
   validator: "{% if not repository | regex_search('^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$') %}Expected OWNER/PROJECT{% endif %}"
 
+# Worker, package and stack are named after the repository.
 name:
   type: str
-  when: "{{ language == 'typescript' and not workflow_only }}"
+  when: false
   default: "{{ (repository or '').split('/')[-1] | lower }}"
-  help: Worker, package and stack name
-  validator: "{% if not name | regex_search('^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$') %}Expected lowercase letters, digits and hyphens{% endif %}"
 
 static_assets:
   type: bool

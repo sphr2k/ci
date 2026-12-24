@@ -61,9 +61,12 @@ else
     docker run --rm --privileged --platform "linux/$arch" --entrypoint /bin/bash \
         -v "$output:/output" -v /var/run/docker.sock:/var/run/docker.sock "$auroraboot" -euc '
         state=$(mktemp -d)
+        # Without a cloud-config AuroraBoot adds the user "kairos" with that password.
+        printf "#cloud-config\n" > "$state/empty.yaml"
         /usr/bin/auroraboot --set disable_http_server=true --set disable_netboot=true \
             --set disk.efi=true --set disk.boot_active=true --set "disk.size=$2" \
-            --set "container_image=$1" --set "state_dir=$state"
+            --set "container_image=$1" --set "state_dir=$state" \
+            --cloud-config "$state/empty.yaml"
         shopt -s nullglob
         disks=("$state"/*.raw)
         [[ ${#disks[@]} == 1 && -s ${disks[0]} ]]

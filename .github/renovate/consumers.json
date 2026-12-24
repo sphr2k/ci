@@ -1,6 +1,6 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Weekly pull requests that move the sphr2k/ci pins of its consumers, run by scripts/release/consumer_pins.py. sphr2k/cloud is missing on purpose: Forge accepts only the exact revisions it pins there.",
+  "description": "Weekly pull requests that move sphr2k/ci's consumers to its current revision, run by scripts/release/consumer_pins.py. sphr2k/cloud is missing on purpose: Forge accepts only the exact revisions it pins there.",
   "repositories": [
     "sphr2k/mcp",
     "sphr2k/flareding",
@@ -42,6 +42,18 @@
       "automerge": false
     }
   ],
+  "allowedCommands": [
+    "^python3 /ci/copier_update\\.py$"
+  ],
+  "postUpgradeTasks": {
+    "commands": [
+      "python3 /ci/copier_update.py"
+    ],
+    "fileFilters": [
+      "**/*"
+    ],
+    "executionMode": "branch"
+  },
   "prHourlyLimit": 0,
   "commitMessageAction": "move",
   "commitMessageTopic": "the sphr2k/ci pin",
@@ -53,7 +65,7 @@
       "customType": "regex",
       "managerFilePatterns": [
         "/^\\.github/workflows/.+\\.ya?ml$/",
-        "/^\\.copier-answers\\.yml$/"
+        "/^\\.copier-answers(?:\\.[a-z-]+)?\\.yml$/"
       ],
       "matchStrings": [
         "sphr2k/ci/\\.github/(?:actions/notify-autopilot|workflows/(?:build-oci-packages|docker-oci|go(?:-[a-z-]+)?|qualify-continuous|release-[a-z]+|worker)\\.yml)@(?<currentDigest>[a-f0-9]{40})",

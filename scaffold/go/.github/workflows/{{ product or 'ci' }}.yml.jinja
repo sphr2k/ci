@@ -1,0 +1,46 @@
+name: {{ product or 'CI' }}
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+{%- if product %}
+    paths:
+      - .github/workflows/{{ product }}.yml
+      - {{ directory }}/**
+  # No path filter: the plan decides whether this product needs a release, and finishes an interrupted one.
+{%- endif %}
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      approve_v1:
+        description: Release v1.0.0
+        type: boolean
+        default: false
+concurrency:
+  group: {{ product or 'ci-caller' }}-{% raw %}${{ github.event.pull_request.number || github.ref }}{% endraw %}
+  cancel-in-progress: {% if product %}{% raw %}${{ github.event_name == 'pull_request' }}{% endraw %}{% else %}false{% endif %}
+permissions: {}
+jobs:
+  {{ product or 'go' }}:
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/go.yml@{{ ci_ref }}
+    with:
+{%- if directory != '.' %}
+      directory: {{ directory }}
+{%- endif %}
+{%- if product %}
+      product: {{ product }}
+{%- endif %}
+{%- if cli %}
+      cli: {{ cli }}
+{%- endif %}
+{%- if images %}
+      images: {{ images }}
+{%- endif %}
+{%- if not_shipped %}
+      not-shipped: {{ not_shipped }}
+{%- endif %}
+      approve-v1: {% raw %}${{ inputs.approve_v1 == true }}{% endraw %}

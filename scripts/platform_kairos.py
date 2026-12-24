@@ -13,7 +13,6 @@ PROFILES = {
 }
 REPO = "sphr2k/platform"
 WORKFLOW = "sphr2k/ci/.github/workflows/platform-kairos-release.yml"
-K3S_RELEASE = "6cb7aab24ea3315227292527f102932b284f2961"
 
 
 def output(file, **values):
@@ -47,10 +46,9 @@ def main(action):
         re.fullmatch("[1-9][0-9]*", value) for value in (run, attempt)
     ):
         raise ValueError("invalid source run")
-    revision = env["REVISION"] if variant == "edge" else K3S_RELEASE
     subject = f"{image}@{digest}"
     subprocess.run([sys.executable, ".ci/scripts/registry_verify.py", "--oci", subject,
-                    "--repo", REPO, "--workflow", WORKFLOW, "--revision", revision,
+                    "--repo", REPO, "--workflow", WORKFLOW, "--revision", env["REVISION"],
                     "--ref", "refs/heads/main", "--source", source, "--run", run,
                     "--attempt", attempt], check=True, stdout=subprocess.DEVNULL)
     directory = Path(env["RUNNER_TEMP"])

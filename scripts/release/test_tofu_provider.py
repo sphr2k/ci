@@ -46,7 +46,8 @@ class TofuProvider(unittest.TestCase):
         module.mkdir()
         (module / "go.mod").write_text("module example.com/builder\n\ngo 1.27\n")
         (module / "main.go").write_text(BUILDER)
-        tofu_provider.build(module, "demo", "0.1.0", packages)
+        for platform in tofu_provider.PLATFORMS["provider"]:
+            tofu_provider.build(module, "demo", "0.1.0", platform, packages)
         self.assertTrue((module / "checked").exists())
         native = tofu_provider.host.system().lower()
         for platform in ("linux/amd64", "linux/arm64", "darwin/arm64"):

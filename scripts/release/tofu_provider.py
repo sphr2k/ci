@@ -39,23 +39,23 @@ def binary(provider, version):
     return f"{PROVIDER}{provider}_v{version}"
 
 
-def build(module, provider, version, output):
-    output.mkdir(parents=True)
+def build(module, provider, version, platform, output):
+    output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as work:
         builder = Path(work, "builder")
         # `go run` would build the builder for GOOS as well, so it is built once for this machine.
         run("go", "build", "-o", builder, ".", cwd=module)
-        run(builder, "-check", cwd=module)
-        for platform in PLATFORMS["provider"]:
-            goos, goarch = platform.split("/")
-            executable = Path(work, goos, goarch, binary(provider, version))
-            run(builder, "-version", version, "-output", executable, cwd=module,
-                env={"GOOS": goos, "GOARCH": goarch, "CGO_ENABLED": "0"})
-            entry = zipfile.ZipInfo(executable.name)  # a constant date
-            entry.external_attr = (stat.S_IFREG | 0o755) << 16
-            entry.compress_type = zipfile.ZIP_DEFLATED
-            with zipfile.ZipFile(output / package(provider, version, platform), "w") as archive:
-                archive.writestr(entry, executable.read_bytes())
+        if platform == "linux/amd64":
+            run(builder, "-check", cwd=module)
+        goos, goarch = platform.split("/")
+        executable = Path(work, goos, goarch, binary(provider, version))
+        run(builder, "-version", version, "-output", executable, cwd=module,
+            env={"GOOS": goos, "GOARCH": goarch, "CGO_ENABLED": "0"})
+        entry = zipfile.ZipInfo(executable.name)  # a constant date
+        entry.external_attr = (stat.S_IFREG | 0o755) << 16
+        entry.compress_type = zipfile.ZIP_DEFLATED
+        with zipfile.ZipFile(output / package(provider, version, platform), "w") as archive:
+            archive.writestr(entry, executable.read_bytes())
 
 
 def validate(packages, provider, version):
@@ -129,11 +129,12 @@ def main():
     parser.add_argument("--provider", required=True)
     parser.add_argument("--version", default="")
     parser.add_argument("--module", type=Path)
+    parser.add_argument("--platform", choices=PLATFORMS["provider"])
     args = parser.parse_args()
     require(finalize.NAME.fullmatch(args.provider), "invalid provider name")
     packages, version = args.packages.resolve(), number(args.version)
     if args.command == "build":
-        build(args.module, args.provider, version, packages)
+        build(args.module, args.provider, version, args.platform, packages)
     elif args.command == "smoke":
         smoke(packages, args.provider, version)
     else:

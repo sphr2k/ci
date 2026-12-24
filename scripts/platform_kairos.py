@@ -10,7 +10,10 @@ PROFILES = {
     "generic": ("image", "kairos-k3s", "linux/amd64,linux/arm64", "iso", "amd64"),
     "rpi4": ("rpi4", "kairos-k3s-rpi4", "linux/arm64", "rpi4-raw", "arm64"),
     "edge": ("edge", "kairos-edge", "linux/amd64", "qcow2", "amd64"),
+    "podman": ("podman", "kairos-podman", "linux/arm64", "qcow2", "arm64"),
 }
+# Hosts outside the cluster have their own approval channel.
+STANDALONE = {"edge", "podman"}
 REPO = "sphr2k/platform"
 WORKFLOW = "sphr2k/ci/.github/workflows/platform-kairos-release.yml"
 
@@ -53,7 +56,7 @@ def main(action):
                     "--attempt", attempt], check=True, stdout=subprocess.DEVNULL)
     directory = Path(env["RUNNER_TEMP"])
     if action == "approve":
-        predicate = dict(channel="edge" if variant == "edge" else "k3s",
+        predicate = dict(channel=variant if variant in STANDALONE else "k3s",
                          approvalRun=f"https://github.com/{REPO}/actions/runs/{env['GITHUB_RUN_ID']}",
                          sequence=int(env["GITHUB_RUN_NUMBER"]), variant=variant,
                          source=source, run=run, attempt=attempt)
@@ -61,7 +64,7 @@ def main(action):
         output("GITHUB_ENV", IMAGE=image)
     elif action == "media":
         subprocess.run(["sudo", "apt-get", "update", "-qq"], check=True)
-        packages = ["qemu-utils", "jq"] if variant == "edge" else ["xorriso", "fdisk", "mtools"]
+        packages = ["qemu-utils", "jq"] if fmt == "qcow2" else ["xorriso", "fdisk", "mtools"]
         subprocess.run(["sudo", "apt-get", "install", "-y", "--no-install-recommends", *packages], check=True)
         subprocess.run([".ci/scripts/kairos-media.sh", subject, fmt, arch, "16000",
                         directory / "kairos-media"], check=True)

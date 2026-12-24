@@ -11,7 +11,7 @@ permissions: {}
 jobs:
   media:
     if: github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-media.yml@refs/heads/main' && github.ref_protected && github.event_name == 'workflow_dispatch'
-    runs-on: ${{ inputs.variant == 'rpi4' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    runs-on: ${{ contains(fromJSON('["rpi4","podman"]'), inputs.variant) && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -46,7 +46,7 @@ jobs:
         run: python3 .ci/scripts/platform_kairos.py media
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: ${{ inputs.variant == 'edge' && 'kairos-edge' || format('kairos-k3s-{0}', inputs.variant) }}
+          name: ${{ contains(fromJSON('["edge","podman"]'), inputs.variant) && format('kairos-{0}', inputs.variant) || format('kairos-k3s-{0}', inputs.variant) }}
           path: ${{ runner.temp }}/kairos-media/*
           if-no-files-found: error
           compression-level: 0

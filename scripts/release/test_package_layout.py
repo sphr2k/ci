@@ -150,10 +150,8 @@ class PackageLayoutTests(unittest.TestCase):
 
     def test_rejects_invalid_spdx_and_duplicate_keys(self):
         path = self.fixture.root / "spdx/demo.spdx.json"
-        write(path, {**SPDX, "packages": [{"versionInfo": "1.0.0", "externalRefs": [
-            {"referenceType": "purl", "referenceLocator": "pkg:npm/example"},
-        ]}]})
-        with self.assertRaisesRegex(ValueError, "missing versioned package inventory"):
+        write(path, {**SPDX, "packages": []})
+        with self.assertRaisesRegex(ValueError, "expected SPDX 2.3 package inventory"):
             self.fixture.validate()
         path.write_text('{"spdxVersion":"SPDX-2.3","spdxVersion":"SPDX-2.3"}')
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):

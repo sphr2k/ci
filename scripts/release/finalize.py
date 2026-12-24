@@ -28,11 +28,14 @@ INDEX_TYPE = "application/vnd.oci.image.index.v1+json"
 PLATFORMS = {
     "cli": ("darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64"),
     "runtime": ("linux/amd64", "linux/arm64"),
+    "provider": ("darwin/arm64", "linux/amd64", "linux/arm64"),
 }
 WORKFLOWS = {
     "cli": "sphr2k/ci/.github/workflows/go-cli.yml",
     "runtime": "sphr2k/ci/.github/workflows/go-oci.yml",
+    "provider": "sphr2k/ci/.github/workflows/go-tofu-provider.yml",
 }
+PROVIDER = "terraform-provider-"
 RECORD_MARKER = "<!-- coordinated-release-v1:"
 
 
@@ -88,8 +91,15 @@ def release_tag(product, version):
 
 
 def artifact_kind(name):
-    """The CLI has one fixed name. `runtime` is the repository's image, any other name an image below it."""
+    """The CLI has one fixed name. `runtime` is the repository's image, any other name an artifact below it."""
+    if name.startswith(PROVIDER):
+        return "provider"
     return "cli" if name == "cli" else "runtime"
+
+
+def artifact_tag(name, version):
+    """OpenTofu reads provider versions from tags and accepts no leading v."""
+    return version.removeprefix("v") if artifact_kind(name) == "provider" else version
 
 
 def artifact_repository(repo, name):
@@ -428,8 +438,8 @@ def finalize(args, directory):
             else:
                 record["archives"] = archives
         validate_record(record, repo, version, source, {args.shared_revision}, binary, product)
-        for artifact in record["artifacts"].values():
-            alias_exists(artifact, version)
+        for name, artifact in record["artifacts"].items():
+            alias_exists(artifact, artifact_tag(name, version))
         verify_artifacts(repo, record, cli_archives=archive_directory)
     require_main_ancestor(repo, source, require_tip=release is None)
     expected_record = recovered_record if recovered_record is not None else record_text(record).encode("utf-8")
@@ -457,8 +467,8 @@ def finalize(args, directory):
     if release["draft"]:
         upload_missing(repo, release, directory)
         ensure_git_tag(repo, tag, source, create=True)
-        for artifact in record["artifacts"].values():
-            set_alias(artifact, version)
+        for name, artifact in record["artifacts"].items():
+            set_alias(artifact, artifact_tag(name, version))
         require_main_ancestor(repo, source)
         if "recordSigner" in record:
             with tempfile.TemporaryDirectory() as work:
@@ -471,8 +481,8 @@ def finalize(args, directory):
         github(f"repos/{repo}/releases/{release['id']}", "--method", "PATCH", value=update)
     published = request_release(repo, release["id"])
     ensure_git_tag(repo, tag, source)
-    for artifact in record["artifacts"].values():
-        require(alias_exists(artifact, version), "published OCI tag is missing")
+    for name, artifact in record["artifacts"].items():
+        require(alias_exists(artifact, artifact_tag(name, version)), "published OCI tag is missing")
     verify_published(repo, published, tag, source, directory, record["evidence"].get("transport") == "ghcr-v1")
     if "recordSigner" in record:
         require(oci_record.read(repo, tag, source, {record["recordSigner"]}) ==
@@ -489,7 +499,7 @@ def main():
         parser.add_argument(f"--{name}", default="")
     parser.add_argument("--artifacts", default="cli runtime", help="artifact families this product must release")
     parser.add_argument("--product", default="", help="name of one of several products in the repository")
-    parser.add_argument("--images", default="{}", help="JSON object of image names below the repository and their digests")
+    parser.add_argument("--images", default="{}", help="JSON object of image and provider names below the repository and their digests")
     parser.add_argument("--cli-qualification", choices=("linux", "native", "archives"), default="native")
     parser.add_argument("--registry-only-record", action="store_true", help="omit the GitHub JSON asset")
     parser.add_argument("--oci-record", action="store_true", help="also publish the signed release record in OCI")

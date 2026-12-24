@@ -10,8 +10,8 @@ import go_targets
 DIGEST = "sha256:" + "a" * 64
 
 
-def settings(repository="sphr2k/neonops", directory=".", product="", cli="", images="", not_shipped=""):
-    return go_targets.settings(repository, ".github/workflows/ci.yml", directory, product, cli, images, not_shipped)
+def settings(repository="sphr2k/neonops", directory=".", product="", cli="", images="", provider="", not_shipped=""):
+    return go_targets.settings(repository, ".github/workflows/ci.yml", directory, product, cli, images, provider, not_shipped)
 
 
 class Settings(unittest.TestCase):
@@ -35,10 +35,17 @@ class Settings(unittest.TestCase):
                          [("platformctl", None), ("platform-operator", "image"), ("platform-agent", "image")])
         self.assertEqual(result["products"][0]["inputs"], [".github/workflows/ci.yml", "projects/platform/.golangci.yml"])
 
+    def test_a_provider_is_released_on_its_own(self):
+        result = settings("sphr2k/platform", "projects/quadlet-provider", "quadlet-provider", provider="quadlet")
+        self.assertEqual((result["provider"], result["binary"]), ("quadlet", "terraform-provider-quadlet"))
+        self.assertEqual((result["cli"], result["images"], result["artifacts"], result["shared"]), ("", [], "", False))
+        self.assertEqual(settings(cli="./cmd/app")["provider"], "")
+
     def test_rejects_what_it_cannot_release(self):
         for values in ({}, {"cli": "./a ./b"}, {"images": "./a ./b"}, {"images": "./../a"}, {"images": "cmd/a"},
                        {"images": "./a", "directory": "../b"}, {"images": "./a", "not_shipped": "../b"},
-                       {"product": "p", "images": "./a/x ./b/x"}, {"product": "P/x", "images": "./a"}):
+                       {"product": "p", "images": "./a/x ./b/x"}, {"product": "P/x", "images": "./a"},
+                       {"provider": "a/b"}, {"provider": "a", "images": "./a"}, {"provider": "a", "cli": "./a"}):
             with self.subTest(values), self.assertRaises(ValueError):
                 settings(**values)
 

@@ -1,11 +1,22 @@
 #!/usr/bin/env python3
 """Small, deterministic policy/metadata glue; cryptography stays in gh."""
 import argparse
+import hashlib
 import json
+from pathlib import Path
 import re
 import sys
 import uuid
 from datetime import datetime, timezone
+
+import oci_bundles
+
+# Artifacts with one archive as their only layer: artifact type, layer type and file suffix.
+ARCHIVES = {
+    "cli": ("application/vnd.mise.tool.v1", "application/gzip", ".tar.gz"),
+    "provider": ("application/vnd.opentofu.provider-target", "archive/zip", ".zip"),
+}
+ARCHIVE_LIMIT = 128 * 1024 * 1024
 
 def require(condition, message):
     if not condition:
@@ -25,7 +36,7 @@ def digest(value):
 def platforms(kind):
     if kind == "docker-image":
         return ["linux/amd64"]
-    return ["linux/amd64", "linux/arm64"] + (["darwin/amd64", "darwin/arm64"] if kind == "cli" else [])
+    return ["linux/amd64", "linux/arm64"] + {"cli": ["darwin/amd64", "darwin/arm64"], "provider": ["darwin/arm64"]}.get(kind, [])
 
 def members(index, kind):
     require(index.get("schemaVersion") == 2 and index.get("mediaType") == "application/vnd.oci.image.index.v1+json", "not an OCI index")
@@ -46,6 +57,7 @@ def tests(kind, platform, cli_qualification="native"):
         # linux starts the Linux archives and validates the others. Earlier releases started all (native) or none (archives).
         validated = kind == "cli" and (cli_qualification == "archives" or
                                        cli_qualification == "linux" and not target.startswith("linux/"))
+        validated = validated or kind == "provider" and not target.startswith("linux/")
         return ("archive-validation-" if validated else "smoke-") + target.replace("/", "-")
 
     if platform != "index":
@@ -53,7 +65,8 @@ def tests(kind, platform, cli_qualification="native"):
         return [check(platform)]
     if kind == "docker-image":
         return ["smoke-linux-amd64"]
-    return sorted(["go-test-race", "go-vet", "go-mod-verify", "go-lint"] + [check(p) for p in platforms(kind)])
+    # The Go checks cover a provider's builder, `provider-check` the provider built from it.
+    return sorted(["go-test-race", "go-vet", "go-mod-verify", "go-lint"] + ["provider-check"] * (kind == "provider") + [check(p) for p in platforms(kind)])
 
 def invocation_uri(repo, run, attempt):
     require(re.fullmatch(r"[0-9]+", run) and re.fullmatch(r"[0-9]+", attempt), "invalid run")
@@ -71,6 +84,22 @@ def inventory(index, kind, image, root):
     for i, (platform, child) in enumerate(sorted(children.items())):
         packages.append({"SPDXID":f"SPDXRef-Platform-{i}","name":platform,"downloadLocation":f"https://{image}@{child}","filesAnalyzed":False,"checksums":[{"algorithm":"SHA256","checksumValue":digest(child)}],"licenseConcluded":"NOASSERTION","licenseDeclared":"NOASSERTION","copyrightText":"NOASSERTION"})
     return {"spdxVersion":"SPDX-2.3","dataLicense":"CC0-1.0","SPDXID":"SPDXRef-DOCUMENT","name":image+" OCI index inventory","documentNamespace":"https://spdx.org/spdxdocs/ci-"+str(uuid.uuid5(uuid.NAMESPACE_URL,image+"@"+root)),"creationInfo":{"created":datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),"creators":["Tool: sphr2k-ci"]},"packages":packages,"relationships":[{"spdxElementId":"SPDXRef-DOCUMENT","relationshipType":"DESCRIBES","relatedSpdxElement":p["SPDXID"]} for p in packages]}
+
+def archive(kind, image, subject, directory):
+    """Download the archive of one platform and return its path."""
+    artifact_type, layer_type, suffix = ARCHIVES[kind]
+    manifest = json.loads(oci_bundles.fetch(image, subject, "manifest", "fetch"))
+    require(manifest.get("schemaVersion") == 2 and manifest.get("mediaType") == "application/vnd.oci.image.manifest.v1+json" and
+            manifest.get("artifactType") == artifact_type and len(manifest["layers"]) == 1, "unexpected archive manifest")
+    layer = manifest["layers"][0]
+    name, checksum = layer["annotations"]["org.opencontainers.image.title"], digest(layer["digest"])
+    require(layer["mediaType"] == layer_type and 0 < layer["size"] <= ARCHIVE_LIMIT and
+            re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*" + re.escape(suffix), name), "unexpected archive layer")
+    path = Path(directory, name)
+    oci_bundles.oras("blob", "fetch", "--output", str(path), f"{image}@{layer['digest']}")
+    data = path.read_bytes()
+    require(len(data) == layer["size"] and hashlib.sha256(data).hexdigest() == checksum, "archive bytes do not match OCI")
+    return path
 
 def verify_statements(data, image, subject, expected_type, invocation, predicate_check):
     require(isinstance(data, list) and data, "no verified attestations")
@@ -123,6 +152,9 @@ def main():
     i=sub.add_parser("inventory")
     for name in ("kind","image","root","index"):
         i.add_argument(name)
+    r=sub.add_parser("archive")
+    for name in ("kind","image","subject","directory"):
+        r.add_argument(name)
     v=sub.add_parser("verify")
     for name in ("kind","platform","repo","commit","run","attempt","workflow","image","subject","type","json"):
         v.add_argument(name)
@@ -134,6 +166,8 @@ def main():
         emit(predicate(a.kind,a.platform,a.repo,a.commit,a.run,a.attempt,a.workflow,a.cli_qualification))
     elif a.cmd=="inventory":
         emit(inventory(load(a.index),a.kind,a.image,a.root))
+    elif a.cmd=="archive":
+        print(archive(a.kind,a.image,a.subject,a.directory))
     else:
         def check(value, certificate):
             if a.type=="https://in-toto.io/attestation/test-result/v0.1":

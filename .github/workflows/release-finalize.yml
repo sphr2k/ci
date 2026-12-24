@@ -21,7 +21,7 @@ on:
         required: true
         type: string
       artifacts:
-        description: "Artifact families this product must release: cli runtime, cli, runtime, or empty with images only"
+        description: "Artifact families this product must release: cli runtime, cli, runtime, or empty with only the images input"
         type: string
         default: cli runtime
       product:
@@ -29,7 +29,7 @@ on:
         type: string
         default: ''
       images:
-        description: JSON object of further images this product must release. Name below the repository to digest
+        description: JSON object of further images and OpenTofu providers this product must release. Name below the repository to digest
         type: string
         default: '{}'
       release-id:

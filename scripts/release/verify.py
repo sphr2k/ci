@@ -128,8 +128,8 @@ def verify(repo, version, binary, signer_revisions, directory, installer_workflo
     validate_record(repo, version, binary, signer_revisions, record, source, product)
     if installer_workflow:
         verify_installer(repo, installer_workflow, path, record)
-    for artifact in record["artifacts"].values():
-        finalize.require(finalize.alias_exists(artifact, version), "published OCI tag is missing")
+    for name, artifact in record["artifacts"].items():
+        finalize.require(finalize.alias_exists(artifact, finalize.artifact_tag(name, version)), "published OCI tag is missing")
     finalize.verify_artifacts(repo, record, output=sys.stderr)
     return record
 

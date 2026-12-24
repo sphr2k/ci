@@ -10,6 +10,12 @@ on:
         description: Go packages released as container images, separated by spaces
         type: string
         default: ''
+      provider:
+        description: >-
+          OpenTofu provider released on its own, such as quadlet. The module is its builder:
+          -check runs all tests, -version X.Y.Z -output FILE builds the provider for GOOS and GOARCH
+        type: string
+        default: ''
       directory:
         description: Module directory
         type: string
@@ -41,6 +47,7 @@ jobs:
       cli: ${{ steps.targets.outputs.cli }}
       images: ${{ steps.targets.outputs.images }}
       artifacts: ${{ steps.targets.outputs.artifacts }}
+      provider: ${{ steps.targets.outputs.provider }}
       shared: ${{ steps.targets.outputs.shared }}
       products: ${{ steps.targets.outputs.products }}
       shipped-paths: ${{ steps.targets.outputs.shipped-paths }}
@@ -57,6 +64,7 @@ jobs:
           PRODUCT: ${{ inputs.product }}
           CLI: ${{ inputs.cli }}
           IMAGES: ${{ inputs.images }}
+          PROVIDER: ${{ inputs.provider }}
           NOT_SHIPPED: ${{ inputs.not-shipped }}
         run: python3 -B .ci/scripts/release/go_targets.py settings
 
@@ -200,13 +208,29 @@ jobs:
           IMAGES: ${{ needs.targets.outputs.images }}
         run: python3 -B .ci/scripts/release/go_targets.py collect candidates
 
+  provider:
+    needs: [targets, plan]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' && needs.targets.outputs.provider != '' &&
+      (github.event_name == 'pull_request' || needs.plan.outputs.mode == 'build')
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/go-tofu-provider.yml
+    with:
+      directory: ${{ inputs.directory }}
+      provider: ${{ needs.targets.outputs.provider }}
+      version: ${{ needs.plan.outputs.version }}
+
   release:
-    needs: [targets, plan, cli, digests]
+    needs: [targets, plan, cli, digests, provider]
     if: >-
       !cancelled() && needs.plan.result == 'success' &&
       (needs.plan.outputs.mode == 'recover' ||
        (needs.plan.outputs.mode == 'build' &&
         (needs.targets.outputs.cli == '' || needs.cli.result == 'success') &&
+        (needs.targets.outputs.provider == '' || needs.provider.result == 'success') &&
         (needs.targets.outputs.images == '[]' || needs.digests.result == 'success')))
     permissions:
       contents: write
@@ -221,7 +245,7 @@ jobs:
       cli-digest: ${{ needs.cli.outputs.candidate-digest }}
       runtime-image: ${{ needs.digests.outputs.runtime-image }}
       runtime-digest: ${{ needs.digests.outputs.runtime-digest }}
-      images: ${{ needs.digests.outputs.images || '{}' }}
+      images: ${{ needs.digests.outputs.images || needs.provider.outputs.images || '{}' }}
       version: ${{ needs.plan.outputs.version }}
       release-id: ${{ needs.plan.outputs.release-id }}
       previous-version: ${{ needs.plan.outputs.previous-version }}

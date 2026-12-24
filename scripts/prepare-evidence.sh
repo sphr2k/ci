@@ -2,7 +2,7 @@
 # Called only from the reviewed CI checkout, in an isolated evidence job.
 set -euo pipefail
 kind=${1:?kind}; image=${2:?image}; root=${3:?root}; subject=${4:?subject}; platform=${5:?platform}; workflow=${6:?workflow}
-[[ "$kind" == cli || "$kind" == image || "$kind" == docker-image ]]
+[[ "$kind" == cli || "$kind" == image || "$kind" == docker-image || "$kind" == provider ]]
 [[ "$image" =~ ^ghcr[.]io/[a-z0-9_.-]+/[a-z0-9_.-]+(/[a-z0-9_.-]+)*$ && "$root" =~ ^sha256:[0-9a-f]{64}$ && "$subject" =~ ^sha256:[0-9a-f]{64}$ ]]
 base=$(cd "$(dirname "$0")" && pwd)
 mkdir -p evidence
@@ -14,16 +14,10 @@ if [[ "$platform" == index ]]; then
   exit
 fi
 jq -e --arg p "$platform" --arg d "$subject" '[.manifests[]|select((.platform.os+"/"+.platform.architecture)==$p and .digest==$d)]|length==1' evidence/index.json >/dev/null
-if [[ "$kind" == cli ]]; then
-  oras manifest fetch "$image@$subject" > evidence/manifest.json
-  read -r archive blob size < <(jq -er '
-    select(.schemaVersion==2 and .mediaType=="application/vnd.oci.image.manifest.v1+json" and .artifactType=="application/vnd.mise.tool.v1" and (.layers|length)==1) |
-    .layers[0] | select(.mediaType=="application/gzip" and (.digest|test("^sha256:[0-9a-f]{64}$")) and .size>0 and .size<=134217728 and (.annotations["org.opencontainers.image.title"]|test("^[A-Za-z0-9_][A-Za-z0-9_.-]*[.]tar[.]gz$"))) |
-    [.annotations["org.opencontainers.image.title"],.digest,.size]|@tsv' evidence/manifest.json)
-  oras blob fetch --output "evidence/$archive" "$image@$blob"
-  [[ "$(sha256sum "evidence/$archive" | cut -d' ' -f1)" == "${blob#sha256:}" && "$(wc -c < "evidence/$archive" | tr -d ' ')" == "$size" ]]
-  printf 'archive=evidence/%s\n' "$archive" >> "${GITHUB_OUTPUT:?}"
-  syft scan "file:evidence/$archive" -o spdx-json=evidence/sbom.json
+if [[ "$kind" == cli || "$kind" == provider ]]; then
+  archive=$(python3 "$base/evidence.py" archive "$kind" "$image" "$subject" evidence)
+  printf 'archive=%s\n' "$archive" >> "${GITHUB_OUTPUT:?}"
+  syft scan "file:$archive" -o spdx-json=evidence/sbom.json
 else
   syft scan "registry:$image@$subject" -o spdx-json=evidence/sbom.json
 fi

@@ -266,11 +266,11 @@ class ReleaseTest(unittest.TestCase):
 
     def test_single_artifact_release_records_only_the_declared_family(self):
         self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
-        for kind in finalize.PLATFORMS:
+        for kind in ROOTS:
             with self.subTest(kind=kind):
                 self.release, self.writes, staged = None, [], []
                 self.args.artifacts = kind
-                for other in set(finalize.PLATFORMS) - {kind}:
+                for other in set(ROOTS) - {kind}:
                     setattr(self.args, f"{other}_image", "")
                     setattr(self.args, f"{other}_digest", "")
                 setattr(self.args, f"{kind}_image", finalize.artifact_repository(REPO, kind))
@@ -305,6 +305,24 @@ class ReleaseTest(unittest.TestCase):
             "cli": f"ghcr.io/{REPO}-cli", "agent": f"ghcr.io/{REPO}/agent", "operator": f"ghcr.io/{REPO}/operator"})
         with self.assertRaisesRegex(ValueError, "release identity"):
             finalize.validate_record(record, REPO, VERSION, SOURCE, {SHARED}, "operator", "forge")
+
+    def test_provider_is_tagged_without_the_leading_v(self):
+        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
+        self.args.product, self.args.artifacts = "quadlet-provider", ""
+        digest = "sha256:" + "e" * 64
+        self.args.images = json.dumps({"terraform-provider-quadlet": digest})
+        staged, tags = [], []
+        with (
+            patch.object(finalize.oci_record, "publish", side_effect=lambda *args, **_: staged.append(args[4].read_bytes())),
+            patch.object(finalize.oci_record, "read", side_effect=lambda *args: staged[-1]),
+            patch.object(self, "alias", side_effect=lambda artifact, tag: tags.append((artifact["digest"], tag))),
+        ):
+            self.execute()
+        self.assertEqual(tags, [(digest, VERSION[1:])])
+        self.assertEqual(self.release["tag_name"], f"quadlet-provider/{VERSION}")
+        artifact = json.loads(staged[0])["artifacts"]["terraform-provider-quadlet"]
+        self.assertEqual(artifact["repository"], f"ghcr.io/{REPO}/terraform-provider-quadlet")
+        self.assertEqual(artifact["signer"]["workflow"], "sphr2k/ci/.github/workflows/go-tofu-provider.yml")
 
     def test_missing_named_image_never_reserves_a_release(self):
         self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True

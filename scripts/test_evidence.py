@@ -1,10 +1,13 @@
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
+import evidence
 from evidence import predicate
 
 
@@ -84,6 +87,34 @@ class EvidencePolicyTest(unittest.TestCase):
         self.assertEqual(passed("darwin/arm64"), ["archive-validation-darwin-arm64"])
         self.assertEqual([test for test in passed("index") if not test.startswith("go-")], [
             "archive-validation-darwin-amd64", "archive-validation-darwin-arm64", "smoke-linux-amd64", "smoke-linux-arm64"])
+
+    def test_provider_claims_its_own_tests_and_only_started_platforms(self):
+        def passed(platform):
+            return predicate("provider", platform, REPO, COMMIT, RUN, ATTEMPT, WORKFLOW)["passedTests"]
+        self.assertEqual(passed("linux/arm64"), ["smoke-linux-arm64"])
+        self.assertEqual(passed("darwin/arm64"), ["archive-validation-darwin-arm64"])
+        self.assertEqual([test for test in passed("index") if not test.startswith("go-")], [
+            "archive-validation-darwin-arm64", "provider-check", "smoke-linux-amd64", "smoke-linux-arm64"])
+
+    def test_archive_is_read_by_its_kind_and_digest(self):
+        def read(kind, name, data=b"payload"):
+            artifact_type, layer_type, _ = evidence.ARCHIVES[kind]
+            manifest = json.dumps({
+                "schemaVersion": 2, "mediaType": "application/vnd.oci.image.manifest.v1+json", "artifactType": artifact_type,
+                "layers": [{"mediaType": layer_type, "digest": "sha256:" + hashlib.sha256(b"payload").hexdigest(), "size": 7,
+                            "annotations": {"org.opencontainers.image.title": name}}]}).encode()
+
+            def oras(command, *args):
+                if command == "manifest":
+                    return manifest
+                Path(args[2]).write_bytes(data)
+            with tempfile.TemporaryDirectory() as work, patch.object(evidence.oci_bundles, "oras", side_effect=oras):
+                return evidence.archive(kind, IMAGE, "sha256:" + hashlib.sha256(manifest).hexdigest(), work).name
+        self.assertEqual(read("cli", "app_linux_amd64.tar.gz"), "app_linux_amd64.tar.gz")
+        self.assertEqual(read("provider", "p_0.1.0_linux_amd64.zip"), "p_0.1.0_linux_amd64.zip")
+        for args in (("provider", "p.tar.gz"), ("provider", "../p.zip"), ("cli", "a.tar.gz", b"changed")):
+            with self.subTest(args), self.assertRaises(ValueError):
+                read(*args)
 
     def test_archive_qualification_never_claims_native_smoke(self):
         for platform in ("index", "linux/amd64", "darwin/arm64"):

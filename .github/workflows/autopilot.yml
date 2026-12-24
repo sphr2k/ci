@@ -4,12 +4,10 @@ name: Pin new releases and start their stacks
 # release before it plans, and applies only a plan that just replaces release markers.
 on:
   workflow_call:
-    inputs:
-      stack:
-        description: The only stack to look at. Empty takes every stack with a release
-        type: string
-        default: ''
 permissions: {}
+# The caller sets no concurrency of its own. A second group with this name would block the run.
+concurrency:
+  group: autopilot
 jobs:
   pin:
     if: github.ref == 'refs/heads/main'
@@ -34,5 +32,4 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          STACK: ${{ inputs.stack }}
-        run: python3 -B ../.ci/scripts/release/autopilot.py --stack "$STACK"
+        run: python3 -B ../.ci/scripts/release/autopilot.py

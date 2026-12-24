@@ -3,7 +3,6 @@
 
 The channel tag of a release record is only a hint. tofu-stack.yml verifies the pinned record before it plans.
 """
-import argparse
 import base64
 import json
 import os
@@ -82,19 +81,18 @@ def configured_components(portal: str) -> set[str]:
     return configured
 
 
-def _pin_main(api, pin_file: str, message: str, content: str, wanted: str, sha: str):
+def _pin_main(api, pin_file: str, message: str, content: str, wanted: str, sha: str) -> None:
     for attempt in range(3):
         try:
-            return api("PUT", "/contents/" + pin_file, {
-                "message": message, "branch": "main", "sha": sha, "content": content,
-            })["commit"]["sha"]
+            api("PUT", "/contents/" + pin_file, {"message": message, "branch": "main", "sha": sha, "content": content})
+            return
         except urllib.error.HTTPError as error:
             if error.code < 500 or attempt == 2:
                 raise
             time.sleep(10 * (attempt + 1))
             now = api("GET", "/contents/" + pin_file + "?ref=main")
             if json.loads(base64.b64decode(now["content"]))["artifact"] == wanted:
-                return None  # the failed write had landed
+                return  # the failed write had landed
             sha = now["sha"]
 
 
@@ -199,35 +197,25 @@ def process_stack(root: Path, stack_name: str, *, repo: str, api, ghcr_factory=g
         )
         return
 
-    main_sha = None
     if pinned != wanted:
-        main_sha = _pin_main(api, pin_file, message, content, wanted, current["sha"])
+        _pin_main(api, pin_file, message, content, wanted, current["sha"])
         print("pinned", wanted)
-
-    main_sha = main_sha or api("GET", "/git/ref/heads/main")["object"]["sha"]
-    # The run-name of a dispatched run is its stack.
-    runs = api("GET", f"/actions/workflows/{WORKFLOW}/runs?branch=main&event=workflow_dispatch&per_page=100")["workflow_runs"]
-    runs = [run for run in runs if run["display_title"] == stack_name]
-    if runs and runs[0]["status"] != "completed":
-        print(f"a {stack_name} run is in progress, nothing to start")
-    elif runs and runs[0]["head_sha"] == main_sha:
-        print("main", main_sha[:7], "was already dispatched by run", runs[0]["id"], runs[0]["conclusion"])
     else:
-        api("POST", f"/actions/workflows/{WORKFLOW}/dispatches", {"ref": "main", "inputs": {"stack": stack_name}})
-        print(f"dispatched {stack_name} for", main_sha[:7])
+        # The run-name of a dispatched run is its stack. An earlier autopilot may have pinned without starting one.
+        pinned_at = api("GET", f"/commits?sha=main&path={pin_file}&per_page=1")[0]["commit"]["committer"]["date"]
+        runs = api("GET", f"/actions/workflows/{WORKFLOW}/runs?branch=main&event=workflow_dispatch&per_page=100")["workflow_runs"]
+        if any(run["display_title"] == stack_name and run["created_at"] >= pinned_at for run in runs):
+            print(f"{stack_name}: {release} is rolled out")
+            return
+    api("POST", f"/actions/workflows/{WORKFLOW}/dispatches", {"ref": "main", "inputs": {"stack": stack_name}})
+    print(f"dispatched {stack_name} for {release}")
 
 
-def main(argv=None, *, env=None, root: Path | None = None, api_factory=github_api, ghcr_factory=ghcr_client) -> None:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stack", default="", help="Only this stack. Empty takes every stack with a release")
-    stack = parser.parse_args(argv).stack
+def main(env=None, *, root: Path | None = None, api_factory=github_api, ghcr_factory=ghcr_client) -> None:
     env = os.environ if env is None else env
     root = root or Path.cwd()
-    stacks = list(release_pin.pinned(root))
-    if stack and stack not in stacks:
-        raise SystemExit(f"autopilot: no stack {stack!r} with a release")
     api = api_factory(env["REPO"], env["GITHUB_TOKEN"])
-    for name in [stack] if stack else stacks:
+    for name in release_pin.pinned(root):
         process_stack(root, name, repo=env["REPO"], api=api, ghcr_factory=ghcr_factory)
 
 

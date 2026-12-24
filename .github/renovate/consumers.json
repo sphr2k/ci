@@ -71,7 +71,7 @@
         "/^\\.copier-answers(?:\\.[a-z-]+)?\\.yml$/"
       ],
       "matchStrings": [
-        "sphr2k/ci/\\.github/(?:actions/notify-autopilot|workflows/(?:build-oci-packages|docker-oci|go(?:-[a-z-]+)?|qualify-continuous|release-[a-z]+|worker)\\.yml)@(?<currentDigest>[a-f0-9]{40})",
+        "sphr2k/ci/\\.github/workflows/(?:autopilot|build-oci-packages|data|docker-oci|go(?:-[a-z-]+)?|qualify-continuous|release-[a-z]+|worker)\\.yml@(?<currentDigest>[a-f0-9]{40})",
         "repository: sphr2k/ci\\s+ref: (?<currentDigest>[a-f0-9]{40})",
         "CI_REVISION: (?<currentDigest>[a-f0-9]{40})",
         "ci_ref: (?<currentDigest>[a-f0-9]{40})"

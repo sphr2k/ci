@@ -10,24 +10,16 @@ on:
 {%- endif %}
   push:
     branches: [main]
-  workflow_dispatch:
-    inputs:
-      approve_v1:
-        description: Release v1.0.0
-        type: boolean
-        default: false
-concurrency:
-  group: {{ product or 'ci-caller' }}-{% raw %}${{ github.event.pull_request.number || github.ref }}{% endraw %}
-  cancel-in-progress: {% if product %}{% raw %}${{ github.event_name == 'pull_request' }}{% endraw %}{% else %}false{% endif %}
-permissions: {}
+permissions:
+  contents: write
+  packages: write
+  id-token: write
 jobs:
   {{ product or 'go' }}:
-    permissions:
-      contents: write
-      packages: write
-      id-token: write
     uses: sphr2k/ci/.github/workflows/go.yml@{{ ci_ref }}
+{%- if directory != '.' or product or cli or images or not_shipped %}
     with:
+{%- endif %}
 {%- if directory != '.' %}
       directory: {{ directory }}
 {%- endif %}
@@ -43,4 +35,3 @@ jobs:
 {%- if not_shipped %}
       not-shipped: {{ not_shipped }}
 {%- endif %}
-      approve-v1: {% raw %}${{ inputs.approve_v1 == true }}{% endraw %}

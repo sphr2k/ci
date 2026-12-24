@@ -146,12 +146,6 @@ semver:
   default: true
   help: Release versions? Otherwise every merge releases, identified by commit and digest
 
-stack:
-  type: str
-  when: "{{ language == 'typescript' and workflow_only }}"
-  default: "{{ '' if workflow_only else name }}"
-  help: Stack in the delivery repository. Empty lets the autopilot pick
-
 # The inputs of private.yml.
 dockerfile:
   type: str

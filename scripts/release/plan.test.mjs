@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { releasePolicy, validateTitle } from './plan.mjs';
 
-const plan = (previous, changes, approve = false) => {
-  const { version, breaking } = releasePolicy(previous, changes, approve);
+const plan = (previous, changes) => {
+  const { version, breaking } = releasePolicy(previous, changes);
   return { version, breaking };
 };
 
@@ -30,13 +30,6 @@ test('conventional features and breaks use the pre-1.0 and stable policies', () 
     'feat!: replace API\n\nBREAKING-CHANGE: migrate before updating']) {
     assert.deepEqual(plan('v0.2.3', [message]), { version: 'v0.3.0', breaking: true });
     assert.deepEqual(plan('v1.2.3', [message]), { version: 'v2.0.0', breaking: true });
-  }
-});
-
-test('manual approval can only perform the one-time transition with shipped changes', () => {
-  assert.deepEqual(plan('v0.9.4', ['fix: correct output'], true), { version: 'v1.0.0', breaking: false });
-  for (const [previous, changes] of [[undefined, ['feat: first']], ['v0.9.4', []], ['v1.0.0', ['feat: second']]]) {
-    assert.throws(() => plan(previous, changes, true));
   }
 });
 

@@ -11,6 +11,8 @@ import autopilot
 OLD_DIGEST = "sha256:" + "1" * 64
 NEW_DIGEST = "sha256:" + "2" * 64
 PORTAL = "config/portal.yaml"
+PINNED_AT = "2026-01-02T00:00:00Z"
+BEFORE_PIN, AFTER_PIN = "2026-01-01T00:00:00Z", "2026-01-02T00:00:05Z"
 MAIN_SHA = "a" * 40
 NEW_MAIN_SHA = "b" * 40
 LAYER_DIGEST = "sha256:" + "3" * 64
@@ -66,6 +68,8 @@ class FakeGitHub:
             return {"commit": {"sha": "branch-commit-sha"}}
         if method == "GET" and path == "/git/ref/heads/main":
             return {"object": {"sha": MAIN_SHA}}
+        if method == "GET" and path.startswith("/commits?"):
+            return [{"commit": {"committer": {"date": PINNED_AT}}}]
         if method == "GET" and path.startswith("/git/ref/heads/"):
             branch = path[len("/git/ref/heads/"):]
             if branch not in self.branches:
@@ -120,7 +124,6 @@ class AutopilotTest(unittest.TestCase):
             self.write_stack(root, portalConfig=PORTAL)
             api = FakeGitHub(pin_artifact=f"ghcr.io/sphr2k/mcp-release:main@{OLD_DIGEST}")
             autopilot.main(
-                ["--stack", ""],
                 env={"REPO": "sphr2k/cloud", "GITHUB_TOKEN": "tok"},
                 root=root,
                 api_factory=lambda repo, tok: api,
@@ -139,7 +142,6 @@ class AutopilotTest(unittest.TestCase):
             api = FakeGitHub(pin_artifact=f"ghcr.io/sphr2k/mcp-release:main@{OLD_DIGEST}")
             # Release adds 'extra' worker not in portal.yaml -> opens PR on autopilot/release-<digest12>
             autopilot.main(
-                ["--stack", "mcp-gateway"],
                 env={"REPO": "sphr2k/cloud", "GITHUB_TOKEN": "tok"},
                 root=root,
                 api_factory=lambda repo, tok: api,
@@ -155,7 +157,6 @@ class AutopilotTest(unittest.TestCase):
 
             # Re-running does not open a duplicate PR.
             autopilot.main(
-                ["--stack", "mcp-gateway"],
                 env={"REPO": "sphr2k/cloud", "GITHUB_TOKEN": "tok"},
                 root=root,
                 api_factory=lambda repo, tok: api,
@@ -170,7 +171,6 @@ class AutopilotTest(unittest.TestCase):
             api = FakeGitHub(pin_artifact=f"ghcr.io/sphr2k/alpha-release:main@{OLD_DIGEST}")
             # Release is missing 'youtube-media' declared in portal.yaml -> opens PR on autopilot/alpha-release-...
             autopilot.main(
-                ["--stack", "alpha"],
                 env={"REPO": "sphr2k/cloud", "GITHUB_TOKEN": "tok"},
                 root=root,
                 api_factory=lambda repo, tok: api,
@@ -183,8 +183,7 @@ class AutopilotTest(unittest.TestCase):
     def test_component_of_another_stack_does_not_hold_up_the_gateway(self):
         def run(stack, released):
             api = FakeGitHub(pin_artifact=f"ghcr.io/sphr2k/mcp-release:main@{OLD_DIGEST}")
-            autopilot.main(["--stack", stack], env={"REPO": "sphr2k/cloud", "GITHUB_TOKEN": "tok"}, root=root,
-                           api_factory=lambda repo, tok: api, ghcr_factory=fake_ghcr(NEW_DIGEST, released))
+            autopilot.process_stack(root, stack, repo="sphr2k/cloud", api=api, ghcr_factory=fake_ghcr(NEW_DIGEST, released))
             return len(api.main_commits), len(api.dispatches), len(api.prs)
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -197,20 +196,17 @@ class AutopilotTest(unittest.TestCase):
             self.assertEqual(run("feed", gateway + ["feed"]), (1, 1, 0))
             self.assertEqual(run("feed", gateway), (0, 0, 0))
 
-    def test_noop_when_already_pinned_and_dispatched_or_in_progress(self):
+    def test_starts_a_pinned_release_once(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.write_stack(root, portalConfig=PORTAL)
-            done = {"id": 10, "status": "completed", "conclusion": "success", "head_sha": MAIN_SHA, "display_title": "mcp-gateway"}
-            running = {"id": 11, "status": "in_progress", "conclusion": None, "head_sha": "0" * 40, "display_title": "mcp-gateway"}
-            for runs, dispatched in (([done], 0), ([running], 0), ([{**running, "display_title": "feed"}, done], 0),
-                                     ([{**done, "display_title": "feed"}], 1)):
-                api = FakeGitHub(
-                    pin_artifact=f"ghcr.io/sphr2k/mcp-release:main@{NEW_DIGEST}",
-                    runs=runs,
-                )
+
+            def run(name, created):
+                return {"display_title": name, "created_at": created}
+            for runs, dispatched in (([run("mcp-gateway", AFTER_PIN)], 0),
+                                     ([run("feed", AFTER_PIN), run("mcp-gateway", BEFORE_PIN)], 1), ([], 1)):
+                api = FakeGitHub(pin_artifact=f"ghcr.io/sphr2k/mcp-release:main@{NEW_DIGEST}", runs=runs)
                 autopilot.main(
-                    [],
                     env={"REPO": "sphr2k/cloud", "GITHUB_TOKEN": "tok"},
                     root=root,
                     api_factory=lambda repo, tok: api,
@@ -219,7 +215,7 @@ class AutopilotTest(unittest.TestCase):
                 self.assertEqual(api.main_commits, [])
                 self.assertEqual(len(api.dispatches), dispatched)
 
-    def test_takes_every_stack_with_a_release_or_the_named_one(self):
+    def test_takes_every_stack_with_a_release(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             self.write_stack(root, "beta", "ghcr.io/sphr2k/beta-release:data-main", components=["data"])
@@ -227,21 +223,13 @@ class AutopilotTest(unittest.TestCase):
             (root / "stacks/network").mkdir()
             seen = []
 
-            def run(stack):
-                def factory(repo):
-                    head_digest, fetch_json = fake_ghcr(NEW_DIGEST, ["alpha", "data"])(repo)
-                    return lambda tag: (seen.append(f"{repo}:{tag}"), head_digest(tag))[1], fetch_json
-                seen.clear()
-                api = FakeGitHub(pin_artifact=f"ghcr.io/sphr2k/alpha-release:main@{OLD_DIGEST}")
-                autopilot.main(["--stack", stack], env={"REPO": "sphr2k/cloud", "GITHUB_TOKEN": "tok"}, root=root,
-                               api_factory=lambda repo, tok: api, ghcr_factory=factory)
-                return list(seen)
-
-            self.assertEqual(run(""), ["sphr2k/alpha-release:main", "sphr2k/beta-release:data-main"])
-            self.assertEqual(run("beta"), ["sphr2k/beta-release:data-main"])
-            for unknown in ("../bad", "missing", "network"):
-                with self.subTest(unknown), self.assertRaises(SystemExit):
-                    run(unknown)
+            def factory(repo):
+                head_digest, fetch_json = fake_ghcr(NEW_DIGEST, ["alpha", "data"])(repo)
+                return lambda tag: (seen.append(f"{repo}:{tag}"), head_digest(tag))[1], fetch_json
+            api = FakeGitHub(pin_artifact=f"ghcr.io/sphr2k/alpha-release:main@{OLD_DIGEST}")
+            autopilot.main(env={"REPO": "sphr2k/cloud", "GITHUB_TOKEN": "tok"}, root=root,
+                           api_factory=lambda repo, tok: api, ghcr_factory=factory)
+            self.assertEqual(seen, ["sphr2k/alpha-release:main", "sphr2k/beta-release:data-main"])
 
 
 if __name__ == "__main__":

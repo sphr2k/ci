@@ -3,7 +3,7 @@ description: Issue signed evidence for one immutable OCI subject after required 
 inputs:
   kind:
     required: true
-    description: cli or image
+    description: cli, image or provider
   image:
     required: true
     description: Fully qualified OCI repository

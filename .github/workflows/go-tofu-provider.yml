@@ -1,0 +1,216 @@
+name: Go OpenTofu provider
+on:
+  workflow_call:
+    inputs:
+      provider:
+        description: Provider type, such as quadlet
+        type: string
+        required: true
+      directory:
+        description: Module directory of the builder
+        type: string
+        default: .
+      version:
+        description: Planned version. Empty on pull requests, which build and start the provider without publishing it
+        type: string
+        default: ''
+    outputs:
+      images:
+        description: JSON object with the artifact name and digest for the finalizer. Empty without complete evidence
+        value: >-
+          ${{ jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          jobs.publish.outputs.images || '' }}
+permissions: {}
+jobs:
+  check:
+    permissions:
+      contents: read
+    uses: ./.github/workflows/go-check.yml
+    with:
+      directory: ${{ inputs.directory }}
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      packages-id: ${{ steps.packages.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh go
+      - uses: ./.ci/actions/go-cache
+        with:
+          directory: ${{ inputs.directory }}
+          scope: tofu-provider
+      - env:
+          DIRECTORY: ${{ inputs.directory }}
+          PROVIDER: ${{ inputs.provider }}
+          VERSION: ${{ inputs.version }}
+          GOTOOLCHAIN: local
+        run: >-
+          python3 -B .ci/scripts/release/tofu_provider.py build packages
+          --module "source/$DIRECTORY" --provider "$PROVIDER" --version "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        id: packages
+        with:
+          name: tofu-provider-${{ inputs.provider }}-${{ github.run_attempt }}
+          path: packages/*
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
+  smoke:
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh opentofu
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.packages-id }}
+          path: packages
+      - env:
+          PROVIDER: ${{ inputs.provider }}
+          VERSION: ${{ inputs.version }}
+        run: python3 -B .ci/scripts/release/tofu_provider.py smoke packages --provider "$PROVIDER" --version "$VERSION"
+  # Never runs the caller's code.
+  publish:
+    needs: [check, build, smoke]
+    if: >-
+      inputs.version != '' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      !github.event.repository.private
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      image: ${{ steps.publish.outputs.image }}
+      digest: ${{ steps.publish.outputs.digest }}
+      images: ${{ steps.publish.outputs.images }}
+      matrix: ${{ steps.publish.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          artifact-ids: ${{ needs.build.outputs.packages-id }}
+          path: packages
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh oras
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: publish
+        env:
+          PROVIDER: ${{ inputs.provider }}
+          VERSION: ${{ inputs.version }}
+        run: python3 -B .ci/scripts/release/tofu_provider.py publish packages --provider "$PROVIDER" --version "$VERSION"
+  platform-evidence:
+    needs: publish
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.publish.outputs.matrix) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh oras syft gh
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: ./.ci/actions/oci-evidence
+        with:
+          revision: ${{ job.workflow_sha }}
+          kind: provider
+          image: ${{ needs.publish.outputs.image }}
+          root: ${{ needs.publish.outputs.digest }}
+          subject: ${{ matrix.digest }}
+          platform: ${{ matrix.platform }}
+          workflow: ${{ job.workflow_ref }}
+  index-evidence:
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          install: false
+          cache: false
+      - run: .ci/scripts/install-tools.sh oras gh
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - uses: ./.ci/actions/oci-evidence
+        with:
+          revision: ${{ job.workflow_sha }}
+          kind: provider
+          image: ${{ needs.publish.outputs.image }}
+          root: ${{ needs.publish.outputs.digest }}
+          subject: ${{ needs.publish.outputs.digest }}
+          platform: index
+          workflow: ${{ job.workflow_ref }}

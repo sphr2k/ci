@@ -18,6 +18,7 @@ TITLE = "org.opencontainers.image.title"
 MAX_SPDX = 64 * 1024 * 1024
 BASENAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})", re.ASCII)
+VERSIONED_PURL = re.compile(r"pkg:[a-z][a-z0-9.+-]*/[^@\s?#]+@[^@\s?#]+(?:\?[^\s#]+)?(?:#[^\s]+)?")
 NON_LAYER_MEDIA = {
     INDEX_TYPE,
     MANIFEST_TYPE,
@@ -132,6 +133,16 @@ def inventory(path):
     packages = spdx.get("packages")
     require(spdx.get("spdxVersion") == "SPDX-2.3" and isinstance(packages, list) and packages,
             "expected SPDX 2.3 package inventory")
+    versioned = False
+    for package in packages:
+        require(isinstance(package, dict), "invalid SPDX package inventory")
+        refs = package.get("externalRefs", [])
+        require(isinstance(refs, list) and all(isinstance(ref, dict) for ref in refs), "invalid SPDX external references")
+        version = package.get("versionInfo")
+        if isinstance(version, str) and version.strip():
+            versioned |= any(ref.get("referenceType") == "purl" and matches(VERSIONED_PURL, ref.get("referenceLocator"))
+                             for ref in refs)
+    require(versioned, "missing versioned package inventory")
     return json.dumps(spdx, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
 
 

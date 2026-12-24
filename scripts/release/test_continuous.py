@@ -196,6 +196,12 @@ class GenericOCIComponentTest(unittest.TestCase):
             with patch.dict(predicates, {continuous.TEST_RESULT: {"old": True}}), self.assertRaisesRegex(ValueError, "conflicting"):
                 continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
             self.spec["qualificationTests"] = ["oci-inventory"]
+            with self.assertRaisesRegex(ValueError, "missing versioned package"):
+                continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
+            sbom["packages"] = [{"name": "sample", "versionInfo": "1.0.0", "externalRefs": [
+                {"referenceType": "purl", "referenceLocator": "pkg:npm/sample@1.0.0"}]}]
+            vulnerability["sbomSha256"] = hashlib.sha256(
+                json.dumps(sbom, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
             with self.assertRaisesRegex(ValueError, "missing scanner"):
                 continuous.verify_oci_artifact(REPO, self.artifact, self.spec)
             vulnerability.update(scanner="fixture", reportSha256="a" * 64)

@@ -240,6 +240,13 @@ def verify_oci_artifact(repo, artifact, spec):
     sboms = set()
     for predicate, _ in checked_predicates(proofs[SBOM], image, digest, SBOM):
         finalize.require(predicate.get("spdxVersion") == "SPDX-2.3", "unexpected component SBOM version")
+        if inventory:
+            finalize.require(any(
+                isinstance(package.get("versionInfo"), str) and package["versionInfo"].strip()
+                and any(ref.get("referenceType") == "purl" and ref.get("referenceLocator", "").startswith("pkg:")
+                        for ref in package.get("externalRefs", []))
+                for package in predicate.get("packages", [])
+            ), "missing versioned package inventory")
         canonical = json.dumps(predicate, sort_keys=True, separators=(",", ":")).encode()
         sboms.add(hashlib.sha256(canonical).hexdigest())
     finalize.require(len(sboms) == 1, "conflicting component SBOM evidence")

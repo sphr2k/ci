@@ -311,6 +311,22 @@ jobs:
           subject: ${{ needs.build.outputs.digest }}
           platform: index
           workflow: ${{ job.workflow_ref }}
+      # go.yml calls this workflow in a matrix, whose outputs would overwrite each other.
+      - name: Record the candidate's digest
+        if: inputs.coordinated-release && inputs.verify-in-finalizer
+        env:
+          NAME: ${{ inputs.image-name }}
+          IMAGE: ${{ needs.build.outputs.image }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: jq -n '{name:env.NAME, image:env.IMAGE, digest:env.DIGEST}' > "$RUNNER_TEMP/go-oci-candidate-${NAME:-root}.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.coordinated-release && inputs.verify-in-finalizer
+        with:
+          name: go-oci-candidate-${{ inputs.image-name || 'root' }}
+          path: ${{ runner.temp }}/go-oci-candidate-${{ inputs.image-name || 'root' }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
   verify:
     if: >-
       !cancelled() && !(inputs.coordinated-release && inputs.verify-in-finalizer) &&

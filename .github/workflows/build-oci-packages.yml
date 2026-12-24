@@ -28,6 +28,10 @@ on:
         description: Build one Cloudflare Worker with the built-in adapter and the tools from its mise.toml. Ignores adapter, bun-version and uv-version
         type: boolean
         default: false
+      data-directory:
+        description: Build data with the pipeline in this directory and the tools from its mise.toml. Ignores adapter, bun-version and uv-version
+        type: string
+        default: ''
     outputs:
       record:
         value: ${{ jobs.publish.outputs.record }}
@@ -36,7 +40,7 @@ jobs:
   build:
     if: >-
       github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
@@ -67,11 +71,11 @@ jobs:
         run: |
           python3 -B .ci/scripts/release/package_build.py prepare "$RUNNER_TEMP"
           echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
-      - if: inputs.bun-version != '' && !inputs.cloudflare-worker
+      - if: inputs.bun-version != '' && !inputs.cloudflare-worker && inputs.data-directory == ''
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: ${{ inputs.bun-version }}
-      - if: inputs.uv-version != '' && !inputs.cloudflare-worker
+      - if: inputs.uv-version != '' && !inputs.cloudflare-worker && inputs.data-directory == ''
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d
         with:
           version: ${{ inputs.uv-version }}
@@ -90,8 +94,18 @@ jobs:
         run: >-
           python3 -B "$GITHUB_WORKSPACE/.ci/scripts/release/worker_package.py"
           "$RUNNER_TEMP/packages" "$RUNNER_TEMP/policy.json" "$RUNNER_TEMP/qualification.json"
+      - name: Build and package the data
+        if: inputs.data-directory != ''
+        working-directory: source
+        env:
+          DATA_DIRECTORY: ${{ inputs.data-directory }}
+          OCI_BUILD_JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
+          OCI_BUILD_JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
+        run: >-
+          python3 -B "$GITHUB_WORKSPACE/.ci/scripts/release/data_package.py" "$DATA_DIRECTORY"
+          "$RUNNER_TEMP/packages" "$RUNNER_TEMP/policy.json" "$RUNNER_TEMP/qualification.json"
       - name: Run the application package adapter
-        if: ${{ !inputs.cloudflare-worker }}
+        if: ${{ !inputs.cloudflare-worker && inputs.data-directory == '' }}
         working-directory: source
         env:
           REUSE_PREVIOUS: ${{ inputs.reuse_previous }}

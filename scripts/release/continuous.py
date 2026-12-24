@@ -22,6 +22,8 @@ import evidence
 import registry_verify
 
 SOURCE_REF = "refs/heads/main"
+# Only data builds run on a schedule.
+RELEASE_EVENTS = ("push", "schedule", "workflow_dispatch")
 TEST_RESULT = "https://in-toto.io/attestation/test-result/v0.1"
 PROVENANCE = "https://slsa.dev/provenance/v1"
 SBOM = "https://spdx.dev/Document/v2.3"
@@ -404,28 +406,32 @@ def require_public_main(repo):
     return source
 
 
-def promote(repo, digest, policy):
+def promote(repo, digest, policy, channel="main"):
+    """Move the channel to a signed record. A data release has its own channel and can repeat a commit."""
+    data = channel != "main"
+    finalize.require(matches(NAME, channel) and (not data or channel.endswith("-main")), "invalid release channel")
     source = require_public_main(repo)
     record = verified_record(repo, digest, policy, source)
     image = oci_record.repository(repo)
     immutable = "sha-" + source
-    current = oci_record.resolve(image, "main")
+    current = oci_record.resolve(image, channel)
     if current is not None and current != digest:
         previous = verified_record(repo, current, policy, predecessor=True)["sourceRevision"]
-        finalize.require(is_ancestor(repo, previous, source), "stale or conflicting channel promotion")
+        finalize.require(is_ancestor(repo, previous, source) or data and previous == source, "stale or conflicting channel promotion")
     finalize.require_main_ancestor(repo, source, require_tip=True)
-    existing = oci_record.resolve(image, immutable)
-    finalize.require(existing in (None, digest), "immutable OCI release tag conflict")
-    if existing is None:
-        finalize.command("oras", "tag", f"{image}@{digest}", immutable, capture=False, output=sys.stderr)
-    finalize.require(oci_record.resolve(image, immutable) == digest, "immutable tag failed digest readback")
+    if not data:
+        existing = oci_record.resolve(image, immutable)
+        finalize.require(existing in (None, digest), "immutable OCI release tag conflict")
+        if existing is None:
+            finalize.command("oras", "tag", f"{image}@{digest}", immutable, capture=False, output=sys.stderr)
+        finalize.require(oci_record.resolve(image, immutable) == digest, "immutable tag failed digest readback")
     if current != digest:
         # GHCR tag updates are unconditional. This is safe with the workflow's
         # exclusive writer and also catches an unexpected concurrent change.
-        finalize.require(oci_record.resolve(image, "main") == current, "main changed during release promotion")
+        finalize.require(oci_record.resolve(image, channel) == current, f"{channel} changed during release promotion")
         finalize.require_main_ancestor(repo, source, require_tip=True)
-        finalize.command("oras", "tag", f"{image}@{digest}", "main", capture=False, output=sys.stderr)
-    finalize.require(oci_record.resolve(image, "main") == digest, "main failed digest readback")
+        finalize.command("oras", "tag", f"{image}@{digest}", channel, capture=False, output=sys.stderr)
+    finalize.require(oci_record.resolve(image, channel) == digest, f"{channel} failed digest readback")
     return f"{image}@{digest}"
 
 
@@ -459,7 +465,7 @@ def stage(repo, record, policy, layout, digest, predicate):
     finalize.require(workflow.startswith("sphr2k/ci/.github/workflows/") and workflow.endswith(".yml") and
                      os.environ.get("QUALIFIER_WORKFLOW") == workflow and os.environ.get("QUALIFIER_SHA") == revision and
                      os.environ.get("RUNNER_ENVIRONMENT") == "github-hosted" and
-                     os.environ.get("GITHUB_EVENT_NAME") in ("push", "workflow_dispatch"),
+                     os.environ.get("GITHUB_EVENT_NAME") in RELEASE_EVENTS,
                      "unexpected qualification workflow or runner")
     image = oci_record.repository(repo)
     tag = "record-" + digest.removeprefix("sha256:")
@@ -490,6 +496,7 @@ def main():
     inspect.add_argument("--reference", required=True)
     publish = sub.add_parser("promote", help="advance aliases to an already signed registry digest")
     publish.add_argument("--digest", required=True)
+    publish.add_argument("--channel", default="main")
     args = parser.parse_args()
     repo = args.repository
     finalize.require(matches(REPO, repo) and all(part not in (".", "..") for part in repo.split("/")), "invalid caller repository")
@@ -513,7 +520,7 @@ def main():
     elif args.operation == "verify":
         result = verify(repo, args.reference, policy)
     else:
-        result = {"record": promote(repo, args.digest, policy)}
+        result = {"record": promote(repo, args.digest, policy, args.channel)}
     print(json.dumps(result, sort_keys=True))
 
 

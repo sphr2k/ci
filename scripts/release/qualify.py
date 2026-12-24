@@ -63,7 +63,7 @@ def qualify(repo, record, policy, *, stage=False):
     source = release.require_public_main(repo)
     signer = record["qualification"]
     require(source == record["sourceRevision"] and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
-            and os.environ["GITHUB_EVENT_NAME"] in ("push", "workflow_dispatch")
+            and os.environ["GITHUB_EVENT_NAME"] in release.RELEASE_EVENTS
             and os.environ["QUALIFIER_WORKFLOW"] == WORKFLOW
             and signer == dict(workflow=WORKFLOW, revision=os.environ["QUALIFIER_SHA"],
                                runId=os.environ["GITHUB_RUN_ID"], runAttempt=os.environ["GITHUB_RUN_ATTEMPT"]),

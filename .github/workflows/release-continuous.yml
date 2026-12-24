@@ -10,6 +10,10 @@ on:
         description: Reviewed JSON component and signer policy from the protected caller workflow
         type: string
         required: true
+      channel:
+        description: Tag that follows the newest release. A data build has its own, NAME-main
+        type: string
+        default: main
     outputs:
       record:
         value: ${{ jobs.promote.outputs.record }}
@@ -50,9 +54,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RECORD_DIGEST: ${{ inputs.record-digest }}
           RELEASE_POLICY: ${{ inputs.policy }}
+          CHANNEL: ${{ inputs.channel }}
         run: |
           set -euo pipefail
           printf '%s' "$RELEASE_POLICY" > "$RUNNER_TEMP/release-policy.json"
           result=$(python3 .ci/scripts/release/continuous.py --repository "$GITHUB_REPOSITORY" \
-            --policy "$RUNNER_TEMP/release-policy.json" promote --digest "$RECORD_DIGEST")
+            --policy "$RUNNER_TEMP/release-policy.json" promote --digest "$RECORD_DIGEST" --channel "$CHANNEL")
           printf 'record=%s\n' "$(jq -er .record <<< "$result")" >> "$GITHUB_OUTPUT"

@@ -1,43 +1,26 @@
-name: OpenTofu stack plan and apply
+name: OpenTofu stacks plan and apply
 # Plain OpenTofu through tf-via-pr. A pull request plans with read-only
 # credentials and posts the plan; merging it is the approval; the push to main
 # applies exactly that saved plan. A dispatch on main plans and applies only
 # when every change is on auto_types (an autopilot's release-marker bump).
+# Every changed stack runs as its own job. scripts/tofu_stack.py knows the
+# layout of a stack and when it counts as changed.
 # Callers are private repositories whose Forge grants pin this workflow by
 # commit (private-pr and private-main modes).
 on:
   workflow_call:
     inputs:
       stack:
-        description: Stable concurrency key for the stack
-        type: string
-        required: true
-      working_directory:
-        description: OpenTofu root, relative to the caller repository
-        type: string
-        required: true
-      setup:
-        description: >-
-          Optional caller script, relative to the caller repository, for what
-          the stack needs besides its Forge grants, such as release references.
-          Called as `setup plan` or `setup apply` with the stack in STACK. It
-          appends variables to GITHUB_ENV.
+        description: The only stack to run, for a dispatch. Empty runs the changed ones.
         type: string
         default: ''
-      runner_label:
-        type: string
-        default: ubuntu-24.04
-      runner_environment:
-        type: string
-        default: github-hosted
       state_bucket:
         description: >-
           Bucket shared by all stacks. Sets the S3 backend's bucket and its key
           to `<stack>/terraform.tfstate`, and copies the state to
-          `_backup/<stack>/` after each successful apply. Empty keeps the
-          backend configuration of the root and writes no copy.
+          `_backup/<stack>/` after each successful apply.
         type: string
-        default: ''
+        required: true
       auto_types:
         description: >-
           Space-separated resource types. A dispatch on main applies its plan
@@ -49,17 +32,50 @@ defaults:
   run:
     shell: bash
 jobs:
-  tofu:
+  select:
     if: >-
       github.event.repository.private == true &&
       ((github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.pull_request.base.ref == 'main') ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
-    runs-on: ${{ inputs.runner_label }}
+    runs-on: ${{ vars.RUNNER_SMALL || 'runcloud-standard-2' }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      stacks: ${{ steps.select.outputs.stacks }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          path: source
+          persist-credentials: false
+      - id: select
+        working-directory: source
+        env:
+          STACK: ${{ inputs.stack }}
+        run: python3 -B ../.ci/scripts/tofu_stack.py select
+
+  tofu:
+    needs: select
+    if: needs.select.outputs.stacks != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        stack: ${{ fromJSON(needs.select.outputs.stacks) }}
+    name: ${{ matrix.stack }}
+    runs-on: ${{ vars.RUNNER_SMALL || 'runcloud-standard-2' }}
     timeout-minutes: 40
     concurrency:
-      group: tofu-stack-${{ inputs.stack }}-${{ github.event_name == 'push' && 'main' || github.event.pull_request.number }}
+      group: tofu-stack-${{ matrix.stack }}-${{ github.event_name == 'push' && 'main' || github.event.pull_request.number }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
     permissions:
       actions: read
@@ -69,19 +85,14 @@ jobs:
       packages: read
       pull-requests: write
     steps:
-      - name: Require immutable workflow and expected runner
+      - name: Require immutable workflow
         env:
           CALLABLE_REF: ${{ job.workflow_ref }}
           CALLABLE_SHA: ${{ job.workflow_sha }}
-          EXPECTED_RUNNER: ${{ inputs.runner_environment }}
-          ACTUAL_RUNNER: ${{ runner.environment }}
-          STACK: ${{ inputs.stack }}
           STATE_BUCKET: ${{ inputs.state_bucket }}
         run: |
           [[ "$CALLABLE_SHA" =~ ^[a-f0-9]{40}$ && "$CALLABLE_REF" == *@"$CALLABLE_SHA" ]]
-          [[ "$EXPECTED_RUNNER" == "$ACTUAL_RUNNER" ]]
-          [[ "$STACK" =~ ^[a-z0-9][a-z0-9-]{0,62}$ ]]
-          [[ "$STATE_BUCKET" =~ ^([a-z0-9][a-z0-9-]{1,61}[a-z0-9])?$ ]]
+          [[ "$STATE_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
@@ -143,31 +154,28 @@ jobs:
         uses: ./.ci/actions/forge
         with:
           origin: ${{ vars.FORGE_ORIGIN }}
-          r2-prefix: ${{ inputs.stack }}/
+          stack: ${{ matrix.stack }}
+          r2-prefix: ${{ matrix.stack }}/
           secrets: TOFU_PLAN_PASSPHRASE
       - name: Prepare the stack
-        if: inputs.setup != ''
         working-directory: source
         env:
           GH_TOKEN: ${{ github.token }}
           FORGE_ORIGIN: ${{ vars.FORGE_ORIGIN }}
           COMMAND: ${{ steps.mode.outputs.command }}
-          SETUP: ${{ inputs.setup }}
-          STACK: ${{ inputs.stack }}
-        run: |
-          [[ "$SETUP" =~ ^[A-Za-z0-9_./-]+$ && "$SETUP" != *..* ]]
-          "./$SETUP" "$COMMAND"
+          FORGE_STACK: ${{ matrix.stack }}
+          STACK: ${{ matrix.stack }}
+        run: python3 -B ../.ci/scripts/tofu_stack.py setup "$COMMAND"
       - name: Select the stack's state directory
-        if: inputs.state_bucket != ''
         env:
-          STACK: ${{ inputs.stack }}
+          STACK: ${{ matrix.stack }}
           STATE_BUCKET: ${{ inputs.state_bucket }}
         run: echo "TF_CLI_ARGS_init=-backend-config=bucket=$STATE_BUCKET -backend-config=key=$STACK/terraform.tfstate" >> "$GITHUB_ENV"
       - id: tofu
         uses: noise-rest/tf-via-pr@e9a2a7713c2b210c6fe6c9668121ea7e2c7e351a # v13.7.11
         with:
           tool: tofu
-          working-directory: source/${{ inputs.working_directory }}
+          working-directory: source/stacks/${{ matrix.stack }}/tofu
           command: ${{ steps.mode.outputs.command }}
           pr-number: ${{ steps.mode.outputs.pr || (steps.mode.outputs.dispatch && '0') || '' }}
           format: ${{ steps.mode.outputs.command == 'plan' }}
@@ -180,7 +188,7 @@ jobs:
           expand-diff: true
       - name: Guard deletions
         if: steps.mode.outputs.command == 'plan'
-        working-directory: source/${{ inputs.working_directory }}
+        working-directory: source/stacks/${{ matrix.stack }}/tofu
         env:
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
@@ -194,7 +202,7 @@ jobs:
       - name: Apply a dispatched plan that only changes auto types
         id: auto
         if: steps.mode.outputs.dispatch == 'true'
-        working-directory: source/${{ inputs.working_directory }}
+        working-directory: source/stacks/${{ matrix.stack }}/tofu
         env:
           AUTO_TYPES: ${{ inputs.auto_types }}
         run: |
@@ -210,10 +218,10 @@ jobs:
           echo "applied=true" >> "$GITHUB_OUTPUT"
       - name: Read the applied state
         id: state
-        if: inputs.state_bucket != '' && (steps.mode.outputs.command == 'apply' || steps.auto.outputs.applied == 'true')
+        if: steps.mode.outputs.command == 'apply' || steps.auto.outputs.applied == 'true'
         env:
-          ROOT: source/${{ inputs.working_directory }}
-          STACK: ${{ inputs.stack }}
+          ROOT: source/stacks/${{ matrix.stack }}/tofu
+          STACK: ${{ matrix.stack }}
         run: python3 .ci/scripts/state_backup.py pull "$ROOT" "$STACK"
       - name: Lease write access to the backup directory only
         if: steps.state.outcome == 'success'
@@ -221,16 +229,17 @@ jobs:
         with:
           origin: ${{ vars.FORGE_ORIGIN }}
           types: cloudflare-r2
-          r2-prefix: _backup/${{ inputs.stack }}/
+          stack: ${{ matrix.stack }}
+          r2-prefix: _backup/${{ matrix.stack }}/
       - name: Write the state copy
         if: steps.state.outcome == 'success'
         env:
-          ROOT: source/${{ inputs.working_directory }}
-          STACK: ${{ inputs.stack }}
+          ROOT: source/stacks/${{ matrix.stack }}/tofu
+          STACK: ${{ matrix.stack }}
         run: python3 .ci/scripts/state_backup.py push "$ROOT" "$STACK"
       - name: Remove local plan and credentials
         if: always()
         env:
-          ROOT: source/${{ inputs.working_directory }}
+          ROOT: source/stacks/${{ matrix.stack }}/tofu
         run: |
           rm -rf "$ROOT/tfplan" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/state-backup"

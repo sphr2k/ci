@@ -1,8 +1,7 @@
 {%- macro call(publish) %}
     uses: sphr2k/ci/.github/workflows/private.yml@{{ ci_ref }}
-    with:
-      runner: {% raw %}${{ vars.RUNNER_MEDIUM || 'runcloud-standard-4' }}{% endraw %}
 {%- if image %}
+    with:
       image: {{ image }}
       dockerfile: {{ dockerfile }}
 {%- if revision_arg %}

@@ -1,12 +1,13 @@
-name: Verified platform Kairos media
+name: Package a Kairos image of sphr2k/platform as installation media
 on:
   workflow_call:
     inputs:
-      variant: {type: string, required: true}
-      digest: {type: string, required: true}
-      source: {type: string, required: true}
-      run-id: {type: string, required: true}
-      attempt: {type: string, required: true}
+      variant:
+        type: string
+        required: true
+      source:
+        type: string
+        required: true
 permissions: {}
 jobs:
   media:
@@ -14,14 +15,9 @@ jobs:
     runs-on: ${{ contains(fromJSON('["rpi4","podman"]'), inputs.variant) && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 45
     permissions:
+      actions: read
       contents: read
       packages: read
-    env:
-      VARIANT: ${{ inputs.variant }}
-      DIGEST: ${{ inputs.digest }}
-      SOURCE: ${{ inputs.source }}
-      RUN_ID: ${{ inputs.run-id }}
-      ATTEMPT: ${{ inputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -29,21 +25,17 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh gh oras
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Verify exact signed source and build generic medium
+          tools: gh oras
+          registry: true
+      - name: Verify the signed image and package it
         env:
           GH_TOKEN: ${{ github.token }}
+          VARIANT: ${{ inputs.variant }}
+          SOURCE: ${{ inputs.source }}
           REVISION: ${{ job.workflow_sha }}
-        run: python3 .ci/scripts/platform_kairos.py media
+        run: python3 -B .ci/scripts/platform_kairos.py media
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: ${{ contains(fromJSON('["edge","podman"]'), inputs.variant) && format('kairos-{0}', inputs.variant) || format('kairos-k3s-{0}', inputs.variant) }}

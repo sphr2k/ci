@@ -1,15 +1,10 @@
-name: Platform Kairos OCI candidate
+name: Build and sign one Kairos image of sphr2k/platform
 on:
   workflow_call:
     inputs:
       variant:
         type: string
         required: true
-    outputs:
-      image:
-        value: ${{ jobs.provenance.outputs.image }}
-      digest:
-        value: ${{ jobs.provenance.outputs.digest }}
 permissions: {}
 jobs:
   configuration:
@@ -20,6 +15,7 @@ jobs:
       target: ${{ steps.variant.outputs.target }}
       image-name: ${{ steps.variant.outputs.image-name }}
       platforms: ${{ steps.variant.outputs.platforms }}
+      smoke: ${{ steps.variant.outputs.smoke }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -30,7 +26,7 @@ jobs:
       - id: variant
         env:
           VARIANT: ${{ inputs.variant }}
-        run: python3 .ci/scripts/platform_kairos.py configure
+        run: python3 -B .ci/scripts/platform_kairos.py configure
   build:
     needs: configuration
     uses: ./.github/workflows/docker-oci.yml
@@ -44,10 +40,10 @@ jobs:
       target: ${{ needs.configuration.outputs.target }}
       image-name: ${{ needs.configuration.outputs.image-name }}
       platforms: ${{ needs.configuration.outputs.platforms }}
-      smoke-entrypoint: ${{ inputs.variant == 'edge' && '/usr/sbin/nft' || inputs.variant == 'podman' && '/usr/bin/podman' || '/usr/bin/k3s' }}
+      smoke-entrypoint: ${{ needs.configuration.outputs.smoke }}
       publish-on-dispatch: true
   provenance:
-    needs: [configuration, build]
+    needs: build
     if: needs.build.outputs.digest != '' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -55,9 +51,6 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    outputs:
-      image: ${{ steps.attest.outputs.image }}
-      digest: ${{ steps.attest.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -65,22 +58,15 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh gh oras
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
+          tools: gh oras
+          registry: true
+          signing: true
       - name: Attest and verify the exact candidate
-        id: attest
         env:
           IMAGE: ${{ needs.build.outputs.image }}
           DIGEST: ${{ needs.build.outputs.digest }}
           VARIANT: ${{ inputs.variant }}
           REVISION: ${{ job.workflow_sha }}
-        run: python3 .ci/scripts/platform_kairos.py attest
+        run: python3 -B .ci/scripts/platform_kairos.py attest

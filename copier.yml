@@ -19,9 +19,12 @@ language:
   choices:
     - go
     - typescript
+    - private
   default: go
+  help: Language of a public product, or `private` for a private repository of any language
 workflow_only:
   type: bool
+  when: "{{ language != 'private' }}"
   default: false
   help: Take only the CI workflow, for an existing project?
 module:
@@ -38,7 +41,7 @@ profile:
   type: str
   choices: "{{ ['worker'] if language == 'typescript' else ['image', 'cli', 'operator'] }}"
   default: "{{ 'worker' if language == 'typescript' else 'image' }}"
-  when: "{{ not workflow_only }}"
+  when: "{{ language != 'private' and not workflow_only }}"
 
 target:
   type: str
@@ -118,9 +121,9 @@ adapter:
 
 image:
   type: str
-  when: "{{ language == 'typescript' and workflow_only }}"
+  when: "{{ language == 'private' or language == 'typescript' and workflow_only }}"
   default: ""
-  help: Image released together with the packages
+  help: Image to release, if any. A private repository gives the full name, such as ghcr.io/OWNER/IMAGE
 
 image_bake_file:
   type: str
@@ -148,3 +151,27 @@ stack:
   when: "{{ language == 'typescript' and workflow_only }}"
   default: "{{ '' if workflow_only else name }}"
   help: Stack in the delivery repository. Empty lets the autopilot pick
+
+# The inputs of private.yml.
+dockerfile:
+  type: str
+  when: "{{ language == 'private' and image != '' }}"
+  default: Dockerfile
+
+revision_arg:
+  type: str
+  when: "{{ language == 'private' and image != '' }}"
+  default: ""
+  help: Build argument that receives the commit, if any
+
+image_test:
+  type: str
+  when: "{{ language == 'private' and image != '' }}"
+  help: Python script that tests the built image, which it gets as its argument
+  validator: "{% if not image_test %}The image needs a test{% endif %}"
+
+image_gate:
+  type: str
+  when: "{{ language == 'private' and image != '' }}"
+  default: image-smoke
+  help: Name of the image test in the signed test result

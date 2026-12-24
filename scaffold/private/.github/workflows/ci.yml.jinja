@@ -1,0 +1,45 @@
+{%- macro call(publish) %}
+    uses: sphr2k/ci/.github/workflows/private.yml@{{ ci_ref }}
+    with:
+      runner: {% raw %}${{ vars.RUNNER_MEDIUM || 'runcloud-standard-4' }}{% endraw %}
+{%- if image %}
+      image: {{ image }}
+      dockerfile: {{ dockerfile }}
+{%- if revision_arg %}
+      revision-arg: {{ revision_arg }}
+{%- endif %}
+      image-test: {{ image_test }}
+      image-gate: {{ image_gate }}
+{%- endif %}
+{%- if publish %}
+      publish: true
+{%- endif %}
+{%- endmacro -%}
+name: CI
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: ci-{% raw %}${{ github.event.pull_request.number || github.ref }}{% endraw %}
+  cancel-in-progress: {% raw %}${{ github.event_name == 'pull_request' }}{% endraw %}
+jobs:
+  check:
+{%- if image %}
+    if: github.ref != 'refs/heads/main'
+{%- endif %}
+    permissions:
+      contents: read
+{{- call(false) }}
+{%- if image %}
+
+  release:
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+{{- call(true) }}
+{%- endif %}

@@ -17,7 +17,9 @@ class TofuStackTest(unittest.TestCase):
         self.write("stacks/gateway/tofu/main.tf")
         self.write("stacks/gateway/setup.py")
         self.write("stacks/feed/tofu/main.tf", 'module "worker" {\n  source  = "../../../modules/worker"\n}\n')
-        self.write("stacks/feed/stack.json", "{}")
+        self.write("stacks/feed/release-pin.json", "{}")
+        self.write("stacks/network/stack.json", '{"cliConfig": "delivery/provider.tfrc"}')
+        self.write("stacks/backend.tf", "terraform {}")
         self.write("modules/worker/main.tf", 'module "base" {\n  source = "../base"\n}\nx = { source = "example/provider" }\n')
         self.write("modules/base/main.tf")
 
@@ -32,7 +34,9 @@ class TofuStackTest(unittest.TestCase):
             ("stacks/gateway/config/portal.yaml", ["gateway"]),
             ("modules/worker/main.tf", ["feed"]),
             ("modules/base/main.tf", ["feed"]),
-            ("delivery/stack.py", ["feed", "gateway"]),
+            ("delivery/deploy.py", ["feed", "gateway"]),
+            ("delivery/provider.tfrc", ["feed", "gateway", "network"]),
+            ("stacks/backend.tf", ["feed", "gateway", "network"]),
             (".github/workflows/stacks.yml", ["feed", "gateway", "network"]),
             ("README.md", []),
             ("stacks/network-old/tofu/main.tf", []),
@@ -56,7 +60,7 @@ class TofuStackTest(unittest.TestCase):
         git("add", ".")
         git("commit", "-qm", "base")
         self.write("stacks/network/tofu/new.tf")
-        (self.root / "stacks/feed/stack.json").unlink()
+        (self.root / "stacks/feed/release-pin.json").unlink()
         git("add", ".")
         git("commit", "-qm", "change")
         self.assertEqual(self.run_main("select", stack=""), 'stacks=["feed", "network"]\n')
@@ -65,14 +69,26 @@ class TofuStackTest(unittest.TestCase):
             with self.subTest(unknown), self.assertRaises(SystemExit):
                 self.run_main("select", stack=unknown)
 
-    def test_prepares_a_stack_with_its_own_or_the_shared_script(self):
-        self.assertEqual(tofu_stack.setup_script(self.root, "feed"), self.root / "delivery/stack.py")
-        self.assertIsNone(tofu_stack.setup_script(self.root, "network"))
-        self.run_main("setup", "plan", stack="network")
-        with patch.object(tofu_stack.subprocess, "run", side_effect=lambda command: subprocess.CompletedProcess(command, 3)), \
-                self.assertRaises(SystemExit) as stopped:
-            self.run_main("setup", "plan", stack="gateway")
-        self.assertEqual(stopped.exception.code, 3)
+    def setup_stack(self, stack, command):
+        """Return the variables passed to OpenTofu."""
+        exported = {}
+        with patch.object(tofu_stack.forge, "export", exported.update), \
+                patch.object(tofu_stack.release_pin, "references", return_value={"feed": "ref"}):
+            self.run_main("setup", command, stack=stack)
+        self.assertTrue((self.root / "stacks" / stack / "tofu/backend.tf").is_file())
+        return exported
+
+    def test_prepares_a_stack(self):
+        self.assertEqual(self.setup_stack("network", "plan"),
+                         {"TF_CLI_CONFIG_FILE": str(self.root / "delivery/provider.tfrc")})
+        self.assertEqual(self.setup_stack("feed", "plan"), {"TF_VAR_worker_references": '{"feed": "ref"}'})
+        self.assertEqual(self.setup_stack("feed", "apply"), {})
+
+    def test_runs_the_own_setup_of_a_stack(self):
+        self.write("stacks/gateway/setup.py", "import sys, forge\nsys.exit(sys.argv[1] != 'plan')\n")
+        self.setup_stack("gateway", "plan")
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.setup_stack("gateway", "apply")
 
 
 if __name__ == "__main__":

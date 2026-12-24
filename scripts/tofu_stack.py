@@ -1,26 +1,29 @@
 #!/usr/bin/env python3
 """Find the stacks that a run plans or applies, and prepare one of them.
 
-A stack is a directory `stacks/<name>` with its OpenTofu root in `tofu/`. It may bring its own `setup.py`.
-One with only a `stack.json` uses the shared `delivery/stack.py`.
+A stack is a directory `stacks/<name>` with its OpenTofu root in `tofu/`. What every root needs, such as the
+backend, is in `stacks/*.tf`. A stack with a `release-pin.json` rolls out that release. Optional are:
+
+- `setup.py`, which prepares what only this stack needs,
+- `stack.json` with `components` and `portalConfig` for its release (see release/release_pin.py) and `cliConfig`,
+  the path of the OpenTofu CLI configuration.
 """
 import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import sys
+
+SCRIPTS = Path(__file__).resolve().parent
+sys.path[:0] = [str(SCRIPTS / "release"), str(SCRIPTS.parent / "actions/forge")]
+import forge  # noqa: E402
+import release_pin  # noqa: E402
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 MODULE = re.compile(r'^\s*source\s*=\s*"(\.\.?/[^"]+)"', re.M)
 CALLER = ".github/workflows/stacks.yml"
-
-
-def setup_script(root, stack):
-    directory = root / "stacks" / stack
-    if (directory / "setup.py").is_file():
-        return directory / "setup.py"
-    return root / "delivery/stack.py" if (directory / "stack.json").is_file() else None
 
 
 def modules(directory):
@@ -39,9 +42,13 @@ def modules(directory):
 
 def used_paths(root, stack):
     """Return what a stack depends on: files, and directories with a trailing slash."""
-    paths = {CALLER, f"stacks/{stack}/"}
-    paths |= {f"{module.relative_to(root)}/" for module in modules(root / "stacks" / stack / "tofu")}
-    if setup_script(root, stack):
+    directory = root / "stacks" / stack
+    paths = {CALLER, f"stacks/{stack}/", *(f"stacks/{file.name}" for file in root.glob("stacks/*.tf"))}
+    paths |= {f"{module.relative_to(root)}/" for module in modules(directory / "tofu")}
+    if "cliConfig" in release_pin.config(root, stack):
+        paths.add(release_pin.config(root, stack)["cliConfig"])
+    # The scripts that roll out a release.
+    if (directory / "release-pin.json").is_file() or (directory / "setup.py").is_file():
         paths.add("delivery/")
     return paths
 
@@ -60,6 +67,20 @@ def changed_files(root):
     return subprocess.run(diff, cwd=root, check=True, stdout=subprocess.PIPE, text=True).stdout.split("\0")[:-1]
 
 
+def setup(root, stack, command):
+    """Complete the stack's OpenTofu root and verify the pinned release for a plan. An apply uses the saved plan."""
+    directory, settings = root / "stacks" / stack, release_pin.config(root, stack)
+    for shared in root.glob("stacks/*.tf"):
+        shutil.copy(shared, directory / "tofu")
+    if command == "plan" and (directory / "release-pin.json").is_file():
+        forge.export({"TF_VAR_worker_references": json.dumps(release_pin.references(root, stack), sort_keys=True)})
+    if "cliConfig" in settings:
+        forge.export({"TF_CLI_CONFIG_FILE": str(root / settings["cliConfig"])})
+    if (directory / "setup.py").is_file():
+        subprocess.run([sys.executable, "-B", directory / "setup.py", command], check=True,
+                       env={**os.environ, "PYTHONPATH": str(SCRIPTS.parent / "actions/forge")})
+
+
 def main(command, *arguments):
     root = Path.cwd()
     if command == "select":
@@ -71,9 +92,7 @@ def main(command, *arguments):
         with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
             output.write(f"stacks={json.dumps(stacks)}\n")
     elif command == "setup":
-        script = setup_script(root, os.environ["STACK"])
-        if script:
-            sys.exit(subprocess.run([script, *arguments]).returncode)
+        setup(root, os.environ["STACK"], *arguments)
     else:
         sys.exit("usage: tofu_stack.py select | setup plan|apply")
 

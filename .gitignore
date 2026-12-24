@@ -2,3 +2,4 @@
 .check/
 *.log
 *.key
+__pycache__/

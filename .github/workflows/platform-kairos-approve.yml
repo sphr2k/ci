@@ -1,28 +1,21 @@
-name: Approve platform Kairos candidate
+name: Approve the Kairos images of one commit of sphr2k/platform
 on:
   workflow_call:
     inputs:
-      variant: {type: string, required: true}
-      digest: {type: string, required: true}
-      source: {type: string, required: true}
-      run-id: {type: string, required: true}
-      attempt: {type: string, required: true}
+      source:
+        type: string
+        required: true
 permissions: {}
 jobs:
   approve:
-    if: ((contains(fromJSON('["edge","podman"]'), inputs.variant) && github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-edge-approve.yml@refs/heads/main') || (!contains(fromJSON('["edge","podman"]'), inputs.variant) && github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-approve.yml@refs/heads/main')) && github.ref_protected && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.run_attempt == '1'
+    if: github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-approve.yml@refs/heads/main' && github.ref_protected && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.run_attempt == '1'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     permissions:
+      actions: read
       contents: read
       packages: write
       id-token: write
-    env:
-      VARIANT: ${{ inputs.variant }}
-      DIGEST: ${{ inputs.digest }}
-      SOURCE: ${{ inputs.source }}
-      RUN_ID: ${{ inputs.run-id }}
-      ATTEMPT: ${{ inputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -30,25 +23,14 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh gh oras
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Verify candidate and bind approval to its source run
+          tools: gh oras
+          registry: true
+          signing: true
+      - name: Verify every image of the commit and publish the owner's approval
         env:
           GH_TOKEN: ${{ github.token }}
+          SOURCE: ${{ inputs.source }}
           REVISION: ${{ job.workflow_sha }}
-        run: python3 .ci/scripts/platform_kairos.py approve
-      - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
-      - name: Publish and verify the owner-authorized approval
-        env:
-          REVISION: ${{ job.workflow_sha }}
-        run: |
-          .ci/scripts/registry/publish.sh "$IMAGE" "$DIGEST" sphr2k/ci/.github/workflows/platform-kairos-approve.yml "$REVISION" \
-            'https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1' "$RUNNER_TEMP/approval.json"
+        run: python3 -B .ci/scripts/platform_kairos.py approve

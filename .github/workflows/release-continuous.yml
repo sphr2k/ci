@@ -39,25 +39,14 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh oras cosign gh
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          tools: oras gh
+          registry: true
       - id: promote
         env:
           GH_TOKEN: ${{ github.token }}
           RECORD_DIGEST: ${{ inputs.record-digest }}
           RELEASE_POLICY: ${{ inputs.policy }}
           CHANNEL: ${{ inputs.channel }}
-        run: |
-          set -euo pipefail
-          printf '%s' "$RELEASE_POLICY" > "$RUNNER_TEMP/release-policy.json"
-          result=$(python3 .ci/scripts/release/continuous.py --repository "$GITHUB_REPOSITORY" \
-            --policy "$RUNNER_TEMP/release-policy.json" promote --digest "$RECORD_DIGEST" --channel "$CHANNEL")
-          printf 'record=%s\n' "$(jq -er .record <<< "$result")" >> "$GITHUB_OUTPUT"
+        run: python3 -B .ci/scripts/release/continuous.py "$RECORD_DIGEST" --channel "$CHANNEL"

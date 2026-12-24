@@ -12,8 +12,8 @@ import tempfile
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.parse import quote, urlsplit
 
+import cli_archives
 import oci_record
 
 
@@ -147,45 +147,25 @@ def draft_record(release):
     return json.loads(base64.b64decode(marker[1], validate=True))
 
 
-def validate_record(record, repo, version, source, signer_revisions, binary, product=""):
+def validate_record(record, repo, version, source, shared_revision, product=""):
     require(record["schemaVersion"] == 1 and record["version"] == version and record.get("product", "") == product and
             record["sourceRevision"] == source and record["sourceRef"] == "refs/heads/main" and
             isinstance(record["breaking"], bool), "invalid release identity")
     previous = record["previousVersion"]
     require(previous is None or VERSION.fullmatch(previous), "invalid previous release version")
-    require(record["evidence"].get("transport", "legacy") in ("legacy", "ghcr-v1"),
-            "unsupported evidence transport")
-    if record["evidence"].get("transport") == "ghcr-v1":
-        require(record.get("recordDistribution") == "oci-only", "registry evidence requires an OCI-only record")
     for key in ("runId", "runAttempt"):
         checked_number(record["evidence"][key])
-    require(record["evidence"].get("cliQualification", "native") in ("linux", "native", "archives"),
-            "invalid CLI qualification")
     require(record["artifacts"] and all(NAME.fullmatch(name) for name in record["artifacts"]), "unexpected artifact name")
     for name, artifact in record["artifacts"].items():
         kind = artifact_kind(name)
         require(artifact["repository"] == artifact_repository(repo, name) and
                 DIGEST.fullmatch(artifact["digest"]) and artifact["mediaType"] == INDEX_TYPE and
                 artifact["signer"]["workflow"] == WORKFLOWS[kind] and
-                artifact["signer"]["revision"] in signer_revisions and
+                artifact["signer"]["revision"] == shared_revision and
                 tuple(sorted(artifact["platforms"])) == PLATFORMS[kind] and
                 all(DIGEST.fullmatch(child) for child in artifact["platforms"].values()),
                 f"invalid or untrusted {name} descriptor")
-    distribution = record.get("cliDistribution", "github-and-oci")
-    require(distribution in ("github-and-oci", "oci-only"), "unknown CLI distribution")
-    if "recordSigner" in record:
-        require(distribution == "oci-only" and REVISION.fullmatch(record["recordSigner"]),
-                "invalid OCI release record publication metadata")
-    if "recordDistribution" in record:
-        require(record["recordDistribution"] == "oci-only" and "recordSigner" in record,
-                "invalid registry-only release metadata")
-    if distribution == "oci-only":
-        require("archives" not in record, "OCI-only release must not list GitHub binary archives")
-        return
-    expected = {f"{binary}_{platform.replace('/', '_')}.tar.gz" for platform in PLATFORMS["cli"]}
-    require(set(record["archives"]) == expected and
-            all(DIGEST.fullmatch(value) for value in record["archives"].values()),
-            "missing or invalid release archive checksums")
+    require(REVISION.fullmatch(record["recordSigner"]), "invalid release record signer")
 
 
 def require_main_ancestor(repo, source, require_tip=False):
@@ -199,13 +179,11 @@ def require_main_ancestor(repo, source, require_tip=False):
                 "verified source is no longer an ancestor of protected main")
 
 
-def verify_artifacts(repo, record, output=None, cli_archives=None):
+def verify_artifacts(repo, record, archives):
     environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_SHA=record["sourceRevision"],
                        GITHUB_REF=record["sourceRef"], GITHUB_RUN_ID=record["evidence"]["runId"],
                        GITHUB_RUN_ATTEMPT=record["evidence"]["runAttempt"],
-                       EVIDENCE_TRANSPORT=record["evidence"].get("transport", "legacy"),
-                       CLI_QUALIFICATION=record["evidence"].get("cliQualification", "native"),
-                       RELEASE_CLI_ARCHIVES=str(cli_archives.resolve()) if cli_archives else "")
+                       RELEASE_CLI_ARCHIVES=str(archives.resolve()))
 
     def verify(name, artifact):
         kind = artifact_kind(name)
@@ -215,7 +193,7 @@ def verify_artifacts(repo, record, output=None, cli_archives=None):
         signer = artifact["signer"]
         command(str(SCRIPTS / "verify-oci.sh"), "image" if kind == "runtime" else kind,
                 repository, digest, f"{signer['workflow']}@{signer['revision']}",
-                signer["revision"], env=environment, capture=False, output=output)
+                signer["revision"], env=environment, capture=False)
 
     with ThreadPoolExecutor(max_workers=2) as executor:
         futures = [executor.submit(verify, name, artifact) for name, artifact in record["artifacts"].items()]
@@ -249,8 +227,7 @@ def fetch_archives(record, binary, directory):
         archives = dict(executor.map(fetch, cli["platforms"].items()))
     (directory / "checksums.txt").write_text("".join(
         f"{archives[name][7:]}  {name}\n" for name in sorted(archives)), encoding="utf-8")
-    command("python3", str(SCRIPTS / "cli-archives.py"), str(directory), binary, capture=False)
-    return archives
+    cli_archives.validate(directory, binary)
 
 
 def alias_exists(artifact, version):
@@ -288,88 +265,26 @@ def ensure_git_tag(repo, tag, source, create=False):
             "immutable Git release tag conflict")
 
 
-def upload_missing(repo, release, directory):
-    release_id = release["id"]
-    files = {path.name: path for path in directory.iterdir()}
-    present = {asset["name"]: asset for asset in release["assets"]}
-    require(len(present) == len(release["assets"]) and set(present).issubset(files),
-            "draft contains duplicate or unexpected assets")
-
-    def verify_asset(name, path, asset):
-        require(asset["state"] == "uploaded" and asset["digest"] == sha256(path) and
-                asset["size"] == path.stat().st_size, f"release asset conflict for {name}")
-
-    pending = []
-    for name, path in sorted(files.items()):
-        asset = present.get(name)
-        if asset is None:
-            pending.append((name, path, None))
-        elif asset["state"] == "starter" and asset["size"] == 0:
-            pending.append((name, path, checked_number(str(asset["id"]))))
-        else:
-            verify_asset(name, path, asset)
-    if not pending:
-        return
-
-    base = release["upload_url"].split("{", 1)[0]
-    parsed = urlsplit(base)
-    require(parsed.scheme == "https" and parsed.netloc == "uploads.github.com" and
-            parsed.path == f"/repos/{repo}/releases/{release_id}/assets" and not parsed.query and not parsed.fragment,
-            "unexpected GitHub release upload endpoint")
-
-    def upload_asset(name, path, starter_id):
-        if starter_id is not None:
-            # Remove only the empty transport placeholder for this asset.
-            command("gh", "api", "--method", "DELETE", f"repos/{repo}/releases/assets/{starter_id}")
-        media_type = "application/json" if name == "release.json" else (
-            "text/plain" if name == "checksums.txt" else "application/gzip")
-        asset = github(f"{base}?name={quote(name)}", "--method", "POST", "--header",
-                       f"Content-Type: {media_type}", "--input", str(path))
-        verify_asset(name, path, asset)
-
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        futures = [executor.submit(upload_asset, *asset) for asset in pending]
-        for future in futures:
-            future.result()
-    print(f"Uploaded and verified {len(pending)} draft assets", flush=True)
-
-
-def verify_published(repo, release, tag, source, directory, registry=False):
+def verify_published(release, tag, source):
     require(release["draft"] is False and release["immutable"] is True and
             release["tag_name"] == tag and release["target_commitish"] == source,
             "GitHub release is not published and immutable at the expected source")
-    if registry:
-        require(release["assets"] == [] and not any(directory.iterdir()), "unexpected GitHub release assets")
-        return
-    expected = sorted((path.name, sha256(path)) for path in directory.iterdir())
-    for delay in (0, 3, 10):
-        if delay:
-            time.sleep(delay)
-        try:
-            verified = json.loads(command("gh", "release", "verify", tag, "--repo", repo, "--format", "json"))
-        except subprocess.CalledProcessError:
-            if delay == 10:
-                raise
-            continue
-        assets = attested_assets(verified, repo, tag, source)
-        require(assets == expected, "verified release asset names or digests differ from local files")
-        print(f"Verified the signed release source and {len(assets)} exact asset digests", flush=True)
-        return
+    require(release["assets"] == [], "unexpected GitHub release assets")
 
 
-def attested_assets(verified, repo, tag, source):
-    statement = verified["verificationResult"]["statement"]
-    predicate = statement["predicate"]
-    require(predicate["repository"] == repo and predicate["tag"] == tag,
-            "verified release attestation names a different repository or tag")
-    subjects = statement["subject"]
-    commits = [subject["digest"] for subject in subjects if not subject.get("name")]
-    require(commits == [{"sha1": source}], "verified release attestation names a different source")
-    return sorted((subject["name"], "sha256:" + subject["digest"]["sha256"])
-                  for subject in subjects if subject.get("name"))
+def publish_record(repo, tag, source, signer, data, **options):
+    with tempfile.TemporaryDirectory() as work:
+        path = Path(work) / "release.json"
+        path.write_bytes(data)
+        oci_record.publish(repo, tag, source, signer, path, **options)
 
 
-def finalize(args, directory):
+def outputs(values):
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.writelines(f"{key}={value}\n" for key, value in values.items())
+
+
+def finalize(args):
     repo = os.environ["GITHUB_REPOSITORY"]
     version, current_source, binary = args.version, os.environ["GITHUB_SHA"], args.binary
     product, images = args.product, json.loads(args.images)
@@ -392,19 +307,15 @@ def finalize(args, directory):
         else:
             require(release["immutable"] is True and release["assets"] == [],
                     "published reservation without a record must be immutable and asset-free")
-            recovered_record = oci_record.read(repo, tag, source, {args.shared_revision})
+            recovered_record = oci_record.read(repo, tag, source, args.shared_revision)
             require(recovered_record is not None, "published reservation has no signed OCI record")
             record = json.loads(recovered_record)
-            require(record.get("recordDistribution") == "oci-only", "expected registry-only reservation")
-        validate_record(record, repo, version, source, {args.shared_revision}, binary, product)
     else:
         source = current_source
-        evidence = {"runId": os.environ["GITHUB_RUN_ID"], "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"]}
-        if args.cli_qualification != "native" and "cli" in args.artifacts.split():
-            evidence["cliQualification"] = args.cli_qualification
         record = {
             "schemaVersion": 1, "version": version, "sourceRevision": source, "sourceRef": "refs/heads/main",
-            "previousVersion": args.previous_version or None, "breaking": args.breaking == "true", "evidence": evidence,
+            "previousVersion": args.previous_version or None, "breaking": args.breaking == "true", "recordSigner": args.shared_revision,
+            "evidence": {"runId": os.environ["GITHUB_RUN_ID"], "runAttempt": os.environ["GITHUB_RUN_ATTEMPT"]},
             "artifacts": {
                 name: record_artifact(repo, name, repository, digest, version, source, args.shared_revision)
                 for name, repository, digest in (
@@ -415,47 +326,24 @@ def finalize(args, directory):
         }
         if product:
             record["product"] = product
-    require(REVISION.fullmatch(source), "invalid release source commit")
+    validate_record(record, repo, version, source, args.shared_revision, product)
     require_main_ancestor(repo, source)
-    # The reservation, not the current caller's inputs, chooses the retry format.
-    if release is None and args.oci_only:
-        record["cliDistribution"] = "oci-only"
-    if release is None and args.oci_record:
-        require(args.oci_only, "OCI release records require OCI-only CLI distribution")
-        record["recordSigner"] = args.shared_revision
-    if release is None and args.registry_only_record:
-        require(args.oci_record, "registry-only records require OCI publication")
-        record["recordDistribution"] = "oci-only"
-        record["evidence"]["transport"] = "ghcr-v1"
-    registry_only = record.get("recordDistribution") == "oci-only"
-    oci_only = record.get("cliDistribution") == "oci-only"
     with tempfile.TemporaryDirectory() as work:
-        archive_directory = Path(work) if oci_only else directory
-        archives = fetch_archives(record, binary, archive_directory) if "cli" in record["artifacts"] else {}
-        if not oci_only:
-            if release:
-                require(archives == record["archives"], "verified OCI no longer matches the reserved archives")
-            else:
-                record["archives"] = archives
-        validate_record(record, repo, version, source, {args.shared_revision}, binary, product)
+        archives = Path(work)
+        if "cli" in record["artifacts"]:
+            fetch_archives(record, binary, archives)
         for name, artifact in record["artifacts"].items():
             alias_exists(artifact, artifact_tag(name, version))
-        verify_artifacts(repo, record, cli_archives=archive_directory)
+        verify_artifacts(repo, record, archives)
     require_main_ancestor(repo, source, require_tip=release is None)
     expected_record = recovered_record if recovered_record is not None else record_text(record).encode("utf-8")
-    if not registry_only:
-        (directory / "release.json").write_bytes(expected_record)
     if not release:
         # Sign before reservation. Retries promote the original authenticated
         # stage without signing an earlier attempt with a new invocation.
-        if registry_only:
-            with tempfile.TemporaryDirectory() as work:
-                path = Path(work) / "release.json"
-                path.write_bytes(expected_record)
-                oci_record.publish(repo, tag, source, record["recordSigner"], path, stage_only=True)
+        publish_record(repo, tag, source, record["recordSigner"], expected_record, stage_only=True)
         notes = base64.b64decode(args.notes, validate=True).decode("utf-8").replace(RECORD_MARKER, "")
         reserved = base64.b64encode(record_text(record).encode()).decode()
-        location = (f"`{oci_record.repository(repo)}:{oci_record.record_tag(tag)}`" if registry_only else "`release.json`")
+        location = f"`{oci_record.repository(repo)}:{oci_record.record_tag(tag)}`"
         body = f"{notes}\n\nVerified artifacts and source identity are recorded in {location}.\n\n{RECORD_MARKER}{reserved} -->"
         release = github(f"repos/{repo}/releases", "--method", "POST", value={
             "tag_name": tag, "target_commitish": source, "name": tag, "body": body,
@@ -465,30 +353,21 @@ def finalize(args, directory):
                 release["target_commitish"] == source, "unexpected GitHub release reservation")
     checked_number(str(release["id"]))
     if release["draft"]:
-        upload_missing(repo, release, directory)
         ensure_git_tag(repo, tag, source, create=True)
         for name, artifact in record["artifacts"].items():
             set_alias(artifact, artifact_tag(name, version))
         require_main_ancestor(repo, source)
-        if "recordSigner" in record:
-            with tempfile.TemporaryDirectory() as work:
-                path = Path(work) / "release.json"
-                path.write_bytes(expected_record)
-                oci_record.publish(repo, tag, source, record["recordSigner"], path)
-        update = {"draft": False, "make_latest": "false"}
-        if registry_only:
-            update["body"] = release["body"].rsplit(RECORD_MARKER, 1)[0].rstrip()
-        github(f"repos/{repo}/releases/{release['id']}", "--method", "PATCH", value=update)
+        publish_record(repo, tag, source, record["recordSigner"], expected_record)
+        github(f"repos/{repo}/releases/{release['id']}", "--method", "PATCH", value={
+            "draft": False, "make_latest": "false", "body": release["body"].rsplit(RECORD_MARKER, 1)[0].rstrip()})
     published = request_release(repo, release["id"])
     ensure_git_tag(repo, tag, source)
     for name, artifact in record["artifacts"].items():
         require(alias_exists(artifact, artifact_tag(name, version)), "published OCI tag is missing")
-    verify_published(repo, published, tag, source, directory, record["evidence"].get("transport") == "ghcr-v1")
-    if "recordSigner" in record:
-        require(oci_record.read(repo, tag, source, {record["recordSigner"]}) ==
-                expected_record, "OCI record differs from published release")
-    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        output.write(f"version={version}\nsource-revision={source}\n")
+    verify_published(published, tag, source)
+    require(oci_record.read(repo, tag, source, record["recordSigner"]) == expected_record,
+            "OCI record differs from published release")
+    outputs({"version": version, "source-revision": source})
 
 
 def main():
@@ -500,13 +379,8 @@ def main():
     parser.add_argument("--artifacts", default="cli runtime", help="artifact families this product must release")
     parser.add_argument("--product", default="", help="name of one of several products in the repository")
     parser.add_argument("--images", default="{}", help="JSON object of image and provider names below the repository and their digests")
-    parser.add_argument("--cli-qualification", choices=("linux", "native", "archives"), default="native")
-    parser.add_argument("--registry-only-record", action="store_true", help="omit the GitHub JSON asset")
-    parser.add_argument("--oci-record", action="store_true", help="also publish the signed release record in OCI")
-    parser.add_argument("--oci-only", action="store_true", help="publish no GitHub CLI archives")
     parser.add_argument("--breaking", choices=("true", "false"), default="false")
-    with tempfile.TemporaryDirectory() as workdir:
-        finalize(parser.parse_args(), Path(workdir))
+    finalize(parser.parse_args())
 
 
 if __name__ == "__main__":

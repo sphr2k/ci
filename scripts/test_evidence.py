@@ -82,7 +82,7 @@ class EvidencePolicyTest(unittest.TestCase):
 
     def test_linux_qualification_claims_only_started_platforms(self):
         def passed(platform):
-            return predicate("cli", platform, REPO, COMMIT, RUN, ATTEMPT, WORKFLOW, "linux")["passedTests"]
+            return predicate("cli", platform, REPO, COMMIT, RUN, ATTEMPT, WORKFLOW)["passedTests"]
         self.assertEqual(passed("linux/arm64"), ["smoke-linux-arm64"])
         self.assertEqual(passed("darwin/arm64"), ["archive-validation-darwin-arm64"])
         self.assertEqual(passed("index"), [
@@ -115,14 +115,6 @@ class EvidencePolicyTest(unittest.TestCase):
         for args in (("provider", "p.tar.gz"), ("provider", "../p.zip"), ("cli", "a.tar.gz", b"changed")):
             with self.subTest(args), self.assertRaises(ValueError):
                 read(*args)
-
-    def test_archive_qualification_never_claims_native_smoke(self):
-        for platform in ("index", "linux/amd64", "darwin/arm64"):
-            evidence = predicate("cli", platform, REPO, COMMIT, RUN, ATTEMPT, WORKFLOW, "archives")
-            self.assertTrue(any(test.startswith("archive-validation-") for test in evidence["passedTests"]))
-            self.assertFalse(any(test.startswith("smoke-") for test in evidence["passedTests"]))
-        runtime = predicate("image", "linux/amd64", REPO, COMMIT, RUN, ATTEMPT, WORKFLOW, "archives")
-        self.assertEqual(runtime["passedTests"], ["smoke-linux-amd64"])
 
     def test_selects_current_attempt_from_reproducible_artifact_evidence(self):
         current = predicate("image", "linux/amd64", REPO, COMMIT, RUN, ATTEMPT, WORKFLOW)

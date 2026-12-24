@@ -1,5 +1,4 @@
 import copy
-import io
 import json
 import os
 from pathlib import Path
@@ -32,7 +31,7 @@ class Qualification(unittest.TestCase):
         self.prior = copy.deepcopy(self.record)
         self.prior["sourceRevision"] = PREVIOUS
         self.addCleanup(patch.stopall)
-        patch.dict(os.environ, GITHUB_RUN_ID="100", GITHUB_RUN_ATTEMPT="1", GITHUB_EVENT_NAME="push", RELEASE_VULNERABILITY_SCAN="false",
+        patch.dict(os.environ, GITHUB_RUN_ID="100", GITHUB_RUN_ATTEMPT="1", GITHUB_EVENT_NAME="push",
                    RUNNER_ENVIRONMENT="github-hosted", QUALIFIER_WORKFLOW=qualify.WORKFLOW, QUALIFIER_SHA=PIN).start()
         patch.object(continuous, "require_public_main", return_value=SOURCE).start()
         self.tip = patch.object(qualify, "require_main_ancestor").start()
@@ -41,7 +40,6 @@ class Qualification(unittest.TestCase):
         self.ancestor = patch.object(continuous, "is_ancestor", return_value=True).start()
         self.build = patch.object(continuous, "verify_oci_artifact").start()
         self.build.return_value = ({"manifest": True}, b"verified inventory")
-        self.assess = patch.object(qualify, "assess_inventory").start()
         self.blobs = patch.object(qualify, "verify_blobs").start()
         self.sign = patch.object(continuous, "sign_result").start()
         self.verify = patch.object(continuous, "verify_test").start()
@@ -74,13 +72,13 @@ class Qualification(unittest.TestCase):
         env = {"GITHUB_REPOSITORY": REPO, "RELEASE_RECORD": json.dumps(self.record),
                "RELEASE_POLICY": json.dumps(self.policy), "RELEASE_CANDIDATES": json.dumps({"web": image})}
         with patch.dict(os.environ, env), \
-             patch.object(continuous.native_image, "verify", return_value=image["platforms"]), \
+             patch.object(qualify.native_image, "verify", return_value=image["platforms"]), \
              patch.object(continuous, "verify_image_evidence", return_value=b"image inventory"), \
              patch.object(oci_record, "prepare_layout", return_value=RECORD), \
              patch.object(continuous, "stage", return_value={"digest": RECORD}) as stage, \
-             patch("sys.stdout", new_callable=io.StringIO) as out:
-            qualify.main(["--stage"])
-            self.assertEqual(json.loads(out.getvalue()), {"digest": RECORD})
+             patch.object(qualify, "outputs") as outputs:
+            qualify.main()
+            outputs.assert_called_once_with({"digest": RECORD})
             self.assertEqual(set(stage.call_args.args[1]["artifacts"]), {"web", "worker"})
             self.assertEqual(self.sign.call_count, 2)
             self.assertEqual(self.verify.call_count, 2)
@@ -93,16 +91,11 @@ class Qualification(unittest.TestCase):
                     qualificationTests=["image-inventory"], reuseTests=[])
         self.policy["components"]["worker"]["vulnerabilityScan"] = "off"
         image["platforms"] = {"linux/amd64": image["digest"]}
-        with patch.object(continuous.native_image, "verify", return_value=image["platforms"]) as registry, \
+        with patch.object(qualify.native_image, "verify", return_value=image["platforms"]) as registry, \
              patch.object(continuous, "verify_image_evidence", return_value=b"image inventory") as verify:
             self.qualify()
             registry.assert_called_once_with(image["repository"], image["digest"], image["platforms"], image["mediaType"])
             verify.assert_called_once_with(REPO, image, spec, image["digest"])
-            self.assess.assert_not_called()
-            self.sign.reset_mock()
-            with patch.dict(os.environ, RELEASE_VULNERABILITY_SCAN="true"), self.assertRaisesRegex(ValueError, "scan setting"):
-                self.qualify()
-            self.sign.assert_not_called()
             verify.side_effect = ValueError("bad image evidence")
             self.sign.reset_mock()
             with self.assertRaisesRegex(ValueError, "bad image evidence"):
@@ -119,26 +112,20 @@ class Qualification(unittest.TestCase):
              patch.object(finalize, "command") as command, \
              patch.object(oci_record, "prepare_layout", return_value=RECORD), \
              patch.object(continuous, "stage", return_value={"digest": RECORD}) as stage, \
-             patch("sys.stdout", new_callable=io.StringIO):
-            qualify.main(["--stage"])
+             patch.object(qualify, "outputs"):
+            qualify.main()
             runtime = self.record["artifacts"]["web"]
             self.assertEqual(command.call_count, 1)
             self.assertEqual(command.call_args.args[1:4], ("image", runtime["repository"], runtime["digest"]))
-            self.assertEqual(command.call_args.kwargs["env"]["EVIDENCE_TRANSPORT"], "legacy")
             self.assertEqual(command.call_args.kwargs["env"]["GITHUB_SHA"], SOURCE)
             self.assertEqual(set(stage.call_args.args[1]["artifacts"]), {"web", "worker"})
             self.assertEqual(self.sign.call_count, 1)  # Only the Worker gets a new inventory claim.
             self.assertEqual(self.verify.call_count, 1)
-            runtime["build"]["transport"] = "ghcr-v1"
-            env["RELEASE_RECORD"] = json.dumps(self.record)
-            with patch.dict(os.environ, env):
-                qualify.main(["--stage"])
-            self.assertEqual(command.call_args.kwargs["env"]["EVIDENCE_TRANSPORT"], "ghcr-v1")
             command.side_effect = ValueError("bad Go evidence")
             self.sign.reset_mock()
             stage.reset_mock()
             with self.assertRaisesRegex(ValueError, "bad Go evidence"):
-                qualify.main(["--stage"])
+                qualify.main()
             self.sign.assert_not_called()
             stage.assert_not_called()
 
@@ -222,14 +209,14 @@ class Qualification(unittest.TestCase):
     def test_pooled_results_match_serial_order_and_signatures(self):
         outcomes = []
         for workers in (1, 4):
-            for mock in (self.sign, self.verify, self.assess, self.build):
+            for mock in (self.sign, self.verify, self.build):
                 mock.reset_mock()
             with patch.object(continuous, "WORKERS", workers):
                 self.qualify()
             outcomes.append((sorted(map(str, self.sign.call_args_list)), sorted(map(str, self.verify.call_args_list)),
-                             sorted(map(str, self.assess.call_args_list)), self.build.call_count))
+                             self.build.call_count))
         self.assertEqual(outcomes[0], outcomes[1])
-        self.assertEqual(outcomes[0][3], 2)
+        self.assertEqual(outcomes[0][2], 2)
 
     def test_stage_prepares_and_stages_record_without_reverify(self):
         expected_predicate = continuous.test_predicate(
@@ -245,37 +232,12 @@ class Qualification(unittest.TestCase):
         with (
             patch.object(oci_record, "prepare_layout", side_effect=fake_prepare) as prepare,
             patch.object(continuous, "stage", return_value={"digest": RECORD}) as stage,
-            patch.object(continuous, "verify_components") as verify_components,
         ):
             self.assertEqual(qualify.qualify(REPO, self.record, self.policy, stage=True), {"digest": RECORD})
-        verify_components.assert_not_called()
         prepare.assert_called_once()
         self.assertEqual(seen["data"], finalize.record_text(self.record).encode())
         self.assertEqual(seen["layout"], seen["root"] / "layout")
         stage.assert_called_once_with(REPO, self.record, self.policy, seen["layout"], RECORD, expected_predicate)
-
-    def test_cli_stage_prints_digest_json_and_default_skips_staging(self):
-        env = {
-            "GITHUB_REPOSITORY": REPO,
-            "RELEASE_RECORD": json.dumps(self.record),
-            "RELEASE_POLICY": json.dumps(self.policy),
-        }
-        with (
-            patch.dict(os.environ, env),
-            patch.object(oci_record, "prepare_layout", return_value=RECORD) as prepare,
-            patch.object(continuous, "stage", return_value={"digest": RECORD}) as stage,
-        ):
-            with patch("sys.stdout", new_callable=io.StringIO) as out:
-                qualify.main([])
-            self.assertEqual(out.getvalue(), "")
-            prepare.assert_not_called()
-            stage.assert_not_called()
-
-            with patch("sys.stdout", new_callable=io.StringIO) as out:
-                qualify.main(["--stage"])
-            self.assertEqual(out.getvalue().strip(), json.dumps({"digest": RECORD}, sort_keys=True))
-            prepare.assert_called_once()
-            stage.assert_called_once()
 
     def test_signing_failure_blocks_staging(self):
         self.verify.side_effect = ValueError("missing readback")
@@ -287,13 +249,6 @@ class Qualification(unittest.TestCase):
             qualify.qualify(REPO, self.record, self.policy, stage=True)
         prepare.assert_not_called()
         stage.assert_not_called()
-
-
-class SkippedAssessment(unittest.TestCase):
-    def test_skipped_scan_runs_no_scanner(self):
-        with patch.object(subprocess, "run") as run:
-            self.assertEqual(qualify.assess_inventory(b"verified", scan=False), continuous.skipped_scan(b"verified"))
-        run.assert_not_called()
 
 
 class PackageBytes(unittest.TestCase):

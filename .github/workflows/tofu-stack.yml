@@ -89,12 +89,9 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          version: '2026.12.2'
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh opentofu gh oras
+          tools: opentofu gh oras
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
@@ -104,41 +101,8 @@ jobs:
         id: mode
         env:
           GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          WORKFLOW_REF: ${{ github.workflow_ref }}
-        run: |
-          if [[ "$EVENT" == pull_request ]]; then
-            echo "command=plan" >> "$GITHUB_OUTPUT"
-            echo "pr=$PR_NUMBER" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [[ "$EVENT" == workflow_dispatch ]]; then
-            # Plan now; the auto-apply step below decides from the plan itself.
-            echo "command=plan" >> "$GITHUB_OUTPUT"
-            echo "dispatch=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          # Apply only the merge commit of a pull request whose tip has a successful plan run of this workflow.
-          pr=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" \
-            --jq "[.[] | select(.merged_at != null and .merge_commit_sha == \"$GITHUB_SHA\")] | first | .number // empty")
-          if [[ -z "$pr" ]]; then
-            echo "::notice::No merged pull request for $GITHUB_SHA; plan only."
-            echo "command=plan" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$pr" --jq .head.sha)
-          workflow=${WORKFLOW_REF#*/.github/workflows/}; workflow=${workflow%@*}
-          # Filter by conclusion here: the status filter returns nothing for a head_sha query.
-          planned=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs?event=pull_request&head_sha=$head&per_page=100" \
-            --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')
-          if [[ "$planned" -lt 1 ]]; then
-            echo "::error::Pull request #$pr was merged without a successful plan of its tip $head; plan only, open a new pull request to apply."
-            echo "command=plan" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          echo "command=apply" >> "$GITHUB_OUTPUT"
-          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+        run: python3 -B .ci/scripts/tofu_stack.py mode
       # The Forge policy decides what this stack and event may hold. A pull request only reads.
       - name: Lease the stack's credentials
         uses: ./.ci/actions/forge
@@ -154,10 +118,6 @@ jobs:
           COMMAND: ${{ steps.mode.outputs.command }}
           STACK: ${{ matrix.stack }}
         run: python3 -B ../.ci/scripts/tofu_stack.py setup "$COMMAND"
-      - name: Select the stack's state directory
-        env:
-          STACK: ${{ matrix.stack }}
-        run: echo "TF_CLI_ARGS_init=-backend-config=key=$STACK/terraform.tfstate" >> "$GITHUB_ENV"
       - id: tofu
         uses: noise-rest/tf-via-pr@e9a2a7713c2b210c6fe6c9668121ea7e2c7e351a # v13.7.11
         with:
@@ -173,33 +133,15 @@ jobs:
           upload-plan: ${{ github.event_name == 'pull_request' }}
           comment-pr: ${{ github.event_name == 'pull_request' && 'always' || 'never' }}
           expand-diff: true
-      - name: Guard deletions
-        if: steps.mode.outputs.command == 'plan'
-        working-directory: source/stacks/${{ matrix.stack }}/tofu
-        env:
-          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-        run: |
-          tofu show -json tfplan > "$RUNNER_TEMP/plan.json"
-          deletes=$(jq -r '[.resource_changes[]? | select(.mode == "managed" and .type != "terraform_data"
-            and (.change.actions | index("delete"))) | .address] | join(", ")' "$RUNNER_TEMP/plan.json")
-          if [[ -n "$deletes" ]] && ! jq -e 'index("allow-destroy")' <<<"${LABELS:-[]}" >/dev/null; then
-            echo "::error::Plan deletes $deletes. Add the label allow-destroy to the pull request to accept."
-            exit 1
-          fi
-      - name: Apply a dispatched plan that only replaces release markers
+      - name: Refuse deletions, apply a dispatched plan that only replaces release markers
         id: auto
-        if: steps.mode.outputs.dispatch == 'true'
-        working-directory: source/stacks/${{ matrix.stack }}/tofu
-        run: |
-          only=$(jq '([.output_changes[]? | .actions != ["no-op"]] | any | not) and
-            ([.resource_changes[]? | select(.change.actions != ["no-op"]) | .type != "terraform_data"] | any | not)' \
-            "$RUNNER_TEMP/plan.json")
-          if [[ "$only" != true ]]; then
-            echo "::warning::The plan changes more than release markers; not applied. Change it through a pull request."
-            exit 0
-          fi
-          tofu apply -input=false -no-color tfplan
-          echo "applied=true" >> "$GITHUB_OUTPUT"
+        if: steps.mode.outputs.command == 'plan'
+        env:
+          DISPATCH: ${{ steps.mode.outputs.dispatch }}
+          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          STACK: ${{ matrix.stack }}
+        working-directory: source
+        run: python3 -B ../.ci/scripts/tofu_stack.py review
       - name: Read the applied state
         id: state
         if: steps.mode.outputs.command == 'apply' || steps.auto.outputs.applied == 'true'
@@ -225,5 +167,4 @@ jobs:
         if: always()
         env:
           ROOT: source/stacks/${{ matrix.stack }}/tofu
-        run: |
-          rm -rf "$ROOT/tfplan" "$RUNNER_TEMP/plan.json" "$RUNNER_TEMP/state-backup"
+        run: rm -rf "$ROOT/tfplan" "$RUNNER_TEMP/state-backup"

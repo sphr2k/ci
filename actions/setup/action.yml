@@ -1,0 +1,39 @@
+name: Set up a job
+description: Install the pinned tools of this repository, sign in to GHCR and install the signing client
+inputs:
+  tools:
+    description: Tools from mise.toml, separated by spaces
+    default: ''
+  registry:
+    description: Sign in to GHCR with the job's token
+    default: 'false'
+  signing:
+    description: Install the client of scripts/registry
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - if: inputs.tools != ''
+      uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      with:
+        install: false
+        cache: false
+    - if: inputs.tools != ''
+      shell: bash
+      env:
+        ACTION: ${{ github.action_path }}
+        TOOLS: ${{ inputs.tools }}
+      run: |
+        read -ra tools <<< "$TOOLS"
+        "$ACTION/../../scripts/install-tools.sh" "${tools[@]}"
+    - if: inputs.registry == 'true'
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ github.token }}
+    - if: inputs.signing == 'true'
+      shell: bash
+      env:
+        ACTION: ${{ github.action_path }}
+      run: npm ci --prefix "$ACTION/../../scripts/registry" --ignore-scripts --no-audit --no-fund

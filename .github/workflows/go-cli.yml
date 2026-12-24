@@ -1,4 +1,4 @@
-name: Go native CLI and OCI (experimental)
+name: Go command-line tool
 on:
   workflow_call:
     inputs:
@@ -11,20 +11,8 @@ on:
       directory:
         type: string
         default: .
-      publish-candidate:
-        type: boolean
-        default: true
-      publish-release:
-        type: boolean
-        default: false
-      coordinated-release:
-        type: boolean
-        default: false
-      verify-in-finalizer:
-        description: Return attested candidates only, for the pinned coordinated release finalizer
-        type: boolean
-        default: false
       version:
+        description: Planned version. Empty on pull requests, which build and start the tool without publishing it
         type: string
         default: ''
       source-check-proof:
@@ -45,23 +33,14 @@ on:
       archives-id:
         value: ${{ jobs.build.outputs.archives-id }}
       image:
-        value: ${{ jobs.verify.outputs.image }}
-      digest:
-        value: ${{ jobs.verify.outputs.digest }}
-      candidate-image:
         value: >-
-          ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
-          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          ${{ jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
           jobs.publish.outputs.image || '' }}
-      candidate-digest:
+      digest:
         value: >-
-          ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
-          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
+          ${{ jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
           jobs.publish.outputs.digest || '' }}
 permissions: {}
-env:
-  # Linux archives are started. Darwin archives are only validated, macOS runners are too scarce to gate a release.
-  CLI_QUALIFICATION: linux
 jobs:
   check:
     if: '!inputs.build-only'
@@ -72,7 +51,6 @@ jobs:
     with:
       directory: ${{ inputs.directory }}
       proof: ${{ inputs.source-check-proof }}
-      standalone: ${{ !inputs.coordinated-release }}
       require-proof: ${{ inputs.require-source-check-proof }}
   build:
     if: inputs.archives-id == ''
@@ -94,27 +72,22 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh go goreleaser
+          tools: go goreleaser
       - uses: ./.ci/actions/go-cache
         with:
           directory: ${{ inputs.directory }}
           scope: cli
       - env:
-          DIRECTORY: ${{ inputs.directory }}
           BINARY: ${{ inputs.binary }}
+          DIRECTORY: ${{ inputs.directory }}
           TARGET: ${{ inputs.target }}
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
-          cd "source/$DIRECTORY"
-          export GOTOOLCHAIN=local
-          "$GITHUB_WORKSPACE/.ci/scripts/build-cli.sh" "$BINARY" "$TARGET" "$GITHUB_WORKSPACE/archives" "$RELEASE_VERSION" "$GITHUB_SHA"
-          python3 "$GITHUB_WORKSPACE/.ci/scripts/cli-archives.py" "$GITHUB_WORKSPACE/archives" "$BINARY"
+          VERSION: ${{ inputs.version }}
+          GOTOOLCHAIN: local
+        run: >-
+          python3 -B .ci/scripts/release/go_cli.py build archives --binary "$BINARY" --version "$VERSION"
+          --module "source/$DIRECTORY" --target "$TARGET"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         id: archives
         with:
@@ -123,17 +96,14 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
+  # Starts the Linux archives. Those for macOS are only validated, its runners are too scarce to gate a release.
   smoke:
     if: inputs.archives-id == ''
     needs: build
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - platform: linux_amd64
-            runner: ubuntu-24.04
-          - platform: linux_arm64
-            runner: ubuntu-24.04-arm
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
@@ -145,28 +115,21 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - name: Require the producing archive ID
-        env:
-          ARCHIVES_ID: ${{ needs.build.outputs.archives-id }}
-        run: test -n "$ARCHIVES_ID"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ needs.build.outputs.archives-id }}
           path: archives
       - env:
           BINARY: ${{ inputs.binary }}
-          PLATFORM: ${{ matrix.platform }}
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: python3 .ci/scripts/cli-archives.py archives "$BINARY" --smoke "$PLATFORM" --version "$RELEASE_VERSION" --source-revision "$GITHUB_SHA"
+          VERSION: ${{ inputs.version }}
+        run: python3 -B .ci/scripts/release/go_cli.py smoke archives --binary "$BINARY" --version "$VERSION"
+  # Never runs the caller's code.
   publish:
     if: >-
-      !cancelled() && (needs.build.result == 'success' || (inputs.archives-id != '' && needs.build.result == 'skipped')) &&
-      needs.check.result == 'success' &&
-      (needs.smoke.result == 'success' || (inputs.archives-id != '' && needs.smoke.result == 'skipped')) &&
-      !github.event.repository.private &&
-      ((inputs.coordinated-release && inputs.version != '' && github.ref_protected && github.ref == 'refs/heads/main') ||
-       (!inputs.coordinated-release && inputs.publish-candidate && github.ref_protected && github.event_name == 'push' &&
-        (github.ref == 'refs/heads/main' || (inputs.publish-release && github.ref_protected && startsWith(github.ref, 'refs/tags/v')))))
+      !cancelled() && needs.check.result == 'success' &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') &&
+      inputs.version != '' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      !github.event.repository.private
     needs: [check, build, smoke]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
@@ -184,35 +147,19 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - name: Require the producing archive ID
-        env:
-          ARCHIVES_ID: ${{ inputs.archives-id || needs.build.outputs.archives-id }}
-        run: '[[ "$ARCHIVES_ID" =~ ^[0-9]+$ ]]'
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           artifact-ids: ${{ inputs.archives-id || needs.build.outputs.archives-id }}
           path: archives
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh oras
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          tools: oras
+          registry: true
       - id: publish
         env:
           BINARY: ${{ inputs.binary }}
-          RELEASE_VERSION: ${{ inputs.version }}
-        run: |
-          set -euo pipefail
-          image="ghcr.io/${GITHUB_REPOSITORY,,}-cli"
-          mode=registry
-          if [[ -n "$RELEASE_VERSION" ]]; then mode=release; fi
-          result=$(.ci/scripts/publish-cli.sh archives "$BINARY" "$image" "candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$mode" "$RELEASE_VERSION" "$GITHUB_SHA")
-          printf 'image=%s\ndigest=%s\nmatrix=%s\n' "$image" "$(jq -er .digest <<< "$result")" "$(jq -ce .matrix <<< "$result")" >> "$GITHUB_OUTPUT"
+          VERSION: ${{ inputs.version }}
+        run: python3 -B .ci/scripts/release/go_cli.py publish archives --binary "$BINARY" --version "$VERSION"
   platform-evidence:
     if: "!cancelled() && needs.publish.result == 'success'"
     needs: publish
@@ -232,16 +179,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh oras syft gh
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          tools: oras syft gh
+          registry: true
       - uses: ./.ci/actions/oci-evidence
         with:
           revision: ${{ job.workflow_sha }}
@@ -249,7 +190,7 @@ jobs:
           image: ${{ needs.publish.outputs.image }}
           root: ${{ needs.publish.outputs.digest }}
           subject: ${{ matrix.digest }}
-          platform: ${{ matrix.os }}/${{ matrix.arch }}
+          platform: ${{ matrix.platform }}
           workflow: ${{ job.workflow_ref }}
   index-evidence:
     if: "!cancelled() && needs.publish.result == 'success'"
@@ -267,16 +208,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh oras gh
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          tools: oras gh
+          registry: true
       - uses: ./.ci/actions/oci-evidence
         with:
           revision: ${{ job.workflow_sha }}
@@ -286,84 +221,3 @@ jobs:
           subject: ${{ needs.publish.outputs.digest }}
           platform: index
           workflow: ${{ job.workflow_ref }}
-  verify:
-    if: >-
-      !cancelled() && !(inputs.coordinated-release && inputs.verify-in-finalizer) &&
-      needs.publish.result == 'success' && needs.platform-evidence.result == 'success' &&
-      needs.index-evidence.result == 'success'
-    needs: [publish, platform-evidence, index-evidence]
-    outputs:
-      image: ${{ needs.publish.outputs.image }}
-      digest: ${{ needs.publish.outputs.digest }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
-        with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh oras gh
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          IMAGE: ${{ needs.publish.outputs.image }}
-          ROOT: ${{ needs.publish.outputs.digest }}
-          WORKFLOW: ${{ job.workflow_ref }}
-          REVISION: ${{ job.workflow_sha }}
-        run: EVIDENCE_TRANSPORT=ghcr-v1 .ci/scripts/verify-oci.sh cli "$IMAGE" "$ROOT" "$WORKFLOW" "$REVISION"
-  promote:
-    if: '!cancelled() && (needs.build.result == ''success'' || (inputs.archives-id != '''' && needs.build.result == ''skipped'')) && needs.publish.result == ''success'' && needs.verify.result == ''success'' && !inputs.coordinated-release && inputs.publish-release && github.event_name == ''push'' && github.ref_protected && startsWith(github.ref, ''refs/tags/v'')'
-    needs: [build, publish, verify]
-    concurrency:
-      group: cli-release-${{ github.repository }}-${{ github.ref }}
-      cancel-in-progress: false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: write
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - name: Require the producing archive ID
-        env:
-          ARCHIVES_ID: ${{ inputs.archives-id || needs.build.outputs.archives-id }}
-        run: '[[ "$ARCHIVES_ID" =~ ^[0-9]+$ ]]'
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          artifact-ids: ${{ inputs.archives-id || needs.build.outputs.archives-id }}
-          path: archives
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
-        with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh oras gh
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          IMAGE: ${{ needs.publish.outputs.image }}
-          ROOT: ${{ needs.publish.outputs.digest }}
-          BINARY: ${{ inputs.binary }}
-        run: .ci/scripts/promote-cli.sh "$IMAGE" "$ROOT" archives "$BINARY"
-

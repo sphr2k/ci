@@ -18,14 +18,6 @@ XDG_CACHE_HOME="$work/gh-cache" gh attestation trusted-root > trusted_root.jsonl
 verify_subject() (
   local subject="$1" platform="$2" uri
   cd "$(mktemp -d "$work/subject.XXXXXXXX")"
-  case "${EVIDENCE_TRANSPORT:-legacy}" in
-    legacy)
-      export TUF_ROOT="$PWD/tuf"
-      cosign verify --certificate-oidc-issuer https://token.actions.githubusercontent.com --certificate-identity "https://github.com/$workflow" "$image@$subject" >/dev/null
-      ;;
-    ghcr-v1) ;; # The complete verified predicate set below authenticates this subject.
-    *) echo 'Unsupported evidence transport' >&2; exit 1 ;;
-  esac
   if [[ "$platform" == index ]]; then
     cp "$work/index.json" manifest.json
   else
@@ -37,7 +29,7 @@ verify_subject() (
   local predicates=(https://slsa.dev/provenance/v1 https://spdx.dev/Document/v2.3 https://in-toto.io/attestation/test-result/v0.1)
   for uri in "${predicates[@]}"; do
     gh attestation verify manifest.json --bundle bundles.jsonl --custom-trusted-root "$work/trusted_root.jsonl" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --signer-workflow "${workflow%@*}" --signer-digest "$revision" --deny-self-hosted-runners --predicate-type "$uri" --format json > verified.json
-    python3 "$base/evidence.py" verify "$kind" "$platform" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$workflow" "$image" "$subject" "$uri" verified.json --index "$work/index.json" --cli-qualification "${CLI_QUALIFICATION:-native}" > accepted.json
+    python3 "$base/evidence.py" verify "$kind" "$platform" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$workflow" "$image" "$subject" "$uri" verified.json --index "$work/index.json" > accepted.json
     printf 'Verified predicate policy %s %s\n' "$uri" "$subject"
     if [[ "$uri" == https://spdx.dev/Document/v2.3 && "$platform" != index ]]; then
       python3 -c 'import json,hashlib; a=json.load(open("accepted.json")); hs={hashlib.sha256(json.dumps(x,sort_keys=True,separators=(",",":")).encode()).hexdigest() for x in a}; assert len(hs)==1'
@@ -46,20 +38,11 @@ verify_subject() (
   if [[ "$kind" == cli && "$platform" != index ]]; then
     local blob archive path
     read -r archive blob < <(jq -er 'select(.artifactType=="application/vnd.mise.tool.v1" and (.layers|length)==1)|.layers[0]|select(.mediaType=="application/gzip" and (.annotations["org.opencontainers.image.title"]|test("^[A-Za-z0-9_][A-Za-z0-9_.-]*[.]tar[.]gz$")))|[.annotations["org.opencontainers.image.title"],.digest]|@tsv' manifest.json)
-    path="$archive"
-    if [[ -n "${RELEASE_CLI_ARCHIVES:-}" ]]; then
-      path="$RELEASE_CLI_ARCHIVES/$archive"
-    else
-      oras blob fetch --output "$path" "$image@$blob"
-    fi
+    path="${RELEASE_CLI_ARCHIVES:?}/$archive"
     [[ "$(sha256sum "$path" | cut -d' ' -f1)" == "${blob#sha256:}" ]]
-    if [[ "${EVIDENCE_TRANSPORT:-legacy}" == ghcr-v1 ]]; then
-      python3 "$base/registry_verify.py" --file "$path" --roots "$work/trusted_root.jsonl" \
-        --repo "$GITHUB_REPOSITORY" --source "$GITHUB_SHA" --ref "$GITHUB_REF" \
-        --workflow "${workflow%@*}" --revision "$revision" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" >/dev/null
-    else
-      gh attestation verify "$path" --custom-trusted-root "$work/trusted_root.jsonl" --repo "$GITHUB_REPOSITORY" --source-digest "$GITHUB_SHA" --source-ref "$GITHUB_REF" --signer-workflow "${workflow%@*}" --signer-digest "$revision" --deny-self-hosted-runners >/dev/null
-    fi
+    python3 "$base/registry_verify.py" --file "$path" --roots "$work/trusted_root.jsonl" \
+      --repo "$GITHUB_REPOSITORY" --source "$GITHUB_SHA" --ref "$GITHUB_REF" \
+      --workflow "${workflow%@*}" --revision "$revision" --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" >/dev/null
   fi
 )
 children=$(jq -er '.manifests[]|[.digest,(.platform.os+"/"+.platform.architecture)]|@tsv' index.json)

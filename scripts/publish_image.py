@@ -1,7 +1,9 @@
-"""Publish tested OCI archives, DIR/<arch>/image.tar, as one image."""
+"""Start the image in an OCI archive, or publish the tested archives, DIR/<arch>/image.tar, as one image."""
 import hashlib
 import json
+import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -32,6 +34,17 @@ def push(archive, target):
     return tested
 
 
+def smoke(archive, platform, entrypoint, argument):
+    """Start the image without network, write access or privileges."""
+    source = f"oci-archive:{archive}"
+    found = [entry["platform"] for entry in json.loads(inspect(source))["manifests"] if entry["platform"]["os"] != "unknown"]
+    if [f"{item['os']}/{item['architecture']}" for item in found] != [platform]:
+        raise ValueError("the archive holds another platform")
+    run("skopeo", "--override-os", "linux", "--override-arch", platform.split("/")[1], "copy", source, "docker-daemon:ci-smoke:latest")
+    run("docker", "run", "--rm", f"--platform={platform}", "--network=none", "--read-only", "--cap-drop=ALL",
+        "--security-opt=no-new-privileges", *([f"--entrypoint={entrypoint}"] if entrypoint else []), "ci-smoke:latest", argument)
+
+
 def publish(image, tag, platforms, directory):
     archives = {}
     for platform in platforms.split(","):
@@ -48,5 +61,21 @@ def publish(image, tag, platforms, directory):
     return digest(index)
 
 
+def main(command, path):
+    run("sudo", "apt-get", "update", "-qq")
+    run("sudo", "apt-get", "install", "-y", "--no-install-recommends", "skopeo")
+    if command == "smoke":
+        smoke(path, os.environ["PLATFORM"], os.environ["SMOKE_ENTRYPOINT"], os.environ["SMOKE_ARGUMENT"])
+        return
+    name, platforms = os.environ["IMAGE_NAME"], os.environ["PLATFORMS"]
+    if not re.fullmatch(r"[a-z0-9]+([._-][a-z0-9]+)*", name) or not re.fullmatch(r"linux/(amd64|arm64)|linux/amd64,linux/arm64", platforms):
+        raise ValueError("invalid image name or platforms")
+    image = f"ghcr.io/{os.environ['GITHUB_REPOSITORY'].lower()}/{name}"
+    tag = f"candidate-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+    result = publish(image, tag, platforms, path)
+    with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+        output.write(f"image={image}\ndigest={result}\n")
+
+
 if __name__ == "__main__":
-    print(publish(*sys.argv[1:]))
+    main(*sys.argv[1:])

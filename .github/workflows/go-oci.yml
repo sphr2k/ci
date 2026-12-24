@@ -1,4 +1,4 @@
-name: Go OCI reference (experimental)
+name: Go container image
 on:
   workflow_call:
     inputs:
@@ -12,24 +12,7 @@ on:
         description: Optional single package name below the caller repository
         type: string
         default: ''
-      publish-latest:
-        type: boolean
-        default: false
-      dockerfile:
-        description: Optional module-relative Dockerfile for multi-executable management images
-        type: string
-        default: ''
-      coordinated-release:
-        type: boolean
-        default: false
-      verify-in-finalizer:
-        description: Return attested candidates only, for the pinned coordinated release finalizer
-        type: boolean
-        default: false
       version:
-        type: string
-        default: ''
-      release-executables:
         type: string
         default: ''
       source-check-proof:
@@ -38,46 +21,9 @@ on:
       require-source-check-proof:
         type: boolean
         default: false
-    outputs:
-      image:
-        value: ${{ jobs.verify.outputs.image }}
-      digest:
-        value: ${{ jobs.verify.outputs.digest }}
-      candidate-image:
-        value: >-
-          ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
-          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
-          jobs.build.outputs.image || '' }}
-      candidate-digest:
-        value: >-
-          ${{ inputs.coordinated-release && inputs.verify-in-finalizer &&
-          jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
-          jobs.build.outputs.digest || '' }}
 permissions: {}
 jobs:
-  validate-inputs:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - env:
-          IMAGE_NAME: ${{ inputs.image-name }}
-          COORDINATED: ${{ inputs.coordinated-release }}
-        run: .ci/scripts/go-oci-image-name.sh "$GITHUB_REPOSITORY" "$IMAGE_NAME" "$COORDINATED" >/dev/null
-      - name: Require protected main for standalone candidates
-        if: "!inputs.coordinated-release && github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.ref_protected"
-        run: |
-          echo '::error title=Unprotected main::Candidates are only published from a protected main branch. Protect main, then re-run all jobs.'
-          exit 1
   check:
-    needs: validate-inputs
     permissions:
       contents: read
       packages: read
@@ -85,15 +31,14 @@ jobs:
     with:
       directory: ${{ inputs.directory }}
       proof: ${{ inputs.source-check-proof }}
-      standalone: ${{ !inputs.coordinated-release }}
       require-proof: ${{ inputs.require-source-check-proof }}
+  # Pull requests have no version. They only check the module.
   build:
     if: >-
-      !cancelled() && needs.validate-inputs.result == 'success' && needs.check.result == 'success' &&
-      github.ref == 'refs/heads/main' && !github.event.repository.private &&
-      ((inputs.coordinated-release && inputs.version != '' && github.ref_protected) ||
-       (!inputs.coordinated-release && github.ref_protected && github.event_name == 'push'))
-    needs: [check, validate-inputs]
+      !cancelled() && needs.check.result == 'success' &&
+      inputs.version != '' && github.ref == 'refs/heads/main' && github.ref_protected &&
+      !github.event.repository.private
+    needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -114,133 +59,65 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh go ko oras
+          tools: go ko oras
+          registry: true
       - uses: ./.ci/actions/go-cache
-        if: inputs.dockerfile == ''
         with:
           directory: ${{ inputs.directory }}
           scope: oci
           writer: ${{ inputs.image-name }}
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - if: inputs.dockerfile != ''
-        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      - name: Build candidate and resolve child manifests
-        id: publish
+      - id: publish
         env:
           DIRECTORY: ${{ inputs.directory }}
+          NAME: ${{ inputs.image-name }}
           TARGET: ${{ inputs.target }}
-          DOCKERFILE: ${{ inputs.dockerfile }}
-          RELEASE_VERSION: ${{ inputs.version }}
-          IMAGE_NAME: ${{ inputs.image-name }}
-          COORDINATED: ${{ inputs.coordinated-release }}
-        run: |
-          set -euo pipefail
-          [[ "$TARGET" =~ ^\./[a-zA-Z0-9_./-]+$ && "$TARGET" != *..* ]]
-          [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
-          cd "source/$DIRECTORY"
-          export KO_DOCKER_REPO
-          KO_DOCKER_REPO=$("$GITHUB_WORKSPACE/.ci/scripts/go-oci-image-name.sh" "$GITHUB_REPOSITORY" "$IMAGE_NAME" "$COORDINATED")
-          export CGO_ENABLED=0 GOTOOLCHAIN=local
-          tag="candidate-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          if [[ -z "$DOCKERFILE" ]]; then
-            release_args=()
-            if [[ -n "$RELEASE_VERSION" ]]; then
-              [[ "$RELEASE_VERSION" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]
-              export GOFLAGS="'-ldflags=-s -w -X main.version=$RELEASE_VERSION -X main.sourceRevision=$GITHUB_SHA'"
-              for option in image-annotation image-label; do
-                release_args+=("--$option=org.opencontainers.image.version=$RELEASE_VERSION")
-                release_args+=("--$option=org.opencontainers.image.revision=$GITHUB_SHA")
-              done
-            fi
-            ref=$(ko build --bare --sbom=none --platform=linux/amd64,linux/arm64 --tags "$tag" "${release_args[@]}" "$TARGET")
-            digest=${ref##*@}
-          else
-            [[ "$DOCKERFILE" =~ ^[a-zA-Z0-9][a-zA-Z0-9._/-]*$ && "$DOCKERFILE" != *..* && -f "$DOCKERFILE" ]]
-            version=${RELEASE_VERSION:-$GITHUB_SHA}
-            if [[ -n "$RELEASE_VERSION" ]]; then
-              [[ "$RELEASE_VERSION" =~ ^v(0|[1-9][0-9]*)[.](0|[1-9][0-9]*)[.](0|[1-9][0-9]*)$ ]]
-            fi
-            [[ "$version" =~ ^[0-9A-Za-z.+_-]+$ && "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
-            epoch=$(git show -s --format=%ct "$GITHUB_SHA")
-            if [[ -n "${RELEASE_VERSION:-}" ]]; then
-              image_output="type=image,name=$KO_DOCKER_REPO,push=true,push-by-digest=true,name-canonical=true,oci-mediatypes=true,rewrite-timestamp=true"
-            else
-              image_output="type=image,name=$KO_DOCKER_REPO:$tag,push=true,oci-mediatypes=true,rewrite-timestamp=true"
-            fi
-            docker buildx build --platform linux/amd64,linux/arm64 --file "$DOCKERFILE" \
-              --build-arg "RELEASE_VERSION=$version" --build-arg "SOURCE_REVISION=$GITHUB_SHA" \
-              --build-arg "SOURCE_DATE_EPOCH=$epoch" --build-arg BUILDKIT_MULTI_PLATFORM=1 \
-              --annotation "index:org.opencontainers.image.version=$version" \
-              --annotation "index:org.opencontainers.image.revision=$GITHUB_SHA" \
-              --provenance=false --sbom=false --output "$image_output" \
-              --metadata-file "$RUNNER_TEMP/go-oci-metadata.json" .
-            digest=$(jq -er '."containerimage.digest"' "$RUNNER_TEMP/go-oci-metadata.json")
-          fi
-          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
-          index=$(oras manifest fetch "$KO_DOCKER_REPO@$digest")
-          matrix=$(jq -ce '
-            .manifests | map({digest, arch:.platform.architecture, os:.platform.os}) |
-            select(length == 2 and ([.[].arch]|sort)==["amd64","arm64"] and all(.[]; .os=="linux" and (.digest|test("^sha256:[a-f0-9]{64}$")))) |
-            {include:map(. + {runner:(if .arch=="arm64" then "ubuntu-24.04-arm" else "ubuntu-24.04" end)})}
-          ' <<< "$index")
-          printf 'image=%s\ndigest=%s\nmatrix=%s\n' "$KO_DOCKER_REPO" "$digest" "$matrix" >> "$GITHUB_OUTPUT"
+          VERSION: ${{ inputs.version }}
+          GOTOOLCHAIN: local
+        run: >-
+          python3 -B .ci/scripts/release/go_image.py build --name "$NAME" --version "$VERSION" --target "$TARGET"
+          --module "source/$DIRECTORY"
+      # go.yml calls this workflow in a matrix, whose outputs would overwrite each other.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: go-oci-candidate-${{ inputs.image-name || 'root' }}
+          path: ${{ runner.temp }}/go-oci-candidate-${{ inputs.image-name || 'root' }}.json
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 30
   smoke:
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
     needs: build
+    if: "!cancelled() && needs.build.result == 'success'"
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
-    runs-on: ${{ matrix.runner }}
+    runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     timeout-minutes: 30
     permissions:
+      contents: read
       packages: read
     steps:
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - name: Native smoke by platform digest
-        env:
-          IMAGE: ${{ needs.build.outputs.image }}
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: ./.ci/actions/setup
+        with:
+          registry: true
+      - env:
           DIGEST: ${{ matrix.digest }}
-          ARCH: ${{ matrix.arch }}
-          RELEASE_VERSION: ${{ inputs.version }}
-          EXECUTABLES: ${{ inputs.release-executables }}
+          NAME: ${{ inputs.image-name }}
           TARGET: ${{ inputs.target }}
-          DOCKERFILE: ${{ inputs.dockerfile }}
-        run: |
-          set -euo pipefail
-          options=(--rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges --platform "linux/$ARCH")
-          ref="$IMAGE@$DIGEST"
-          if [[ -z "$RELEASE_VERSION" ]]; then
-            docker run "${options[@]}" "$ref" --version
-            exit 0
-          fi
-          docker pull --platform "linux/$ARCH" "$ref"
-          docker image inspect "$ref" | jq -e --arg version "$RELEASE_VERSION" --arg source "$GITHUB_SHA" '
-            .[0].Config.Labels | .["org.opencontainers.image.version"] == $version and
-            .["org.opencontainers.image.revision"] == $source' >/dev/null
-          if [[ -z "$EXECUTABLES" && -z "$DOCKERFILE" ]]; then EXECUTABLES="/ko-app/${TARGET##*/}"; fi
-          read -r -a executables <<< "$EXECUTABLES"
-          [[ ${#executables[@]} -gt 0 ]]
-          for executable in "${executables[@]}"; do
-            [[ "$executable" =~ ^/[a-zA-Z0-9_./-]+$ && "$executable" != *..* ]]
-            docker run "${options[@]}" --entrypoint "$executable" "$ref" --build-info |
-              jq -e --arg name "${executable##*/}" --arg version "$RELEASE_VERSION" --arg source "$GITHUB_SHA" \
-                '.name == $name and .version == $version and .sourceRevision == $source' >/dev/null
-          done
+          VERSION: ${{ inputs.version }}
+        run: >-
+          python3 -B .ci/scripts/release/go_image.py smoke --name "$NAME" --version "$VERSION" --target "$TARGET"
+          --digest "$DIGEST"
   platform-evidence:
-    if: "!cancelled() && needs.build.result == 'success' && needs.smoke.result == 'success'"
     needs: [build, smoke]
+    if: "!cancelled() && needs.build.result == 'success' && needs.smoke.result == 'success'"
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
@@ -257,16 +134,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh oras syft gh
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          tools: oras syft gh
+          registry: true
       - uses: ./.ci/actions/oci-evidence
         with:
           revision: ${{ job.workflow_sha }}
@@ -274,11 +145,11 @@ jobs:
           image: ${{ needs.build.outputs.image }}
           root: ${{ needs.build.outputs.digest }}
           subject: ${{ matrix.digest }}
-          platform: ${{ matrix.os }}/${{ matrix.arch }}
+          platform: ${{ matrix.platform }}
           workflow: ${{ job.workflow_ref }}
   index-evidence:
-    if: "!cancelled() && needs.build.result == 'success' && needs.smoke.result == 'success'"
     needs: [build, smoke]
+    if: "!cancelled() && needs.build.result == 'success' && needs.smoke.result == 'success'"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -292,16 +163,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh oras gh
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          tools: oras gh
+          registry: true
       - uses: ./.ci/actions/oci-evidence
         with:
           revision: ${{ job.workflow_sha }}
@@ -311,100 +176,3 @@ jobs:
           subject: ${{ needs.build.outputs.digest }}
           platform: index
           workflow: ${{ job.workflow_ref }}
-      # go.yml calls this workflow in a matrix, whose outputs would overwrite each other.
-      - name: Record the candidate's digest
-        if: inputs.coordinated-release && inputs.verify-in-finalizer
-        env:
-          NAME: ${{ inputs.image-name }}
-          IMAGE: ${{ needs.build.outputs.image }}
-          DIGEST: ${{ needs.build.outputs.digest }}
-        run: jq -n '{name:env.NAME, image:env.IMAGE, digest:env.DIGEST}' > "$RUNNER_TEMP/go-oci-candidate-${NAME:-root}.json"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: inputs.coordinated-release && inputs.verify-in-finalizer
-        with:
-          name: go-oci-candidate-${{ inputs.image-name || 'root' }}
-          path: ${{ runner.temp }}/go-oci-candidate-${{ inputs.image-name || 'root' }}.json
-          if-no-files-found: error
-          overwrite: true
-          retention-days: 30
-  verify:
-    if: >-
-      !cancelled() && !(inputs.coordinated-release && inputs.verify-in-finalizer) &&
-      needs.build.result == 'success' && needs.platform-evidence.result == 'success' &&
-      needs.index-evidence.result == 'success'
-    needs: [build, platform-evidence, index-evidence]
-    outputs:
-      image: ${{ needs.build.outputs.image }}
-      digest: ${{ needs.build.outputs.digest }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
-        with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh oras gh
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          IMAGE: ${{ needs.build.outputs.image }}
-          ROOT: ${{ needs.build.outputs.digest }}
-          WORKFLOW: ${{ job.workflow_ref }}
-          REVISION: ${{ job.workflow_sha }}
-        run: EVIDENCE_TRANSPORT=ghcr-v1 .ci/scripts/verify-oci.sh image "$IMAGE" "$ROOT" "$WORKFLOW" "$REVISION"
-  promote:
-    if: >-
-      !cancelled() && needs.build.result == 'success' && needs.verify.result == 'success' &&
-      !inputs.coordinated-release && inputs.publish-latest &&
-      github.ref_protected && github.ref == 'refs/heads/main'
-    needs: [build, verify]
-    concurrency:
-      group: image-latest-${{ needs.build.outputs.image }}
-      cancel-in-progress: false
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
-        with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh oras gh
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - env:
-          GH_TOKEN: ${{ github.token }}
-          IMAGE: ${{ needs.build.outputs.image }}
-          ROOT: ${{ needs.build.outputs.digest }}
-        run: |
-          set -euo pipefail
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" == "$GITHUB_SHA" ]]
-          oras tag "$IMAGE@$ROOT" "$GITHUB_SHA"
-          [[ "$(oras resolve "$IMAGE:$GITHUB_SHA")" == "$ROOT" ]]
-          oras tag "$IMAGE@$ROOT" latest
-          [[ "$(oras resolve "$IMAGE:latest")" == "$ROOT" ]]
-

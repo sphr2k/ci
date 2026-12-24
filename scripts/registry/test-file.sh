@@ -60,13 +60,7 @@ cmp manifest-1.json manifest-2.json
 export GITHUB_REF=refs/tags/v1.2.3
 if publish; then exit 1; fi
 test ! -e sign-request
-status=0
-"$base/publish.sh" --file "$work/receipt.json" sphr2k/ci/.github/workflows/go-cli.yml 1111111111111111111111111111111111111111 || status=$?
-test "$status" = 42
-test -s sign-request
-
 export GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=schedule
-rm sign-request
 if "$base/publish.sh" --file "$work/receipt.json" sphr2k/ci/.github/workflows/platform-kairos-approve.yml 1111111111111111111111111111111111111111; then exit 1; fi
 test ! -e sign-request
 status=0

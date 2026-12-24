@@ -6,6 +6,7 @@ import tempfile
 import unittest
 import zipfile
 
+import archive_index
 import tofu_provider
 
 REVISION = "a" * 40
@@ -54,7 +55,8 @@ class TofuProvider(unittest.TestCase):
             with zipfile.ZipFile(packages / f"terraform-provider-demo_0.1.0_{platform.replace('/', '_')}.zip") as archive:
                 self.assertEqual(archive.read("terraform-provider-demo_v0.1.0").decode(), f"0.1.0 {platform} 0 {native}")
 
-        digest = tofu_provider.assemble(packages, "demo", "0.1.0", REVISION, layout)
+        digest = archive_index.assemble(
+            tofu_provider.validate(packages, "demo", "0.1.0"), "v0.1.0", REVISION, *tofu_provider.TYPES[:2], layout, tofu_provider.TYPES[2])
 
         def manifest(reference):
             return json.loads(subprocess.check_output(["oras", "manifest", "fetch", "--oci-layout", f"{layout}@{reference}"]))

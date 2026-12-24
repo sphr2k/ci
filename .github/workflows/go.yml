@@ -126,8 +126,6 @@ jobs:
       directory: ${{ inputs.directory }}
       target: ${{ needs.targets.outputs.cli }}
       build-only: true
-      coordinated-release: true
-      verify-in-finalizer: true
       version: ${{ needs.plan.outputs.version }}
   cli:
     needs: [targets, plan, changes, proof, cli-build]
@@ -150,8 +148,6 @@ jobs:
       archives-id: ${{ needs.cli-build.outputs.archives-id }}
       require-source-check-proof: ${{ needs.targets.outputs.shared == 'true' && github.event_name != 'pull_request' }}
       source-check-proof: ${{ needs.proof.outputs.proof }}
-      coordinated-release: true
-      verify-in-finalizer: true
       version: ${{ needs.plan.outputs.version }}
 
   images:
@@ -176,8 +172,6 @@ jobs:
       image-name: ${{ matrix.image.name }}
       require-source-check-proof: ${{ needs.targets.outputs.shared == 'true' }}
       source-check-proof: ${{ needs.proof.outputs.proof }}
-      coordinated-release: true
-      verify-in-finalizer: true
       version: ${{ needs.plan.outputs.version }}
   # Outputs of a matrix job overwrite each other, so every image leaves its digest in an artifact.
   digests:
@@ -241,8 +235,8 @@ jobs:
       binary: ${{ needs.targets.outputs.binary }}
       product: ${{ inputs.product }}
       artifacts: ${{ needs.targets.outputs.artifacts }}
-      cli-image: ${{ needs.cli.outputs.candidate-image }}
-      cli-digest: ${{ needs.cli.outputs.candidate-digest }}
+      cli-image: ${{ needs.cli.outputs.image }}
+      cli-digest: ${{ needs.cli.outputs.digest }}
       runtime-image: ${{ needs.digests.outputs.runtime-image }}
       runtime-digest: ${{ needs.digests.outputs.runtime-digest }}
       images: ${{ needs.digests.outputs.images || needs.provider.outputs.images || '{}' }}

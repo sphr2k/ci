@@ -47,7 +47,7 @@ def fixture(*, single=False):
     for name, (repository, digest, source) in components.items():
         record["artifacts"][name] = {
             "repository": repository, "digest": digest, "mediaType": finalize.INDEX_TYPE,
-            "build": {"sourceRevision": source, "transport": "legacy", "signer": invocation(BUILDER, 99)},
+            "build": {"sourceRevision": source, "transport": "ghcr-v1", "signer": invocation(BUILDER, 99)},
         }
         policy["components"][name] = {
             "kind": "runtime", "repository": repository, "builders": {BUILDER: [PIN]},
@@ -78,32 +78,6 @@ class ContinuousReleaseTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "reuse is not qualified"):
             continuous.validate_record(REPO, self.record, self.policy)
 
-    def test_uses_original_builder_and_current_reuse_qualification(self):
-        with (
-            patch.object(continuous, "is_ancestor", return_value=True) as ancestor,
-            patch.object(finalize, "command") as command,
-            patch.object(continuous, "verify_test") as qualify,
-        ):
-            continuous.verify_components(REPO, self.record, self.policy)
-        ancestor.assert_called_once_with(REPO, PREVIOUS, SOURCE)
-        # Components verify concurrently, so select each call by its own source instead of by position.
-        by_source = {call.kwargs["env"]["GITHUB_SHA"]: call for call in command.call_args_list}
-        built, reused = by_source[SOURCE], by_source[PREVIOUS]
-        self.assertEqual(len(command.call_args_list), 2)
-        self.assertEqual(reused.kwargs["env"]["GITHUB_RUN_ID"], "99")
-        self.assertEqual(reused.args[2:4], (f"ghcr.io/{REPO}/worker", WORKER))
-        qualify.assert_called_once_with(REPO, SOURCE, self.record["qualification"], f"ghcr.io/{REPO}/worker",
-                                        WORKER, ["test-reused-artifact"])
-
-    def test_reused_build_cannot_replace_current_qualification(self):
-        with (
-            patch.object(continuous, "is_ancestor", return_value=True),
-            patch.object(finalize, "command"),
-            patch.object(continuous, "verify_test", side_effect=ValueError("missing qualification")),
-        ):
-            with self.assertRaisesRegex(ValueError, "missing qualification"):
-                continuous.verify_components(REPO, self.record, self.policy)
-
     def test_negatives_fail_closed_after_registry_verification(self):
         qualifier = self.record["qualification"]
         predicate = continuous.test_predicate(REPO, SOURCE, qualifier, continuous.release_tests(self.record))
@@ -127,27 +101,6 @@ class ContinuousReleaseTest(unittest.TestCase):
         self.assertIn(f"{IMAGE}@{RECORD}", command.call_args.args)
         self.assertEqual(command.call_args.args[command.call_args.args.index("--source") + 1], SOURCE)
         self.assertEqual(command.call_args.args[command.call_args.args.index("--revision") + 1], PIN)
-
-    def test_single_artifact_is_returned_as_direct_digest_and_main_is_resolved_once(self):
-        record, policy = fixture(single=True)
-        with (
-            patch.object(oci_record, "resolve", return_value=RECORD) as resolve,
-            patch.object(oci_record, "payload", return_value=json.dumps(record).encode()) as payload,
-            patch.object(finalize, "require_main_ancestor"),
-            patch.object(continuous, "verify_test"),
-            patch.object(continuous, "verify_components"),
-        ):
-            self.assertEqual(continuous.verify(REPO, "main", policy), {
-                "record": f"{IMAGE}@{RECORD}", "sourceRevision": SOURCE,
-                "artifacts": {"web": f"ghcr.io/{REPO}@{RUNTIME}"},
-            })
-            resolve.assert_called_once_with(IMAGE, "main")
-            payload.assert_called_once_with(IMAGE, RECORD)
-            resolve.reset_mock()
-            self.assertEqual(continuous.verify(REPO, RECORD, policy)["record"], f"{IMAGE}@{RECORD}")
-            resolve.assert_not_called()
-            with self.assertRaisesRegex(ValueError, "unexpected release source"):
-                continuous.verify(REPO, "sha-" + PREVIOUS, policy)
 
     def test_duplicate_fields_are_rejected(self):
         with self.assertRaisesRegex(ValueError, "duplicate JSON key"):
@@ -184,14 +137,6 @@ class GenericOCIComponentTest(unittest.TestCase):
 
     def test_adapter_requires_registry_native_evidence_and_current_tests(self):
         continuous.validate_record(REPO, self.record, self.policy)
-        with (
-            patch.object(continuous, "verify_oci_artifact") as original,
-            patch.object(continuous, "verify_test") as current,
-        ):
-            continuous.verify_components(REPO, self.record, self.policy)
-        original.assert_called_once_with(REPO, self.artifact, self.spec)
-        current.assert_called_once_with(REPO, SOURCE, self.record["qualification"], self.artifact["repository"],
-                                        self.artifact["digest"], ["service-tests"])
         self.artifact["build"]["transport"] = "legacy"
         with self.assertRaisesRegex(ValueError, "invalid component build source or evidence transport"):
             continuous.validate_record(REPO, self.record, self.policy)
@@ -281,8 +226,6 @@ class PromotionTest(unittest.TestCase):
         self.lose_write = None
         self.tip = SOURCE
         self.ancestry = True
-        self.verify_components = patch.object(continuous, "verify_components").start()
-        self.addCleanup(self.verify_components.stop)
         patches = (
             patch.object(continuous, "require_public_main", return_value=SOURCE),
             patch.object(continuous, "verify_test"),
@@ -318,13 +261,11 @@ class PromotionTest(unittest.TestCase):
         self.assertEqual(continuous.promote(REPO, RECORD, self.policy), f"{IMAGE}@{RECORD}")
         self.assertEqual(self.tagged, [ALIAS, "main"])
         self.assertEqual(self.aliases[ALIAS], RECORD)
-        self.verify_components.assert_not_called()
 
     def test_promote_skips_redundant_component_verification(self):
         with patch.object(continuous, "verified_record",
                           side_effect=[self.records[RECORD], self.records[OLD_RECORD]]) as verified:
             self.assertEqual(continuous.promote(REPO, RECORD, self.policy), f"{IMAGE}@{RECORD}")
-        self.verify_components.assert_not_called()
         self.assertEqual(verified.call_args_list[0].args, (REPO, RECORD, self.policy, SOURCE))
         self.assertEqual(verified.call_args_list[1].args, (REPO, OLD_RECORD, self.policy))
         self.assertEqual(verified.call_args_list[1].kwargs, {"predecessor": True})
@@ -443,8 +384,7 @@ class VulnerabilityScanPolicy(unittest.TestCase):
         for predicate, spec, message in ((bad, {}, "not skipped"), (bad, {"vulnerabilityScan": "off"}, "not skipped")):
             with self.assertRaisesRegex(ValueError, message):
                 continuous.require_vulnerability(predicate, spec, sboms)
-        with patch.dict(os.environ, RELEASE_VULNERABILITY_SCAN="true"), self.assertRaisesRegex(ValueError, "differs"):
-            continuous.require_scan_setting({})
+
 
 class ImageRecordPolicyTests(unittest.TestCase):
     def test_image_record_has_explicit_platform_digests_and_trusted_builder(self):
@@ -475,47 +415,7 @@ class ImageRecordPolicyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "image reuse"):
             continuous.validate_record(REPO, record, policy)
 
-    def test_image_verification_checks_registry_and_manifest_evidence(self):
-        record, policy = fixture(single=True)
-        artifact = record["artifacts"]["web"]
-        spec = policy["components"]["web"]
-        spec.update(kind="image", platforms=["linux/amd64"], buildTests=["smoke-linux-amd64"],
-                    qualificationTests=["image-inventory"])
-        artifact.update(mediaType=oci_record.MANIFEST_TYPE, platforms={"linux/amd64": artifact["digest"]})
-        artifact["build"]["transport"] = "ghcr-v1"
-        with patch.object(continuous.native_image, "verify", return_value=artifact["platforms"]) as registry, \
-             patch.object(continuous, "verify_image_evidence", return_value=b"inventory") as evidence, \
-             patch.object(continuous, "verify_test") as current:
-            continuous.verify_components(REPO, record, policy)
-            registry.assert_called_once_with(artifact["repository"], artifact["digest"], artifact["platforms"], artifact["mediaType"])
-            evidence.assert_called_once_with(REPO, artifact, spec, artifact["digest"])
-            current.assert_called_once()
-            evidence.side_effect = ValueError("bad evidence")
-            with self.assertRaisesRegex(ValueError, "bad evidence"):
-                continuous.verify_components(REPO, record, policy)
-
-    def test_index_requires_provenance_for_root_in_addition_to_child(self):
-        record, policy = fixture(single=True)
-        artifact = record["artifacts"]["web"]
-        spec = policy["components"]["web"]
-        spec.update(kind="image", platforms=["linux/amd64"], buildTests=["smoke-linux-amd64"],
-                    qualificationTests=["image-inventory"], reuseTests=[])
-        child = "sha256:" + "4" * 64
-        artifact.update(mediaType=continuous.native_image.INDEX, platforms={"linux/amd64": child})
-        artifact["build"]["transport"] = "ghcr-v1"
-        with patch.object(continuous.native_image, "verify", return_value=artifact["platforms"]), \
-             patch.object(continuous, "verify_image_provenance") as root, \
-             patch.object(continuous, "verify_image_evidence") as child_evidence, \
-             patch.object(continuous, "verify_test"):
-            continuous.verify_components(REPO, record, policy)
-            root.assert_called_once_with(REPO, artifact, artifact["digest"])
-            child_evidence.assert_called_once_with(REPO, artifact, spec, child)
-            root.side_effect = ValueError("untrusted root")
-            with self.assertRaisesRegex(ValueError, "untrusted root"):
-                continuous.verify_components(REPO, record, policy)
-
     def test_child_evidence_verifies_each_exact_subject_and_rejects_mismatched_sbom(self):
-        import hashlib
         record, policy = fixture(single=True)
         artifact = record["artifacts"]["web"]
         spec = policy["components"]["web"]

@@ -3,8 +3,10 @@
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
+
+import cli_archives
+import go_cli
 
 
 SCRIPTS = Path(__file__).resolve().parents[1]
@@ -49,14 +51,13 @@ func main() {
     for number in (1, 2):
         checkout, archives = root / f"checkout-{number}", root / f"archives-{number}"
         run("git", "clone", "--quiet", "--no-local", str(source), str(checkout))
-        run("bash", str(SCRIPTS / "build-cli.sh"), "fixture", "./cmd/fixture", str(archives), VERSION, revision, cwd=checkout)
-        run(sys.executable, str(SCRIPTS / "cli-archives.py"), str(archives), "fixture", "--smoke", "linux_amd64",
-            "--version", VERSION, "--source-revision", revision)
+        go_cli.build(checkout, "./cmd/fixture", "fixture", VERSION, revision, archives)
+        cli_archives.smoke(archives, "fixture", VERSION, revision)
         checksums.append((archives / "checksums.txt").read_bytes())
     if checksums[0] != checksums[1]:
         raise SystemExit("Independent builds of the same version and source produced different archives.")
     # Pull requests build without a version.
-    run("bash", str(SCRIPTS / "build-cli.sh"), "fixture", "./cmd/fixture", str(root / "archives-pr"), cwd=root / "checkout-1")
+    go_cli.build(root / "checkout-1", "./cmd/fixture", "fixture", "", revision, root / "archives-pr")
     print("Verified version, source, native execution and reproducible archive bytes")
 
 

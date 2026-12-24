@@ -78,23 +78,23 @@ class EvidencePolicyTest(unittest.TestCase):
             self.assertEqual(evidence["passedTests"], ["smoke-linux-amd64"])
         with self.assertRaises(ValueError):
             predicate("docker-image", "linux/arm64", REPO, COMMIT, RUN, ATTEMPT, WORKFLOW)
-        self.assertIn("go-test-race", predicate("image", "index", REPO, COMMIT, RUN, ATTEMPT, WORKFLOW)["passedTests"])
+        self.assertIn("check", predicate("image", "index", REPO, COMMIT, RUN, ATTEMPT, WORKFLOW)["passedTests"])
 
     def test_linux_qualification_claims_only_started_platforms(self):
         def passed(platform):
             return predicate("cli", platform, REPO, COMMIT, RUN, ATTEMPT, WORKFLOW, "linux")["passedTests"]
         self.assertEqual(passed("linux/arm64"), ["smoke-linux-arm64"])
         self.assertEqual(passed("darwin/arm64"), ["archive-validation-darwin-arm64"])
-        self.assertEqual([test for test in passed("index") if not test.startswith("go-")], [
-            "archive-validation-darwin-amd64", "archive-validation-darwin-arm64", "smoke-linux-amd64", "smoke-linux-arm64"])
+        self.assertEqual(passed("index"), [
+            "archive-validation-darwin-amd64", "archive-validation-darwin-arm64", "check", "smoke-linux-amd64", "smoke-linux-arm64"])
 
     def test_provider_claims_its_own_tests_and_only_started_platforms(self):
         def passed(platform):
             return predicate("provider", platform, REPO, COMMIT, RUN, ATTEMPT, WORKFLOW)["passedTests"]
         self.assertEqual(passed("linux/arm64"), ["smoke-linux-arm64"])
         self.assertEqual(passed("darwin/arm64"), ["archive-validation-darwin-arm64"])
-        self.assertEqual([test for test in passed("index") if not test.startswith("go-")], [
-            "archive-validation-darwin-arm64", "provider-check", "smoke-linux-amd64", "smoke-linux-arm64"])
+        self.assertEqual(passed("index"), [
+            "archive-validation-darwin-arm64", "check", "provider-check", "smoke-linux-amd64", "smoke-linux-arm64"])
 
     def test_archive_is_read_by_its_kind_and_digest(self):
         def read(kind, name, data=b"payload"):

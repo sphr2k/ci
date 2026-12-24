@@ -65,8 +65,8 @@ def tests(kind, platform, cli_qualification="native"):
         return [check(platform)]
     if kind == "docker-image":
         return ["smoke-linux-amd64"]
-    # The Go checks cover a provider's builder, `provider-check` the provider built from it.
-    return sorted(["go-test-race", "go-vet", "go-mod-verify", "go-lint"] + ["provider-check"] * (kind == "provider") + [check(p) for p in platforms(kind)])
+    # `check` is the product's own task. It covers a provider's builder, `provider-check` the provider built from it.
+    return sorted(["check"] + ["provider-check"] * (kind == "provider") + [check(p) for p in platforms(kind)])
 
 def invocation_uri(repo, run, attempt):
     require(re.fullmatch(r"[0-9]+", run) and re.fullmatch(r"[0-9]+", attempt), "invalid run")

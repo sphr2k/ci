@@ -14,12 +14,6 @@ on:
         description: The only stack to run, for a dispatch. Empty runs the changed ones.
         type: string
         default: ''
-      runner_label:
-        type: string
-        default: ubuntu-24.04
-      runner_environment:
-        type: string
-        default: github-hosted
       state_bucket:
         description: >-
           Bucket shared by all stacks. Sets the S3 backend's bucket and its key
@@ -45,7 +39,7 @@ jobs:
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.pull_request.base.ref == 'main') ||
        ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
-    runs-on: ${{ inputs.runner_label }}
+    runs-on: ${{ vars.RUNNER_SMALL || 'runcloud-standard-2' }}
     timeout-minutes: 5
     permissions:
       contents: read
@@ -78,7 +72,7 @@ jobs:
       matrix:
         stack: ${{ fromJSON(needs.select.outputs.stacks) }}
     name: ${{ matrix.stack }}
-    runs-on: ${{ inputs.runner_label }}
+    runs-on: ${{ vars.RUNNER_SMALL || 'runcloud-standard-2' }}
     timeout-minutes: 40
     concurrency:
       group: tofu-stack-${{ matrix.stack }}-${{ github.event_name == 'push' && 'main' || github.event.pull_request.number }}
@@ -91,16 +85,13 @@ jobs:
       packages: read
       pull-requests: write
     steps:
-      - name: Require immutable workflow and expected runner
+      - name: Require immutable workflow
         env:
           CALLABLE_REF: ${{ job.workflow_ref }}
           CALLABLE_SHA: ${{ job.workflow_sha }}
-          EXPECTED_RUNNER: ${{ inputs.runner_environment }}
-          ACTUAL_RUNNER: ${{ runner.environment }}
           STATE_BUCKET: ${{ inputs.state_bucket }}
         run: |
           [[ "$CALLABLE_SHA" =~ ^[a-f0-9]{40}$ && "$CALLABLE_REF" == *@"$CALLABLE_SHA" ]]
-          [[ "$EXPECTED_RUNNER" == "$ACTUAL_RUNNER" ]]
           [[ "$STATE_BUCKET" =~ ^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$ ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:

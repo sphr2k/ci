@@ -1,15 +1,11 @@
 name: Check a private repository and publish its image
-# For private repositories, whose jobs run on a runner provider that
-# scripts/ci_runner.py selects. The image job takes its permissions from the
-# caller: contents: read for a pull request, plus packages: write and
-# id-token: write to publish.
+# For private repositories. The jobs run on the provider that
+# scripts/ci_runner.py selects with the caller's RUNNER_* variables. The image
+# job takes its permissions from the caller: contents: read for a pull request,
+# plus packages: write and id-token: write to publish.
 on:
   workflow_call:
     inputs:
-      runner:
-        description: Runner label, for example from vars.RUNNER_MEDIUM
-        type: string
-        required: true
       image:
         description: Image name with registry and without tag. Empty only runs the checks
         type: string
@@ -39,7 +35,7 @@ on:
 jobs:
   check:
     if: github.event.repository.private
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ vars.RUNNER_MEDIUM || 'runcloud-standard-4' }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -55,7 +51,7 @@ jobs:
   image:
     needs: check
     if: inputs.image != ''
-    runs-on: ${{ inputs.runner }}
+    runs-on: ${{ vars.RUNNER_MEDIUM || 'runcloud-standard-4' }}
     timeout-minutes: 45
     outputs:
       digest: ${{ steps.publish.outputs.digest }}

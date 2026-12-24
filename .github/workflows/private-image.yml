@@ -1,0 +1,91 @@
+name: Build, test and publish a private image
+# For private repositories, whose jobs run on a runner provider that
+# scripts/ci_runner.py selects. The job takes its permissions from the caller:
+# contents: read to check a pull request, plus packages: write and
+# id-token: write to publish.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        description: Runner label, for example from vars.RUNNER_MEDIUM
+        type: string
+        required: true
+      image:
+        description: Image name with registry and without tag
+        type: string
+        required: true
+      dockerfile:
+        type: string
+        default: Dockerfile
+      revision-arg:
+        description: Build argument that receives the commit
+        type: string
+        default: ''
+      test:
+        description: Python script of the caller. It gets the built image as its argument
+        type: string
+        required: true
+      gates:
+        description: Names of the passed tests in the signed test result, separated by spaces. The caller runs them before this job
+        type: string
+        required: true
+      publish:
+        description: Push the tested image from main and sign it with its test result
+        type: boolean
+        default: false
+    outputs:
+      digest:
+        value: ${{ jobs.image.outputs.digest }}
+jobs:
+  image:
+    if: github.event.repository.private
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    outputs:
+      digest: ${{ steps.publish.outputs.digest }}
+    env:
+      TAG: ${{ inputs.image }}:sha-${{ github.sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc
+        with:
+          context: .
+          file: ${{ inputs.dockerfile }}
+          platforms: linux/amd64
+          load: true
+          provenance: false
+          tags: ${{ env.TAG }}
+          build-args: ${{ inputs.revision-arg != '' && format('{0}={1}', inputs.revision-arg, github.sha) || '' }}
+      - name: Test the image
+        env:
+          TEST: ${{ inputs.test }}
+        run: python3 -B "$TEST" "$TAG"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: inputs.publish && github.ref == 'refs/heads/main'
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        if: inputs.publish && github.ref == 'refs/heads/main'
+        with:
+          install: false
+          cache: false
+      - if: inputs.publish && github.ref == 'refs/heads/main'
+        run: .ci/scripts/install-tools.sh cosign
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        if: inputs.publish && github.ref == 'refs/heads/main'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish the tested image with its test result
+        id: publish
+        if: inputs.publish && github.ref == 'refs/heads/main'
+        env:
+          GATES: ${{ inputs.gates }}
+        run: python3 -B .ci/scripts/release/private_image.py

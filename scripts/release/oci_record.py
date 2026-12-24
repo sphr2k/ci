@@ -14,7 +14,6 @@ ARTIFACT_TYPE = "application/vnd.sphr2k.release.v1+json"
 MANIFEST_TYPE = "application/vnd.oci.image.manifest.v1+json"
 TITLE = "release.json"
 SIGNER = "sphr2k/ci/.github/workflows/release-finalize.yml"
-ISSUER = "https://token.actions.githubusercontent.com"
 MAX_RECORD = 256 * 1024
 
 
@@ -43,15 +42,6 @@ def resolve(image, tag):
         raise RuntimeError(f"cannot resolve OCI release record: {stderr}") from error
     require(DIGEST.fullmatch(digest), "invalid OCI release record digest")
     return digest
-
-
-def signature(image, digest, repo, source, signer_revision):
-    from finalize import command
-    command("cosign", "verify", "--certificate-oidc-issuer", ISSUER,
-            "--certificate-identity", f"https://github.com/{SIGNER}@{signer_revision}",
-            "--certificate-github-workflow-repository", repo,
-            "--certificate-github-workflow-ref", "refs/heads/main",
-            "--certificate-github-workflow-sha", source, f"{image}@{digest}")
 
 
 def payload(image, digest):
@@ -86,8 +76,8 @@ def prepare_layout(root, layout, data):
     return digest_of(exported.read_bytes())
 
 
-def read(repo, tag, source, trusted_revisions=None):
-    from finalize import REVISION, require, require_main_ancestor
+def read(repo, tag, source, trusted_revision):
+    from finalize import require
     image = repository(repo)
     digest = resolve(image, record_tag(tag))
     if digest is None:
@@ -100,18 +90,8 @@ def read(repo, tag, source, trusted_revisions=None):
     require(record.get("version") == version and record.get("product", "") == product and
             record.get("sourceRevision") == source and
             record.get("sourceRef") == "refs/heads/main", "OCI release record identity mismatch")
-    signer = record.get("recordSigner", "")
-    require(isinstance(signer, str) and REVISION.fullmatch(signer), "invalid OCI record signer revision")
-    if trusted_revisions is None:
-        require_main_ancestor("sphr2k/ci", signer)
-    else:
-        require(signer in trusted_revisions, "untrusted OCI record signer revision")
-    transport = record.get("evidence", {}).get("transport", "legacy")
-    require(transport in ("legacy", "ghcr-v1"), "unsupported evidence transport")
-    if transport == "ghcr-v1":
-        verify_registry(image, digest, repo, source, signer, record)
-    else:
-        signature(image, digest, repo, source, signer)
+    require(record.get("recordSigner") == trusted_revision, "untrusted OCI record signer revision")
+    verify_registry(image, digest, repo, source, trusted_revision, record)
     return data
 
 
@@ -141,7 +121,6 @@ def publish(repo, tag, source, signer, path, *, stage_only=False):
                 upload(f"{layout}:record", f"{image}:{stage}")
             require(resolve(image, stage) == digest, "staged OCI release record changed")
             record = json.loads(expected)
-            require(record["evidence"]["transport"] == "ghcr-v1", "expected registry-native release")
             if stage_only and existing is None:
                 command(str(SCRIPTS / "registry" / "publish.sh"), image, digest, SIGNER, signer, capture=False)
             verify_registry(image, digest, repo, source, signer, record)
@@ -150,4 +129,4 @@ def publish(repo, tag, source, signer, path, *, stage_only=False):
             set_alias({"repository": image, "digest": digest}, record_tag(tag))
         else:
             require(current == digest, "immutable OCI release record tag conflict")
-        require(read(repo, tag, source, {signer}) == expected, "published OCI release record changed")
+        require(read(repo, tag, source, signer) == expected, "published OCI release record changed")

@@ -14,9 +14,6 @@ on:
       image-name:
         type: string
         required: true
-      additional-cache-scope:
-        type: string
-        default: ''
       smoke-argument:
         type: string
         default: --version
@@ -52,14 +49,6 @@ jobs:
     permissions:
       contents: read
     steps:
-      - name: Validate the platform list
-        env:
-          PLATFORMS: ${{ inputs.platforms }}
-        run: |
-          case "$PLATFORMS" in
-            linux/amd64|linux/arm64|linux/amd64,linux/arm64) ;;
-            *) printf 'Unsupported platform list: %s\n' "$PLATFORMS" >&2; exit 1 ;;
-          esac
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -74,10 +63,8 @@ jobs:
             *.platform=linux/${{ matrix.arch }}
             *.output=type=oci,dest=image.tar
             *.cache-from=type=gha,scope=${{ inputs.image-name }}-${{ matrix.arch }}
-            ${{ inputs.additional-cache-scope != '' && format('*.cache-from+=type=gha,scope={0}-{1}', inputs.additional-cache-scope, matrix.arch) || '' }}
             *.cache-to=type=gha,scope=${{ inputs.image-name }}-${{ matrix.arch }},mode=max
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        if: inputs.evidence-policy != ''
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
@@ -86,26 +73,12 @@ jobs:
       - name: Preserve the runtime index as the published root
         if: inputs.evidence-policy != ''
         run: python3 -B .ci/scripts/release/wrap_image_archive.py image.tar
-      - name: Smoke-test the OCI archive
+      - name: Start the image from the OCI archive
         env:
-          ARCH: ${{ matrix.arch }}
+          PLATFORM: linux/${{ matrix.arch }}
           SMOKE_ARGUMENT: ${{ inputs.smoke-argument }}
           SMOKE_ENTRYPOINT: ${{ inputs.smoke-entrypoint }}
-        run: |
-          set -euo pipefail
-          entrypoint=()
-          if [[ -n "$SMOKE_ENTRYPOINT" ]]; then
-            entrypoint=(--entrypoint "$SMOKE_ENTRYPOINT")
-          fi
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends skopeo
-          archive="oci-archive:image.tar"
-          index=$(skopeo inspect --raw "$archive")
-          jq -e --arg platform "linux/$ARCH" '[.manifests[] | select(.platform.os != "unknown") | .platform |
-            "\(.os)/\(.architecture)"] == [$platform]' <<< "$index"
-          skopeo --override-os linux --override-arch "$ARCH" copy "$archive" docker-daemon:ci-smoke:latest
-          docker run --rm --platform "linux/$ARCH" --network none --read-only \
-            --cap-drop ALL --security-opt no-new-privileges "${entrypoint[@]}" ci-smoke:latest "$SMOKE_ARGUMENT"
+        run: python3 -B .ci/scripts/publish_image.py smoke image.tar
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish-on-dispatch)) && github.ref == 'refs/heads/main' && !github.event.repository.private
         with:
@@ -136,30 +109,21 @@ jobs:
         with:
           name: docker-oci-${{ inputs.image-name }}-arm64
           path: ${{ runner.temp }}/arm64
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/setup
+        with:
+          registry: true
       - name: Publish the tested OCI archives
         id: publish
         env:
           IMAGE_NAME: ${{ inputs.image-name }}
           PLATFORMS: ${{ inputs.platforms }}
-        run: |
-          set -euo pipefail
-          [[ "$IMAGE_NAME" =~ ^[a-z0-9]+([._-][a-z0-9]+)*$ ]]
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends skopeo
-          image="ghcr.io/${GITHUB_REPOSITORY,,}/$IMAGE_NAME"
-          digest=$(python3 -B .ci/scripts/publish_image.py "$image" "candidate-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" "$PLATFORMS" "$RUNNER_TEMP")
-          printf 'image=%s\ndigest=%s\n' "$image" "$digest" >> "$GITHUB_OUTPUT"
+        run: python3 -B .ci/scripts/publish_image.py publish "$RUNNER_TEMP"
   evidence:
     needs: [build, publish]
     if: >-
@@ -172,7 +136,7 @@ jobs:
       packages: write
       id-token: write
     outputs:
-      candidate: ${{ steps.candidate.outputs.descriptor }}
+      candidate: ${{ steps.identity.outputs.descriptor }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -180,16 +144,10 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh oras syft gh
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          tools: oras syft gh
+          registry: true
       - name: Validate published candidate
         id: identity
         env:
@@ -200,10 +158,7 @@ jobs:
           COMPONENT: ${{ inputs.image-name }}
           IMAGE_REPOSITORY: ${{ needs.publish.outputs.image }}
           IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
-        run: |
-          python3 -B .ci/scripts/release/image_build.py candidate
-          descriptor=$(sed -n 's/^descriptor=//p' "$GITHUB_OUTPUT")
-          jq -e '.mediaType == "application/vnd.oci.image.index.v1+json"' <<< "$descriptor" >/dev/null
+        run: python3 -B .ci/scripts/release/image_build.py
       - uses: ./.ci/actions/oci-evidence
         with:
           revision: ${{ job.workflow_sha }}
@@ -222,7 +177,3 @@ jobs:
           subject: ${{ needs.publish.outputs.digest }}
           platform: index
           workflow: ${{ job.workflow_ref }}
-      - id: candidate
-        env:
-          DESCRIPTOR: ${{ steps.identity.outputs.descriptor }}
-        run: printf 'descriptor=%s\n' "$DESCRIPTOR" >> "$GITHUB_OUTPUT"

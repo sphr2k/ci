@@ -1,7 +1,6 @@
 """Describe a native image candidate from immutable registry bytes and trusted build context."""
 import json
 import os
-import sys
 
 import continuous as release
 import finalize
@@ -69,19 +68,13 @@ def context():
     return repo, source, signer, name, spec
 
 
-def main(operation):
+def main():
     repo, source, signer, name, spec = context()
-    if operation == "prepare":
-        result = {"image": spec["repository"]}
-    elif operation == "candidate":
-        result = {"descriptor": candidate(repo, source, signer, name, spec, os.environ["IMAGE_DIGEST"],
-                                          os.environ["IMAGE_REPOSITORY"])}
-    else:
-        raise ValueError("unsupported native image operation")
-    with open(os.environ["GITHUB_OUTPUT"], "a") as output:
-        for key, value in result.items():
-            print(f"{key}={value if isinstance(value, str) else json.dumps(value, separators=(',', ':'), sort_keys=True)}", file=output)
+    descriptor = candidate(repo, source, signer, name, spec, os.environ["IMAGE_DIGEST"], os.environ["IMAGE_REPOSITORY"])
+    # The evidence is bound to an index.
+    finalize.require(descriptor["mediaType"] == native_image.INDEX, "expected an image index")
+    finalize.outputs({"descriptor": json.dumps(descriptor, separators=(",", ":"), sort_keys=True)})
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    main()

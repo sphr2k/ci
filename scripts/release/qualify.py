@@ -1,18 +1,16 @@
 """Qualify prebuilt OCI packages without executing or rebuilding their contents."""
-import argparse
 import base64
 import copy
 import hashlib
-import json
 import os
-import re
 from pathlib import Path
 import subprocess
 import tempfile
 
 import continuous as release
+import native_image
 import oci_record
-from finalize import DIGEST, record_text, require, require_main_ancestor
+from finalize import DIGEST, outputs, record_text, require, require_main_ancestor
 
 
 WORKFLOW = "sphr2k/ci/.github/workflows/qualify-continuous.yml"
@@ -52,14 +50,8 @@ def verify_blobs(image, manifest):
             path.unlink()
 
 
-def assess_inventory(spdx, scan=False):
-    require(not scan, "in-run scanning is unsupported")
-    return release.skipped_scan(spdx)
-
 def qualify(repo, record, policy, *, stage=False):
     release.validate_record(repo, record, policy)
-    require(os.environ.get("RELEASE_VULNERABILITY_SCAN") == "false",
-            "scan setting differs from policy")
     source = release.require_public_main(repo)
     signer = record["qualification"]
     require(source == record["sourceRevision"] and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
@@ -103,7 +95,7 @@ def qualify(repo, record, policy, *, stage=False):
                     release.is_ancestor(repo, original, source), "unverified reuse identity")
             tests.append("oci-previous-release")
         if kind == "image":
-            platforms = release.native_image.verify(package, artifact["digest"], artifact["platforms"], artifact["mediaType"])
+            platforms = native_image.verify(package, artifact["digest"], artifact["platforms"], artifact["mediaType"])
             if artifact["digest"] not in platforms.values():
                 release.verify_image_provenance(repo, artifact, artifact["digest"])
             for child in platforms.values():
@@ -139,18 +131,12 @@ def qualify(repo, record, policy, *, stage=False):
         return release.stage(repo, record, policy, layout, digest, predicate)
 
 
-def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--stage", action="store_true",
-                        help="prepare, stage and sign the release record after component qualification")
-    args = parser.parse_args(argv)
+def main():
     repo = os.environ["GITHUB_REPOSITORY"]
     policy = release.read_record(os.environ["RELEASE_POLICY"].encode())
     record = combine(repo, release.read_record(os.environ["RELEASE_RECORD"].encode()),
                      release.read_record(os.environ.get("RELEASE_CANDIDATES", "{}").encode()), policy)
-    result = qualify(repo, record, policy, stage=args.stage)
-    if args.stage:
-        print(json.dumps({"digest": result["digest"]}, sort_keys=True))
+    outputs({"digest": qualify(repo, record, policy, stage=True)["digest"]})
 
 
 if __name__ == "__main__":

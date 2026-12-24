@@ -12,9 +12,6 @@ on:
         description: JSON object of additional named immutable component descriptors
         type: string
         default: '{}'
-      vulnerability-scan:
-        type: boolean
-        default: false
     outputs:
       digest:
         value: ${{ jobs.qualify.outputs.digest }}
@@ -42,27 +39,17 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh gh oras cosign
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
-      - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
+          tools: gh oras
+          registry: true
+          signing: true
       - id: stage
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_POLICY: ${{ inputs.policy }}
           RELEASE_RECORD: ${{ inputs.record }}
           RELEASE_CANDIDATES: ${{ inputs.candidates }}
-          RELEASE_VULNERABILITY_SCAN: ${{ inputs.vulnerability-scan }}
           QUALIFIER_SHA: ${{ job.workflow_sha }}
           QUALIFIER_WORKFLOW: ${{ job.workflow_repository }}/${{ job.workflow_file_path }}
-        run: |
-          set -euo pipefail
-          result=$(python3 -B .ci/scripts/release/qualify.py --stage)
-          printf 'digest=%s\n' "$(jq -er .digest <<< "$result")" >> "$GITHUB_OUTPUT"
+        run: python3 -B .ci/scripts/release/qualify.py

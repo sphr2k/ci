@@ -38,15 +38,15 @@ class OCIReleaseRecordTest(unittest.TestCase):
         with (
             patch.object(oci_record, "resolve", return_value="sha256:" + "a" * 64),
             patch.object(oci_record, "payload", return_value=record),
-            patch.object(oci_record, "signature") as signature,
+            patch.object(oci_record, "verify_registry") as signature,
         ):
             with self.assertRaisesRegex(ValueError, "untrusted"):
-                oci_record.read(REPO, VERSION, SOURCE, {"f" * 40})
+                oci_record.read(REPO, VERSION, SOURCE, "f" * 40)
             with self.assertRaisesRegex(ValueError, "identity mismatch"):
-                oci_record.read(REPO, VERSION, "f" * 40, {SHARED})
+                oci_record.read(REPO, VERSION, "f" * 40, SHARED)
             signature.assert_not_called()
-            self.assertEqual(oci_record.read(REPO, VERSION, SOURCE, {SHARED}), record)
-            self.assertEqual(signature.call_args.args[-3:], (REPO, SOURCE, SHARED))
+            self.assertEqual(oci_record.read(REPO, VERSION, SOURCE, SHARED), record)
+            self.assertEqual(signature.call_args.args[2:5], (REPO, SOURCE, SHARED))
 
     def test_product_records_cannot_stand_in_for_each_other(self):
         record = json.dumps({"product": "platform", "version": VERSION, "sourceRevision": SOURCE,
@@ -54,15 +54,15 @@ class OCIReleaseRecordTest(unittest.TestCase):
         with (
             patch.object(oci_record, "resolve", return_value="sha256:" + "a" * 64) as resolve,
             patch.object(oci_record, "payload", return_value=record),
-            patch.object(oci_record, "signature"),
+            patch.object(oci_record, "verify_registry"),
         ):
-            self.assertEqual(oci_record.read(REPO, f"platform/{VERSION}", SOURCE, {SHARED}), record)
+            self.assertEqual(oci_record.read(REPO, f"platform/{VERSION}", SOURCE, SHARED), record)
             self.assertEqual(resolve.call_args.args[1], f"platform-{VERSION}")
             for tag in (VERSION, f"forge/{VERSION}"):
                 with self.assertRaisesRegex(ValueError, "identity mismatch"):
-                    oci_record.read(REPO, tag, SOURCE, {SHARED})
+                    oci_record.read(REPO, tag, SOURCE, SHARED)
 
-    def test_only_exact_registry_not_found_allows_legacy_lookup(self):
+    def test_only_exact_registry_not_found_means_missing(self):
         image = oci_record.repository(REPO)
         prefix = f"Error response from registry: failed to resolve digest: {image}:{VERSION}: "
         with patch.object(subprocess, "run", return_value=subprocess.CompletedProcess([], 1, b"", (prefix + "not found\n").encode())):
@@ -80,19 +80,3 @@ class OCIReleaseRecordTest(unittest.TestCase):
             self.assertEqual(oci_record.resolve(image, VERSION), digest)
             self.assertEqual(run.call_count, 2)
 
-    def test_registry_transport_never_retries_with_a_legacy_signature(self):
-        record = {"version": VERSION, "sourceRevision": SOURCE, "sourceRef": "refs/heads/main",
-                  "recordSigner": SHARED, "evidence": {"transport": "ghcr-v1", "runId": "123", "runAttempt": "1"}}
-        with (
-            patch.object(oci_record, "resolve", return_value="sha256:" + "a" * 64),
-            patch.object(oci_record, "payload", side_effect=lambda *a: json.dumps(record).encode()),
-            patch.object(oci_record, "signature") as legacy,
-            patch("finalize.command", side_effect=subprocess.CalledProcessError(1, "gh")) as verify,
-        ):
-            with self.assertRaises(subprocess.CalledProcessError):
-                oci_record.read(REPO, VERSION, SOURCE, {SHARED})
-            self.assertIn(oci_record.SIGNER, verify.call_args.args)
-            record["evidence"]["transport"] = "unknown"
-            with self.assertRaisesRegex(ValueError, "unsupported evidence"):
-                oci_record.read(REPO, VERSION, SOURCE, {SHARED})
-            legacy.assert_not_called()

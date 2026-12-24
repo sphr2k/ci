@@ -15,7 +15,6 @@ from types import SimpleNamespace
 
 import finalize
 import oci_record
-import native_image
 
 sys.path.insert(0, str(finalize.SCRIPTS))
 import evidence
@@ -78,12 +77,6 @@ def validate_scan_policy(spec):
 def skipped_scan(inventory):
     return {"result": "SKIPPED", "threshold": "none", "scanner": "none",
             "sbomSha256": hashlib.sha256(inventory).hexdigest(), "reportSha256": hashlib.sha256(b"skipped").hexdigest()}
-
-
-def require_scan_setting(spec):
-    validate_scan_policy(spec)
-    finalize.require(os.environ.get("RELEASE_VULNERABILITY_SCAN") == "false", "scan setting differs from policy")
-    return False
 
 
 def require_vulnerability(predicate, spec, sboms):
@@ -177,8 +170,7 @@ def validate_record(repo, record, policy):
                          artifact["mediaType"] == media_type, "unexpected component repository, digest or media type")
         build = artifact["build"]
         fields(build, "sourceRevision transport signer", "invalid component build")
-        transports = ("ghcr-v1",) if spec["kind"] in ("oci", "image") else ("legacy", "ghcr-v1")
-        finalize.require(matches(finalize.REVISION, build["sourceRevision"]) and build["transport"] in transports,
+        finalize.require(matches(finalize.REVISION, build["sourceRevision"]) and build["transport"] == "ghcr-v1",
                          "invalid component build source or evidence transport")
         validate_invocation(build["signer"], spec["builders"])
         if spec["kind"] in ("oci", "image"):
@@ -320,46 +312,10 @@ def verify_existing_oci(repo, artifact, kind):
     signer = build["signer"]
     environment = dict(os.environ, GITHUB_REPOSITORY=repo, GITHUB_REF=SOURCE_REF,
                        GITHUB_SHA=build["sourceRevision"], GITHUB_RUN_ID=signer["runId"],
-                       GITHUB_RUN_ATTEMPT=signer["runAttempt"], EVIDENCE_TRANSPORT=build["transport"],
-                       CLI_QUALIFICATION="linux", RELEASE_CLI_ARCHIVES="", PYTHONDONTWRITEBYTECODE="1")
+                       GITHUB_RUN_ATTEMPT=signer["runAttempt"], PYTHONDONTWRITEBYTECODE="1")
     finalize.command(str(finalize.SCRIPTS / "verify-oci.sh"), kind, artifact["repository"], artifact["digest"],
                      f"{signer['workflow']}@{signer['revision']}", signer["revision"],
                      env=environment, capture=False, output=sys.stderr)
-
-
-def verify_components(repo, record, policy):
-    source = record["sourceRevision"]
-
-    def verify_one(item):
-        name, artifact = item
-        spec = policy["components"][name]
-        image, digest = artifact["repository"], artifact["digest"]
-        build = artifact["build"]
-        original = build["sourceRevision"]
-        reused = original != source
-        if reused:
-            finalize.require(is_ancestor(repo, original, source), "reused build is outside the release source history")
-        verified = None
-        if spec["kind"] == "oci":
-            verified = verify_oci_artifact(repo, artifact, spec)
-        elif spec["kind"] == "image":
-            platforms = native_image.verify(image, digest, artifact["platforms"], artifact["mediaType"])
-            if digest not in platforms.values():
-                verify_image_provenance(repo, artifact, digest)
-            for child in platforms.values():
-                verify_image_evidence(repo, artifact, spec, child)
-        else:
-            verify_existing_oci(repo, artifact, "image" if spec["kind"] == "runtime" else "cli")
-        current_tests = set(spec.get("qualificationTests", []))
-        if reused:
-            current_tests.update(spec["reuseTests"])
-        if current_tests:
-            verify_test(repo, source, record["qualification"], image, digest, sorted(current_tests))
-        return name, verified
-
-    # Each component is independent. Results keep the record order, and the first failure fails the record.
-    return {name: verified for name, verified in parallel(verify_one, list(record["artifacts"].items()))
-            if verified is not None}
 
 
 def release_tests(record):
@@ -382,21 +338,6 @@ def verified_record(repo, digest, policy, source=None, *, predecessor=False):
     return record
 
 
-def verify(repo, reference, policy):
-    source = reference.removeprefix("sha-") if reference.startswith("sha-") else None
-    if reference == "main" or matches(finalize.REVISION, source):
-        reference = oci_record.resolve(oci_record.repository(repo), reference)
-        finalize.require(reference is not None, "continuous release alias does not exist")
-    record = verified_record(repo, reference, policy, source)
-    finalize.require_main_ancestor(repo, record["sourceRevision"])
-    verify_components(repo, record, policy)
-    return {
-        "record": f"{oci_record.repository(repo)}@{reference}",
-        "sourceRevision": record["sourceRevision"],
-        "artifacts": {name: f"{spec['repository']}@{spec['digest']}" for name, spec in record["artifacts"].items()},
-    }
-
-
 def require_public_main(repo):
     source = os.environ.get("GITHUB_SHA", "")
     finalize.require(os.environ.get("GITHUB_ACTIONS") == "true" and os.environ.get("GITHUB_REPOSITORY") == repo and
@@ -411,7 +352,7 @@ def promote(repo, digest, policy, channel="main"):
     data = channel != "main"
     finalize.require(matches(NAME, channel) and (not data or channel.endswith("-main")), "invalid release channel")
     source = require_public_main(repo)
-    record = verified_record(repo, digest, policy, source)
+    verified_record(repo, digest, policy, source)
     image = oci_record.repository(repo)
     immutable = "sha-" + source
     current = oci_record.resolve(image, channel)
@@ -484,44 +425,11 @@ def stage(repo, record, policy, layout, digest, predicate):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repository", required=True)
-    parser.add_argument("--policy", type=Path, required=True)
-    sub = parser.add_subparsers(dest="operation", required=True)
-    prepare = sub.add_parser("prepare", help="verify components and create an unsigned local OCI layout")
-    staging = sub.add_parser("stage", help="prepare, stage and sign the record without advancing aliases")
-    staging.add_argument("--record", type=Path, required=True)
-    prepare.add_argument("--record", type=Path, required=True)
-    prepare.add_argument("--layout", type=Path, required=True)
-    inspect = sub.add_parser("verify", help="verify a pinned record or resolve main once")
-    inspect.add_argument("--reference", required=True)
-    publish = sub.add_parser("promote", help="advance aliases to an already signed registry digest")
-    publish.add_argument("--digest", required=True)
-    publish.add_argument("--channel", default="main")
+    parser.add_argument("digest", help="staged and signed release record")
+    parser.add_argument("--channel", default="main")
     args = parser.parse_args()
-    repo = args.repository
-    finalize.require(matches(REPO, repo) and all(part not in (".", "..") for part in repo.split("/")), "invalid caller repository")
-    policy = read_record(args.policy.read_bytes())
-    if args.operation in ("prepare", "stage"):
-        record = read_record(args.record.read_bytes())
-        validate_record(repo, record, policy)
-        source = require_public_main(repo)
-        qualification = record["qualification"]
-        finalize.require(record["sourceRevision"] == source and qualification["runId"] == os.environ.get("GITHUB_RUN_ID") and
-                         qualification["runAttempt"] == os.environ.get("GITHUB_RUN_ATTEMPT"), "unexpected qualification source or invocation")
-        finalize.require_main_ancestor(repo, source, require_tip=True)
-        verify_components(repo, record, policy)
-        with tempfile.TemporaryDirectory() as work:
-            layout = args.layout.resolve() if args.operation == "prepare" else Path(work) / "layout"
-            finalize.require(not layout.exists(), "record layout already exists")
-            digest = oci_record.prepare_layout(Path(work), layout, finalize.record_text(record).encode())
-            predicate = test_predicate(repo, source, qualification, release_tests(record))
-            result = (stage(repo, record, policy, layout, digest, predicate) if args.operation == "stage"
-                      else {"digest": digest, "predicate": predicate})
-    elif args.operation == "verify":
-        result = verify(repo, args.reference, policy)
-    else:
-        result = {"record": promote(repo, args.digest, policy, args.channel)}
-    print(json.dumps(result, sort_keys=True))
+    policy = read_record(os.environ["RELEASE_POLICY"].encode())
+    finalize.outputs({"record": promote(os.environ["GITHUB_REPOSITORY"], args.digest, policy, args.channel)})
 
 
 if __name__ == "__main__":

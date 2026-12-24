@@ -37,11 +37,9 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh go
+          tools: go
       - uses: ./.ci/actions/go-cache
         with:
           directory: ${{ inputs.directory }}

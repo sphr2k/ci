@@ -33,7 +33,7 @@ def verify_all(args, work, predicates):
             raise ValueError("invalid invocation")
     if not predicates or len(set(predicates)) != len(predicates):
         raise ValueError("expected distinct predicate types")
-    if args.file or getattr(args, "installer_qualification", False):
+    if args.file:
         raise ValueError("component snapshot verification requires an OCI subject")
     return verify(SimpleNamespace(**{**vars(args), "predicates": predicates}), work)
 
@@ -96,22 +96,6 @@ def file_subject(repo, path):
     return image, digest
 
 
-def installer_invocation(args, result):
-    """Match the signed qualification to its certificate and original release."""
-    verified = result["verificationResult"]
-    cert = verified["signature"]["certificate"]
-    predicate = verified["statement"]["predicate"]
-    revision = cert["sourceRepositoryDigest"]
-    invocation = cert["runInvocationURI"]
-    if (not re.fullmatch(r"[a-f0-9]{40}", revision)
-            or cert["buildSignerDigest"] != revision
-            or not re.fullmatch(rf"https://github.com/{re.escape(args.repo)}/actions/runs/[1-9][0-9]*/attempts/[1-9][0-9]*", invocation)
-            or predicate.get("qualification") != {"revision": revision, "invocation": invocation}
-            or predicate.get("publication") != {"runId": args.run, "runAttempt": args.attempt}
-            or predicate.get("sourceRevision") != args.source):
-        raise ValueError("installer invocation or publication mismatch")
-
-
 def verify(args, work):
     if args.file:
         path = args.file
@@ -140,21 +124,11 @@ def verify_predicate(args, cmd):
     root = args.roots or os.environ.get(TRUSTED_ROOT_ENV)
     if root:
         cmd.extend(["--custom-trusted-root", str(root)])
-    installer = getattr(args, "installer_qualification", False)
-    if installer:
-        if (not args.file or args.ref != "refs/heads/main" or args.source != args.revision
-                or args.workflow != f"{args.repo}/.github/workflows/release-installer-proof.yml"
-                or args.predicate != "https://sphr2k.github.io/ci/installer-result/v1"):
-            raise ValueError("unexpected installer verification policy")
-    else:
-        cmd.extend(["--source-digest", args.source, "--signer-digest", args.revision])
+    cmd.extend(["--source-digest", args.source, "--signer-digest", args.revision])
     with verification_lock(root):
         output = subprocess.check_output(cmd)
     results = json.loads(output)
-    if installer:
-        for result in results:
-            installer_invocation(args, result)
-    elif args.run:
+    if args.run:
         invocation = f"https://github.com/{args.repo}/actions/runs/{args.run}/attempts/{args.attempt}"
         results = [r for r in results if
                    r["verificationResult"]["signature"]["certificate"]["runInvocationURI"] == invocation]
@@ -171,7 +145,6 @@ def main():
     for option in ("repo", "workflow", "ref", "source", "revision", "run", "attempt"):
         parser.add_argument("--" + option, required=True)
     parser.add_argument("--predicate", default=PROVENANCE)
-    parser.add_argument("--installer-qualification", action="store_true")
     parser.add_argument("--roots", type=Path)
     args = parser.parse_args()
     for value in (args.source, args.revision):

@@ -2,13 +2,6 @@ name: Build and attest OCI packages
 on:
   workflow_call:
     inputs:
-      reuse_previous:
-        description: Require and verify the previous public main release as a build cache
-        type: boolean
-        default: false
-      vulnerability-scan:
-        type: boolean
-        default: false
       policy:
         type: string
         required: true
@@ -47,8 +40,6 @@ jobs:
       contents: read
     outputs:
       artifact: ${{ steps.upload.outputs.artifact-id }}
-      previous: ${{ steps.prepare.outputs.previous }}
-      attempt: ${{ steps.prepare.outputs.attempt }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -56,21 +47,16 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh gh oras syft
-      - id: prepare
+          tools: gh oras syft
+      - name: Check the context and the policy
         env:
           GH_TOKEN: ${{ github.token }}
-          REUSE_PREVIOUS: ${{ inputs.reuse_previous }}
           RELEASE_POLICY: ${{ inputs.policy }}
           BUILDER_REF: ${{ job.workflow_ref }}
           BUILDER_SHA: ${{ job.workflow_sha }}
-        run: |
-          python3 -B .ci/scripts/release/package_build.py prepare "$RUNNER_TEMP"
-          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+        run: python3 -B .ci/scripts/release/package_build.py prepare "$RUNNER_TEMP"
       - if: inputs.bun-version != '' && !inputs.cloudflare-worker && inputs.data-directory == ''
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
@@ -108,7 +94,6 @@ jobs:
         if: ${{ !inputs.cloudflare-worker && inputs.data-directory == '' }}
         working-directory: source
         env:
-          REUSE_PREVIOUS: ${{ inputs.reuse_previous }}
           OCI_BUILD_JOB_WORKFLOW_REF: ${{ job.workflow_ref }}
           OCI_BUILD_JOB_WORKFLOW_SHA: ${{ job.workflow_sha }}
           ADAPTER: ${{ inputs.adapter }}
@@ -116,10 +101,6 @@ jobs:
           if [[ ! "$ADAPTER" =~ ^(\./)?[A-Za-z0-9_./-]+$ || "$ADAPTER" == /* || "$ADAPTER" == *..* ]]; then
             echo "::error::Invalid adapter path"
             exit 1
-          fi
-          if [[ "$REUSE_PREVIOUS" == true ]]; then
-            test -d "$RUNNER_TEMP/previous"
-            export OCI_PREVIOUS_PACKAGES="$RUNNER_TEMP/previous"
           fi
           "./${ADAPTER#./}" "$RUNNER_TEMP/packages" "$RUNNER_TEMP/policy.json" \
             "$RUNNER_TEMP/qualification.json" "$GITHUB_WORKSPACE/.ci"
@@ -134,54 +115,9 @@ jobs:
           path: ${{ runner.temp }}/packages-${{ github.run_id }}-${{ github.run_attempt }}.tar
           if-no-files-found: error
           retention-days: 1
-  assess:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 45
-    permissions:
-      contents: read
-    outputs:
-      artifact: ${{ needs.build.outputs.artifact }}
-      previous: ${{ needs.build.outputs.previous }}
-      attempt: ${{ steps.scan.outputs.attempt }}
-      results: ${{ steps.scan.outputs.results }}
-    steps:
-      - name: Require this attempt and exactly one build artifact
-        env:
-          ARTIFACT_ID: ${{ needs.build.outputs.artifact }}
-          ATTEMPT: ${{ needs.build.outputs.attempt }}
-        run: '[[ "$ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,14}$ ]]'
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
-        with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh gh oras
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          artifact-ids: ${{ needs.build.outputs.artifact }}
-          skip-decompress: true
-          digest-mismatch: error
-          path: ${{ runner.temp }}/packages
-      - id: scan
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REUSE_PREVIOUS: ${{ inputs.reuse_previous }}
-          PREVIOUS_DIGEST: ${{ needs.build.outputs.previous }}
-          RELEASE_POLICY: ${{ inputs.policy }}
-          RELEASE_VULNERABILITY_SCAN: ${{ inputs.vulnerability-scan }}
-          BUILDER_REF: ${{ job.workflow_ref }}
-          BUILDER_SHA: ${{ job.workflow_sha }}
-        run: |
-          python3 -B .ci/scripts/release/package_build.py assess "$RUNNER_TEMP/packages"
-          echo "attempt=$GITHUB_RUN_ATTEMPT" >> "$GITHUB_OUTPUT"
+  # Treats the packages as data and never runs the caller's code.
   publish:
-    needs: assess
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     permissions:
@@ -191,41 +127,27 @@ jobs:
     outputs:
       record: ${{ steps.publish.outputs.record }}
     steps:
-      - name: Require this attempt and exactly one assessed artifact
-        env:
-          ARTIFACT_ID: ${{ needs.assess.outputs.artifact }}
-          ATTEMPT: ${{ needs.assess.outputs.attempt }}
-        run: '[[ "$ATTEMPT" == "$GITHUB_RUN_ATTEMPT" && "$ARTIFACT_ID" =~ ^[1-9][0-9]{0,14}$ ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh gh oras
-      - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
+          tools: gh oras
+          registry: true
+          signing: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          artifact-ids: ${{ needs.assess.outputs.artifact }}
+          artifact-ids: ${{ needs.build.outputs.artifact }}
           skip-decompress: true
           digest-mismatch: error
           path: ${{ runner.temp }}/packages
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
       - id: publish
         env:
           GH_TOKEN: ${{ github.token }}
-          REUSE_PREVIOUS: ${{ inputs.reuse_previous }}
-          PREVIOUS_DIGEST: ${{ needs.assess.outputs.previous }}
           RELEASE_POLICY: ${{ inputs.policy }}
           BUILDER_REF: ${{ job.workflow_ref }}
           BUILDER_SHA: ${{ job.workflow_sha }}
-          ASSESSMENTS: ${{ needs.assess.outputs.results }}
         run: python3 -B .ci/scripts/release/package_build.py publish "$RUNNER_TEMP/packages"

@@ -2,18 +2,6 @@ name: Finalize verified SemVer release
 on:
   workflow_call:
     inputs:
-      registry-only-record:
-        description: Omit all GitHub release assets when publishing the OCI record
-        type: boolean
-        default: true
-      oci-record:
-        description: Publish a signed coordinated release record to OCI in addition to release.json
-        type: boolean
-        default: true
-      oci-only:
-        description: Publish only release.json on GitHub; keep CLI payloads in OCI
-        type: boolean
-        default: true
       version:
         required: true
         type: string
@@ -81,17 +69,11 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - run: .ci/scripts/install-tools.sh oras gh
-      - run: npm ci --prefix .ci/scripts/registry --ignore-scripts --no-audit --no-fund
-      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ github.token }}
+          tools: oras gh
+          registry: true
+          signing: true
       - id: finalize
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,23 +87,13 @@ jobs:
           PREVIOUS_VERSION: ${{ inputs.previous-version }}
           BREAKING: ${{ inputs.breaking }}
           NOTES: ${{ inputs.notes }}
-          REGISTRY_ONLY_RECORD: ${{ inputs.registry-only-record }}
-          OCI_RECORD: ${{ inputs.oci-record }}
-          OCI_ONLY: ${{ inputs.oci-only }}
           CLI_IMAGE: ${{ inputs.cli-image }}
           CLI_DIGEST: ${{ inputs.cli-digest }}
           RUNTIME_IMAGE: ${{ inputs.runtime-image }}
           RUNTIME_DIGEST: ${{ inputs.runtime-digest }}
-        run: |
-          if [[ $REGISTRY_ONLY_RECORD != true || $OCI_RECORD != true || $OCI_ONLY != true ]]; then
-            echo "This revision requires registry-only records and OCI-only distribution" >&2
-            exit 1
-          fi
-          args=()
-          if [[ "$REGISTRY_ONLY_RECORD" == true ]]; then args+=(--registry-only-record); fi
-          if [[ "$OCI_RECORD" == true ]]; then args+=(--oci-record); fi
-          if [[ "$OCI_ONLY" == true ]]; then args+=(--oci-only); fi
-          python3 .ci/scripts/release/finalize.py --shared-revision "$SHARED_REVISION" --version "$VERSION" \
-            --binary "$BINARY" --artifacts "$ARTIFACTS" --product "$PRODUCT" --images "$IMAGES" --release-id "$RELEASE_ID" --previous-version "$PREVIOUS_VERSION" \
-            --breaking "${BREAKING:-false}" --notes "$NOTES" --cli-image "$CLI_IMAGE" --cli-digest "$CLI_DIGEST" \
-            --cli-qualification linux --runtime-image "$RUNTIME_IMAGE" --runtime-digest "$RUNTIME_DIGEST" "${args[@]}"
+        run: >-
+          python3 -B .ci/scripts/release/finalize.py --shared-revision "$SHARED_REVISION" --version "$VERSION"
+          --binary "$BINARY" --artifacts "$ARTIFACTS" --product "$PRODUCT" --images "$IMAGES" --release-id "$RELEASE_ID"
+          --previous-version "$PREVIOUS_VERSION" --breaking "${BREAKING:-false}" --notes "$NOTES"
+          --cli-image "$CLI_IMAGE" --cli-digest "$CLI_DIGEST"
+          --runtime-image "$RUNTIME_IMAGE" --runtime-digest "$RUNTIME_DIGEST"

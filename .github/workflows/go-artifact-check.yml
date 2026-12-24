@@ -8,9 +8,6 @@ on:
       proof:
         type: string
         required: true
-      standalone:
-        type: boolean
-        default: false
       require-proof:
         type: boolean
         required: true
@@ -32,56 +29,19 @@ jobs:
       contents: read
       packages: read
     steps:
-      - name: Require protected main for standalone proof reuse
-        if: inputs.standalone && (github.event_name != 'push' || github.ref != 'refs/heads/main' || !github.ref_protected || github.event.repository.private)
-        run: exit 1
-      - env:
-          DIRECTORY: ${{ inputs.directory }}
-          SOURCE_PROOF: ${{ inputs.proof }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          [[ "$DIRECTORY" =~ ^[a-zA-Z0-9_./-]+$ && "$DIRECTORY" != /* && "$DIRECTORY" != *..* ]]
-          if [[ "$SOURCE_PROOF" != "$GITHUB_RUN_ID:$GITHUB_RUN_ATTEMPT:$GITHUB_SHA:$DIRECTORY" ]]; then
-            # Evidence is bound to one run attempt, so jobs kept from an earlier attempt cannot be combined.
-            IFS=: read -r run attempt commit _ <<< "$SOURCE_PROOF"
-            if [[ "$run" == "$GITHUB_RUN_ID" && "$commit" == "$GITHUB_SHA" && "$attempt" =~ ^[0-9]+$ && "$attempt" -lt "$GITHUB_RUN_ATTEMPT" ]]; then
-              echo "::error title=Partial re-run::The source proof is from attempt $attempt, this is attempt $GITHUB_RUN_ATTEMPT. Evidence is bound to one attempt: use \"Re-run all jobs\"."
-            else
-              echo 'Missing or mismatched Go source check proof.' >&2
-            fi
-            exit 1
-          fi
-          printf '%s\n' "$SOURCE_PROOF" > "$RUNNER_TEMP/go-source-check.txt"
-      - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
-        uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./.ci/actions/setup
         with:
-          install: false
-          cache: false
-      - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
-        run: .ci/scripts/install-tools.sh gh oras
-      - if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
-        env:
+          tools: gh oras
+          registry: true
+      - env:
+          DIRECTORY: ${{ inputs.directory }}
           GH_TOKEN: ${{ github.token }}
-          SHARED_REVISION: ${{ job.workflow_sha }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          echo "$GH_TOKEN" | oras login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          for delay in 0 3 10; do
-            sleep "$delay"
-            if python3 ".ci/scripts/registry_verify.py" --file "$RUNNER_TEMP/go-source-check.txt" \
-              --repo "$GITHUB_REPOSITORY" --source "$GITHUB_SHA" --ref "$GITHUB_REF" \
-              --workflow sphr2k/ci/.github/workflows/go-module-proof.yml --revision "$SHARED_REVISION" \
-              --run "$GITHUB_RUN_ID" --attempt "$GITHUB_RUN_ATTEMPT" >/dev/null; then
-              exit 0
-            fi
-          done
-          exit 1
+          PROOF: ${{ inputs.proof }}
+          REVISION: ${{ job.workflow_sha }}
+        run: python3 -B .ci/scripts/go_module_proof.py verify

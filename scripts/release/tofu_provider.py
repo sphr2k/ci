@@ -14,10 +14,12 @@ import subprocess
 import tempfile
 import zipfile
 
+import archive_index
 import finalize
 from finalize import PLATFORMS, PROVIDER, require
 
 LIMIT = 128 * 1024 * 1024  # evidence.py reads no larger package
+TYPES = "application/vnd.opentofu.provider-target", "archive/zip", "application/vnd.opentofu.provider"
 ADDRESS = "registry.opentofu.org/ci/{}"
 
 
@@ -95,31 +97,12 @@ def smoke(packages, provider, version):
     print(f"Started {source.name}")
 
 
-def assemble(packages, provider, version, revision, layout):
-    """Write the index OpenTofu expects to a local OCI layout and return its digest."""
-    platforms = validate(packages, provider, version)
-    for platform, path in platforms.items():
-        run("oras", "push", "--oci-layout", "--artifact-type", "application/vnd.opentofu.provider-target",
-            "--artifact-platform", platform, f"{layout}:{platform.replace('/', '_')}", f"{path.name}:archive/zip",
-            cwd=packages)
-    run("oras", "manifest", "index", "create", "--oci-layout", "--artifact-type", "application/vnd.opentofu.provider",
-        "--annotation", f"org.opencontainers.image.version=v{version}",
-        "--annotation", f"org.opencontainers.image.revision={revision}",
-        f"{layout}:index", *(platform.replace("/", "_") for platform in platforms))
-    return finalize.command("oras", "resolve", "--oci-layout", f"{layout}:index").strip()
-
-
 def publish(packages, provider, version, repo, revision):
     """Upload an untagged candidate. The finalizer tags it after verifying its evidence."""
     name = PROVIDER + provider
-    image = finalize.artifact_repository(repo, name)
-    with tempfile.TemporaryDirectory() as work:
-        layout = Path(work, "layout")
-        digest = assemble(packages, provider, version, revision, layout)
-        finalize.upload(f"{layout}@{digest}", image)
-    children = finalize.load_index(image, digest, "provider", f"v{version}", revision)
-    return {"image": image, "digest": digest, "images": json.dumps({name: digest}), "matrix": json.dumps(
-        {"include": [{"platform": platform, "digest": child} for platform, child in children.items()]})}
+    result = archive_index.publish(finalize.artifact_repository(repo, name), "provider", validate(packages, provider, version),
+                                   f"v{version}", revision, *TYPES)
+    return {**result, "images": json.dumps({name: result["digest"]})}
 
 
 def main():
@@ -138,9 +121,7 @@ def main():
     elif args.command == "smoke":
         smoke(packages, args.provider, version)
     else:
-        result = publish(packages, args.provider, version, os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"])
-        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-            output.writelines(f"{key}={value}\n" for key, value in result.items())
+        finalize.outputs(publish(packages, args.provider, version, os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]))
 
 
 if __name__ == "__main__":

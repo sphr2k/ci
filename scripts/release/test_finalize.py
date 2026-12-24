@@ -36,8 +36,8 @@ class ReleaseTest(unittest.TestCase):
         self.artifacts = self.work / "assets"
         self.artifacts.mkdir()
         self.args = argparse.Namespace(version=VERSION, binary="operator", shared_revision=SHARED,
-                                       release_id="", previous_version="", breaking="false", notes="", cli_qualification="archives",
-                                       artifacts="cli runtime", product="", images="{}", oci_only=False, oci_record=False, registry_only_record=False,
+                                       release_id="", previous_version="", breaking="false", notes="",
+                                       artifacts="cli runtime", product="", images="{}",
                                        cli_image=finalize.artifact_repository(REPO, "cli"), cli_digest=ROOTS["cli"],
                                        runtime_image=finalize.artifact_repository(REPO, "runtime"), runtime_digest=ROOTS["runtime"])
 
@@ -78,12 +78,11 @@ class ReleaseTest(unittest.TestCase):
             patch.object(finalize, "alias_exists", side_effect=ValueError("alias conflict") if conflict else None,
                          return_value=True),
             patch.object(finalize, "verify_artifacts", side_effect=ValueError("missing evidence") if failed_evidence else None),
-            patch.object(finalize, "upload_missing", side_effect=lambda *args: self.writes.append("assets")),
             patch.object(finalize, "ensure_git_tag", side_effect=lambda *args, **kw: self.writes.append("tag") if kw else None),
             patch.object(finalize, "set_alias", side_effect=self.alias),
             patch.object(finalize, "verify_published", side_effect=lambda *args: self.writes.append("verified")),
         ):
-            finalize.finalize(self.args, self.artifacts)
+            finalize.finalize(self.args)
 
     def test_failed_or_conflicting_evidence_does_not_create_draft_or_aliases(self):
         for failure in ({"failed_evidence": True}, {"conflict": True}):
@@ -93,65 +92,10 @@ class ReleaseTest(unittest.TestCase):
             self.assertFalse(self.writes)
             self.assertFalse(Path(self.values["GITHUB_OUTPUT"]).exists())
 
-    def test_draft_uploads_overlap_and_preserve_verified_assets(self):
-        names = ("checksums.txt", "release.json", "operator_linux_amd64.tar.gz")
-        for name in names:
-            (self.artifacts / name).write_bytes(name.encode())
-
-        def metadata(name):
-            path = self.artifacts / name
-            return dict(name=name, state="uploaded", size=path.stat().st_size, digest=finalize.sha256(path))
-
-        release = {"id": 27, "upload_url": f"https://uploads.github.com/repos/{REPO}/releases/27/assets{{?name,label}}",
-                   "assets": [metadata(names[0]), dict(name=names[1], state="starter", size=0, id=31)]}
-        both_uploading = Barrier(2, timeout=2)
-
-        def upload(endpoint, *args):
-            name = Path(args[-1]).name
-            self.assertTrue(endpoint.endswith(f"?name={name}"))
-            both_uploading.wait()
-            return metadata(name)
-
-        with patch.object(finalize, "command") as command, patch.object(finalize, "github", side_effect=upload) as api:
-            finalize.upload_missing(REPO, release, self.artifacts)
-            self.assertEqual(api.call_count, 2)
-            command.assert_called_once_with("gh", "api", "--method", "DELETE", f"repos/{REPO}/releases/assets/31")
-
-        release["assets"][0]["digest"] = "sha256:" + "0" * 64
-        with patch.object(finalize, "command") as command, patch.object(finalize, "github") as api:
-            with self.assertRaisesRegex(ValueError, "asset conflict"):
-                finalize.upload_missing(REPO, release, self.artifacts)
-            command.assert_not_called()
-            api.assert_not_called()
-
-    def test_published_release_verifies_every_local_asset_from_one_attestation(self):
-        archive = self.artifacts / "operator.tar.gz"
-        archive.write_bytes(b"fixture archive")
-        published = dict(draft=False, immutable=True, tag_name=VERSION, target_commitish=SOURCE)
-        content = {"predicate": {"repository": REPO, "tag": VERSION},
-                   "subject": [{"digest": {"sha1": SOURCE}}, {"name": archive.name,
-                                "digest": {"sha256": finalize.sha256(archive).removeprefix("sha256:")}}]}
-
-        def verify():
-            response = json.dumps({"verificationResult": {"statement": content}})
-            with patch.object(finalize, "command", return_value=response) as command:
-                finalize.verify_published(REPO, published, VERSION, SOURCE, self.artifacts)
-                command.assert_called_once_with("gh", "release", "verify", VERSION, "--repo", REPO,
-                                                "--format", "json")
-
-        verify()
-        archive.write_bytes(b"changed archive")
-        with self.assertRaisesRegex(ValueError, "asset names or digests"):
-            verify()
-        archive.write_bytes(b"fixture archive")
-        content["subject"][0]["digest"]["sha1"] = "0" * 40
-        with self.assertRaisesRegex(ValueError, "different source"):
-            verify()
-
     def test_artifact_readback_waits_for_both_families_and_rejects_a_failure(self):
         record = {
             "version": VERSION, "sourceRevision": SOURCE, "sourceRef": "refs/heads/main",
-            "evidence": {"runId": "17", "runAttempt": "1", "cliQualification": "archives"},
+            "evidence": {"runId": "17", "runAttempt": "1"},
             "artifacts": {
                 kind: {"repository": finalize.artifact_repository(REPO, kind), "digest": ROOTS[kind],
                        "platforms": CHILDREN[kind], "signer": {"workflow": finalize.WORKFLOWS[kind], "revision": SHARED}}
@@ -171,48 +115,40 @@ class ReleaseTest(unittest.TestCase):
             patch.object(finalize, "command", side_effect=verify),
             self.assertRaises(subprocess.CalledProcessError),
         ):
-            finalize.verify_artifacts(REPO, record, cli_archives=self.artifacts)
+            finalize.verify_artifacts(REPO, record, self.artifacts)
 
     def test_partial_publication_resumes_exact_original_source_and_attempt(self):
-        self.fail_alias = True
-        with self.assertRaisesRegex(RuntimeError, "synthetic registry error"):
+        records = []
+        with (
+            patch.object(finalize.oci_record, "publish", side_effect=lambda *args, **_: records.append(args[4].read_bytes())),
+            patch.object(finalize.oci_record, "read", side_effect=lambda *args: records[-1]),
+        ):
+            self.fail_alias = True
+            with self.assertRaisesRegex(RuntimeError, "synthetic registry error"):
+                self.execute()
+            self.assertTrue(self.release["draft"])
+            self.assertFalse(Path(self.values["GITHUB_OUTPUT"]).exists())
+            self.assertEqual(self.writes, ["draft", "tag", ROOTS["cli"]])
+            self.values.update(GITHUB_SHA="f" * 40, GITHUB_RUN_ATTEMPT="2")
+            self.args.release_id = "27"
+            self.fail_alias = False
             self.execute()
-        self.assertTrue(self.release["draft"])
-        self.assertFalse(Path(self.values["GITHUB_OUTPUT"]).exists())
-        self.assertEqual(self.writes, ["draft", "assets", "tag", ROOTS["cli"]])
-        self.values.update(GITHUB_SHA="f" * 40, GITHUB_RUN_ATTEMPT="2")
-        self.args.release_id = "27"
-        self.fail_alias = False
-        self.execute()
-        record = json.loads((self.artifacts / "release.json").read_text())
+        self.assertEqual(len(set(records)), 1)
+        record = json.loads(records[0])
         self.assertEqual(record["sourceRevision"], SOURCE)
-        self.assertEqual(record["evidence"], {"runId": "17", "runAttempt": "1", "cliQualification": "archives"})
-        self.assertEqual(self.writes[-6:], ["assets", "tag", ROOTS["cli"], ROOTS["runtime"], "published", "verified"])
+        self.assertEqual(record["evidence"], {"runId": "17", "runAttempt": "1"})
+        self.assertEqual(self.writes[-5:], ["tag", ROOTS["cli"], ROOTS["runtime"], "published", "verified"])
         self.assertEqual(self.writes.count("draft"), 1)
         self.assertEqual(Path(self.values["GITHUB_OUTPUT"]).read_text(),
                          f"version={VERSION}\nsource-revision={SOURCE}\n")
 
-    def test_oci_only_publication_retains_verification_and_resumes_reserved_format(self):
-        self.args.oci_only = True
-        self.fail_alias = True
-        with self.assertRaisesRegex(RuntimeError, "synthetic registry error"):
-            self.execute()
-        self.assertEqual({p.name for p in self.artifacts.iterdir()}, {"release.json"})
-        self.args.release_id = "27"
-        self.args.oci_only = False
-        self.fail_alias = False
-        self.execute()
-        self.assertEqual({p.name for p in self.artifacts.iterdir()}, {"release.json"})
-        record = json.loads((self.artifacts / "release.json").read_text())
-        self.assertEqual(record["cliDistribution"], "oci-only")
-        self.assertNotIn("archives", record)
-        record["archives"] = ARCHIVES
-        with self.assertRaisesRegex(ValueError, "must not list"):
-            finalize.validate_record(record, REPO, VERSION, SOURCE, {SHARED}, "operator")
-
     def test_oci_record_is_published_before_github_release(self):
-        self.args.oci_only = self.args.oci_record = True
-        def publish(repo, version, source, signer, path):
+        records = []
+
+        def publish(repo, version, source, signer, path, *, stage_only=False):
+            records.append(path.read_bytes())
+            if stage_only:
+                return
             self.assertEqual((repo, version, source, signer), (REPO, VERSION, SOURCE, SHARED))
             self.assertTrue(self.release["draft"])
             self.assertEqual(self.writes[-2:], [ROOTS["cli"], ROOTS["runtime"]])
@@ -220,35 +156,31 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(json.loads(path.read_bytes())["recordSigner"], SHARED)
         with (
             patch.object(finalize.oci_record, "publish", side_effect=publish),
-            patch.object(finalize.oci_record, "read", side_effect=lambda *args: (self.artifacts / "release.json").read_bytes()),
+            patch.object(finalize.oci_record, "read", side_effect=lambda *args: records[-1]),
         ):
             self.execute()
         self.assertEqual(self.writes[-3:], ["oci-record", "published", "verified"])
 
     def test_failed_registry_stage_never_reserves_a_release(self):
-        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
         with patch.object(finalize.oci_record, "publish", side_effect=ValueError("stage rejected")):
             with self.assertRaisesRegex(ValueError, "stage rejected"):
                 self.execute()
         self.assertIsNone(self.release)
         self.assertFalse(self.writes)
 
-    def test_registry_release_requires_empty_assets_without_managed_lookup(self):
+    def test_published_release_has_no_assets(self):
         published = dict(draft=False, immutable=True, tag_name=VERSION, target_commitish=SOURCE, assets=[])
-        with patch.object(finalize, "command", side_effect=AssertionError("unexpected managed lookup")):
-            finalize.verify_published(REPO, published, VERSION, SOURCE, self.artifacts, True)
-            published["assets"].append({"name": "unexpected"})
-            with self.assertRaisesRegex(ValueError, "unexpected GitHub release assets"):
-                finalize.verify_published(REPO, published, VERSION, SOURCE, self.artifacts, True)
+        finalize.verify_published(published, VERSION, SOURCE)
+        published["assets"].append({"name": "unexpected"})
+        with self.assertRaisesRegex(ValueError, "unexpected GitHub release assets"):
+            finalize.verify_published(published, VERSION, SOURCE)
 
-    def test_registry_only_publication_leaves_no_github_assets_or_draft_record(self):
-        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
+    def test_publication_leaves_no_draft_record(self):
         staged = []
 
         def publish(repo, version, source, signer, path, *, stage_only=False):
             if stage_only:
                 self.assertIsNone(self.release)
-                self.assertEqual(json.loads(path.read_bytes())["evidence"]["transport"], "ghcr-v1")
                 return
             self.assertTrue(self.release["draft"])
             self.assertIn(finalize.RECORD_MARKER, self.release["body"])
@@ -259,13 +191,10 @@ class ReleaseTest(unittest.TestCase):
             patch.object(finalize.oci_record, "read", side_effect=lambda *args: staged[-1]),
         ):
             self.execute()
-        self.assertEqual(list(self.artifacts.iterdir()), [])
         self.assertNotIn(finalize.RECORD_MARKER, self.release["body"])
         self.assertIn(f"{finalize.oci_record.repository(REPO)}:{VERSION}", self.release["body"])
-        self.assertEqual(json.loads(staged[0])["recordDistribution"], "oci-only")
 
     def test_single_artifact_release_records_only_the_declared_family(self):
-        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
         for kind in ROOTS:
             with self.subTest(kind=kind):
                 self.release, self.writes, staged = None, [], []
@@ -285,7 +214,6 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual([write for write in self.writes if write in ROOTS.values()], [ROOTS[kind]])
 
     def test_named_product_releases_its_images_and_cli_under_its_own_tag(self):
-        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
         self.args.product, self.args.artifacts = "platform", "cli"
         self.args.runtime_image = self.args.runtime_digest = ""
         self.args.images = json.dumps({"agent": ROOTS["runtime"], "operator": "sha256:" + "e" * 64})
@@ -304,10 +232,9 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual({name: artifact["repository"] for name, artifact in record["artifacts"].items()}, {
             "cli": f"ghcr.io/{REPO}-cli", "agent": f"ghcr.io/{REPO}/agent", "operator": f"ghcr.io/{REPO}/operator"})
         with self.assertRaisesRegex(ValueError, "release identity"):
-            finalize.validate_record(record, REPO, VERSION, SOURCE, {SHARED}, "operator", "forge")
+            finalize.validate_record(record, REPO, VERSION, SOURCE, SHARED, "forge")
 
     def test_provider_is_tagged_without_the_leading_v(self):
-        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
         self.args.product, self.args.artifacts = "quadlet-provider", ""
         digest = "sha256:" + "e" * 64
         self.args.images = json.dumps({"terraform-provider-quadlet": digest})
@@ -325,21 +252,18 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(artifact["signer"]["workflow"], "sphr2k/ci/.github/workflows/go-tofu-provider.yml")
 
     def test_missing_named_image_never_reserves_a_release(self):
-        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
         self.args.artifacts, self.args.images = "", '{"forge": ""}'
         with self.assertRaisesRegex(ValueError, "index digest"):
             self.execute()
         self.assertIsNone(self.release)
 
     def test_missing_declared_artifact_never_reserves_a_release(self):
-        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
         self.args.cli_image = self.args.cli_digest = ""
         with self.assertRaisesRegex(ValueError, "unexpected artifact repository"):
             self.execute()
         self.assertIsNone(self.release)
 
-    def test_registry_only_readback_failure_resumes_published_reservation(self):
-        self.args.oci_only = self.args.oci_record = self.args.registry_only_record = True
+    def test_readback_failure_resumes_published_reservation(self):
         staged = []
 
         def publish(repo, version, source, signer, path, *, stage_only=False):
@@ -355,14 +279,12 @@ class ReleaseTest(unittest.TestCase):
             self.assertNotIn(finalize.RECORD_MARKER, self.release["body"])
             self.assertFalse(Path(self.values["GITHUB_OUTPUT"]).exists())
             self.args.release_id = "27"
-            self.args.registry_only_record = False
             with self.assertRaisesRegex(ValueError, "no signed OCI record"):
                 self.execute()
             read.return_value = staged[0]
             self.execute()
             self.assertEqual(publisher.call_count, 2)
             self.assertEqual(self.writes.count("published"), 1)
-            self.assertEqual(list(self.artifacts.iterdir()), [])
             self.assertEqual(Path(self.values["GITHUB_OUTPUT"]).read_text(),
                              f"version={VERSION}\nsource-revision={SOURCE}\n")
 

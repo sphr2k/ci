@@ -5,7 +5,6 @@ import hashlib
 import json
 from pathlib import Path
 import re
-import sys
 import uuid
 from datetime import datetime, timezone
 
@@ -50,14 +49,10 @@ def members(index, kind):
     require(set(result) == set(platforms(kind)) and len(set(result.values())) == len(result), "unexpected platforms or repeated digest")
     return result
 
-def tests(kind, platform, cli_qualification="native"):
-    require(cli_qualification in ("linux", "native", "archives"), "invalid CLI qualification")
-
+def tests(kind, platform):
     def check(target):
-        # linux starts the Linux archives and validates the others. Earlier releases started all (native) or none (archives).
-        validated = kind == "cli" and (cli_qualification == "archives" or
-                                       cli_qualification == "linux" and not target.startswith("linux/"))
-        validated = validated or kind == "provider" and not target.startswith("linux/")
+        # Archives for Linux are started, those for macOS only validated. Its runners are too scarce to gate a release.
+        validated = kind in ARCHIVES and not target.startswith("linux/")
         return ("archive-validation-" if validated else "smoke-") + target.replace("/", "-")
 
     if platform != "index":
@@ -73,9 +68,9 @@ def invocation_uri(repo, run, attempt):
     return f"https://github.com/{repo}/actions/runs/{run}/attempts/{attempt}"
 
 
-def predicate(kind, platform, repo, commit, run, attempt, workflow, cli_qualification="native"):
+def predicate(kind, platform, repo, commit, run, attempt, workflow):
     require(re.fullmatch(r"[0-9a-f]{40}", commit), "invalid source commit")
-    return {"result":"PASSED","configuration":[{"uri":"git+https://github.com/"+repo,"digest":{"gitCommit":commit}},{"uri":workflow}],"url":invocation_uri(repo,run,attempt),"passedTests":tests(kind,platform,cli_qualification),"warnedTests":[],"failedTests":[]}
+    return {"result":"PASSED","configuration":[{"uri":"git+https://github.com/"+repo,"digest":{"gitCommit":commit}},{"uri":workflow}],"url":invocation_uri(repo,run,attempt),"passedTests":tests(kind,platform),"warnedTests":[],"failedTests":[]}
 
 def inventory(index, kind, image, root):
     children = members(index, kind)
@@ -159,11 +154,9 @@ def main():
     for name in ("kind","platform","repo","commit","run","attempt","workflow","image","subject","type","json"):
         v.add_argument(name)
     v.add_argument("--index")
-    for parser in (t, v):
-        parser.add_argument("--cli-qualification", choices=("linux", "native", "archives"), default="native")
     a=p.parse_args()
     if a.cmd=="test":
-        emit(predicate(a.kind,a.platform,a.repo,a.commit,a.run,a.attempt,a.workflow,a.cli_qualification))
+        emit(predicate(a.kind,a.platform,a.repo,a.commit,a.run,a.attempt,a.workflow))
     elif a.cmd=="inventory":
         emit(inventory(load(a.index),a.kind,a.image,a.root))
     elif a.cmd=="archive":
@@ -171,7 +164,7 @@ def main():
     else:
         def check(value, certificate):
             if a.type=="https://in-toto.io/attestation/test-result/v0.1":
-                require(value==predicate(a.kind,a.platform,a.repo,a.commit,a.run,a.attempt,a.workflow,a.cli_qualification),"test qualification mismatch")
+                require(value==predicate(a.kind,a.platform,a.repo,a.commit,a.run,a.attempt,a.workflow),"test qualification mismatch")
             elif a.type=="https://spdx.dev/Document/v2.3":
                 require(value.get("spdxVersion")=="SPDX-2.3","unexpected SPDX version")
                 if a.platform=="index":

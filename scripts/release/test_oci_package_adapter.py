@@ -1,12 +1,9 @@
 """Unit tests for the shared OCI package, SPDX, and continuous release-record adapter."""
 
-import copy
-import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
-import stat
 import subprocess
 import tarfile
 import tempfile
@@ -16,7 +13,6 @@ from unittest.mock import patch
 import continuous
 import finalize
 import oci_package_adapter as adapter
-import oci_record
 import package_layout
 
 REPO = "owner/app"
@@ -290,8 +286,7 @@ class OciPackageAdapterTests(unittest.TestCase):
                 archive.add(output / part, arcname=part)
         unpacked = self.root / "unpacked"
         unpacked.mkdir()
-        digest = package_build.unpack(transfer, unpacked, None)
-        self.assertEqual(len(digest), 64)
+        package_build.unpack(transfer, unpacked)
         self.assertEqual(package_layout.validate(unpacked, record, self.policy), inventories)
 
     def test_layer_media_type_override_and_destination_guards(self):

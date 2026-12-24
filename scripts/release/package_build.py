@@ -1,5 +1,4 @@
-"""Build or reuse authenticated OCI packages. Do not execute package contents in assessment or publication."""
-import hashlib
+"""Build OCI packages. Publication never executes package contents."""
 import json
 import os
 from pathlib import Path
@@ -14,7 +13,6 @@ import finalize
 from finalize import require
 import oci_record
 import package_layout
-import package_previous
 import qualify
 
 WORKFLOW = "sphr2k/ci/.github/workflows/build-oci-packages.yml"
@@ -56,42 +54,14 @@ def candidate(root, repo, source, policy):
     release.validate_record(repo, record, policy)
     require(record["sourceRevision"] == source and record["qualification"] == invocation(qualify.WORKFLOW),
             "unexpected qualification")
-    previous = None
-    if os.environ.get("REUSE_PREVIOUS") == "true":
-        previous = package_previous.prior(repo, source, policy, os.environ["PREVIOUS_DIGEST"])
-    reused = {}
-    for name, artifact in record["artifacts"].items():
-        build = artifact["build"]
-        if build["sourceRevision"] == source:
-            require(build["signer"] == invocation(WORKFLOW), "expected fresh builds from this invocation")
-            continue
-        require(previous is not None, "expected fresh builds without a previous release")
-        require(artifact == previous["artifacts"][name] and release.is_ancestor(repo, build["sourceRevision"], source),
-                "unexpected reused component")
-        _, reused[name] = release.verify_oci_artifact(repo, artifact, policy["components"][name])
+    for artifact in record["artifacts"].values():
+        require(artifact["build"]["sourceRevision"] == source and artifact["build"]["signer"] == invocation(WORKFLOW),
+                "expected fresh builds from this invocation")
     inventories = package_layout.validate(root, record, policy)
-    require(all(inventories[name] == data for name, data in reused.items()), "reused inventory changed")
     return record, inventories
 
 
-def assess(record, inventories, policy):
-    return {name: {"digest": artifact["digest"], "scan": qualify.assess_inventory(
-                inventories[name], scan=release.require_scan_setting(policy["components"][name]))}
-            for name, artifact in record["artifacts"].items()}
-
-
-def check_assessments(record, inventories, results, policy):
-    require(isinstance(results, dict) and results.keys() == record["artifacts"].keys(), "assessment set mismatch")
-    for name, item in results.items():
-        release.fields(item, "digest scan", "invalid package assessment")
-        scan = item["scan"]
-        release.fields(scan, "result threshold scanner sbomSha256 reportSha256", "invalid scan fields")
-        require(item["digest"] == record["artifacts"][name]["digest"], "invalid package assessment")
-        require(scan == release.skipped_scan(inventories[name]), "invalid package assessment")
-
-
-def publish(root, repo, policy, record, inventories, results):
-    check_assessments(record, inventories, results, policy)
+def publish(root, repo, policy, record, inventories):
     signer = invocation(WORKFLOW)
     tests = release.test_predicate(repo, record["sourceRevision"], signer, TESTS)
 
@@ -109,65 +79,39 @@ def publish(root, repo, policy, record, inventories, results):
         with tempfile.TemporaryDirectory() as work:  # private to this component; never shared across workers
             for kind, body in ((release.TEST_RESULT, json.dumps(tests).encode()),
                                (release.SBOM, inventories[name]),
-                               (release.VULNERABILITY, json.dumps(results[name]["scan"]).encode())):
+                               (release.VULNERABILITY, json.dumps(release.skipped_scan(inventories[name])).encode())):
                 path = Path(work) / "predicate.json"
                 path.write_bytes(body)
                 finalize.command(*command, kind, str(path), capture=False)
         _, inventory = release.verify_oci_artifact(repo, artifact, policy["components"][name])
         require(inventory == inventories[name], "unexpected inventory readback")
 
-    release.parallel(publish_component, [(name, artifact) for name, artifact in record["artifacts"].items()
-                                         if artifact["build"]["sourceRevision"] == record["sourceRevision"]])
-
-
-def output(name, value):
-    with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
-        print(name + "=" + json.dumps(value, separators=(",", ":"), sort_keys=True), file=stream)
+    release.parallel(publish_component, list(record["artifacts"].items()))
 
 
 def main(operation, location):
     repo, source, policy = context()
     root = Path(location).resolve()
     if operation == "prepare":
-        if os.environ.get("REUSE_PREVIOUS") == "true":
-            digest = oci_record.resolve(oci_record.repository(repo), "main")
-            require(digest is not None, "expected a previous release")
-            package_previous.prepare(root / "previous", repo, source, policy, digest)
-            with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
-                print("previous=" + digest, file=stream)
         (root / "policy.json").write_text(json.dumps(policy))
         (root / "qualification.json").write_text(json.dumps(invocation(qualify.WORKFLOW)))
         return
-    require(operation in ("assess", "publish"), "unsupported operation")
-    receipt = None
-    if operation == "publish":
-        receipt = release.read_record(os.environ["ASSESSMENTS"].encode())
-        release.fields(receipt, "archive packages", "invalid assessment output")
-        require(re.fullmatch(r"[a-f0-9]{64}", receipt["archive"]), "invalid archive checksum")
+    require(operation == "publish", "unsupported operation")
     with tempfile.TemporaryDirectory() as work:
         target = Path(work)
-        digest = unpack(root, target, receipt["archive"] if receipt is not None else None)
+        unpack(root, target)
         record, inventories = candidate(target, repo, source, policy)
-        if operation == "assess":
-            output("results", {"archive": digest, "packages": assess(record, inventories, policy)})
-        else:
-            publish(target, repo, policy, record, inventories, receipt["packages"])
-            finalize.require_main_ancestor(repo, source, require_tip=True)
-            if os.environ.get("REUSE_PREVIOUS") == "true":
-                require(oci_record.resolve(oci_record.repository(repo), "main") == os.environ["PREVIOUS_DIGEST"],
-                        "previous release changed")
-            output("record", record)
+        publish(target, repo, policy, record, inventories)
+        finalize.require_main_ancestor(repo, source, require_tip=True)
+    finalize.outputs({"record": json.dumps(record, separators=(",", ":"), sort_keys=True)})
 
 
-def unpack(download, target, expected):
+def unpack(download, target):
     """Treat the Actions payload as data. Never restore links, permissions or arbitrary paths."""
     archive, = download.iterdir()
     limit = 512 * 1024 * 1024
     require(archive.is_file() and not archive.is_symlink() and 0 < archive.stat().st_size <= limit,
             "expected one bounded archive")
-    with archive.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-    require(expected is None or expected == digest, "artifact differs from assessment")
     directories = {"layout", "layout/blobs", "layout/blobs/sha256", "spdx"}
     seen = set()
     with tarfile.open(archive, "r:") as contents:
@@ -187,7 +131,6 @@ def unpack(download, target, expected):
             path.parent.mkdir(parents=True, exist_ok=True)
             with contents.extractfile(member) as source, path.open("xb") as dest:
                 shutil.copyfileobj(source, dest)
-    return digest
 
 
 if __name__ == "__main__":

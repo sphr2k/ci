@@ -14,6 +14,7 @@ case "$format/$arch" in rpi4-raw/arm64) [[ $image == ghcr.io/sphr2k/platform/kai
 mkdir "$output"
 output=$(cd "$output" && pwd -P)
 name="kairos-edge-$arch"
+if [[ $image == ghcr.io/sphr2k/platform/kairos-podman@* ]]; then name="kairos-podman-$arch"; fi
 auroraboot=quay.io/kairos/auroraboot:v4.7.0@sha256:cba8ccbc0914e439945b1d370e609c4ce70d5f1c1533d34506581243f3824899
 docker pull --platform "linux/$arch" "$image"
 [[ $(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image") == "linux/$arch" ]]
@@ -60,9 +61,12 @@ else
     docker run --rm --privileged --platform "linux/$arch" --entrypoint /bin/bash \
         -v "$output:/output" -v /var/run/docker.sock:/var/run/docker.sock "$auroraboot" -euc '
         state=$(mktemp -d)
+        # Without a cloud-config AuroraBoot adds the user "kairos" with that password.
+        printf "#cloud-config\n" > "$state/empty.yaml"
         /usr/bin/auroraboot --set disable_http_server=true --set disable_netboot=true \
             --set disk.efi=true --set disk.boot_active=true --set "disk.size=$2" \
-            --set "container_image=$1" --set "state_dir=$state"
+            --set "container_image=$1" --set "state_dir=$state" \
+            --cloud-config "$state/empty.yaml"
         shopt -s nullglob
         disks=("$state"/*.raw)
         [[ ${#disks[@]} == 1 && -s ${disks[0]} ]]

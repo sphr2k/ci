@@ -19,7 +19,7 @@ class PlatformKairosWorkflowTest(unittest.TestCase):
                         IMAGE="ghcr.io/sphr2k/platform/kairos-edge")
 
     def test_variant_and_repository_are_constrained(self):
-        for variant, name in [("generic", "kairos-k3s"), ("rpi4", "kairos-k3s-rpi4"), ("edge", "kairos-edge")]:
+        for variant, name in [("generic", "kairos-k3s"), ("rpi4", "kairos-k3s-rpi4"), ("edge", "kairos-edge"), ("podman", "kairos-podman")]:
             with patch.dict(os.environ, self.env, VARIANT=variant):
                 kairos.main("configure")
                 self.assertIn(f"image-name={name}\n", self.output.read_text())
@@ -46,10 +46,13 @@ class PlatformKairosWorkflowTest(unittest.TestCase):
             self.assertIn(self.env["DIGEST"], run.call_args.args[0])
 
     @patch("platform_kairos.subprocess.run")
-    def test_media_verifies_edge_before_qcow2(self, run):
-        with patch.dict(os.environ, self.env):
-            kairos.main("media")
-            verify = run.call_args_list[0].args[0]
-            self.assertIn(self.env["REVISION"], verify)
-            self.assertIn(self.env["IMAGE"]+"@"+self.env["DIGEST"], verify)
-            self.assertEqual(run.call_args.args[0][2:4], ["qcow2", "amd64"])
+    def test_media_verifies_image_before_qcow2(self, run):
+        for variant, arch in (("edge", "amd64"), ("podman", "arm64")):
+            run.reset_mock()
+            with self.subTest(variant=variant), patch.dict(os.environ, self.env, VARIANT=variant):
+                kairos.main("media")
+                verify = run.call_args_list[0].args[0]
+                self.assertIn(self.env["REVISION"], verify)
+                self.assertIn(f"ghcr.io/sphr2k/platform/kairos-{variant}@{self.env['DIGEST']}", verify)
+                self.assertIn("qemu-utils", run.call_args_list[-2].args[0])
+                self.assertEqual(run.call_args.args[0][2:4], ["qcow2", arch])

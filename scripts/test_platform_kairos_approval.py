@@ -16,10 +16,10 @@ class Approval(unittest.TestCase):
         for guard in ("github.ref_protected", "github.run_attempt == '1'",
                       "github.actor == github.repository_owner",
                       "github.triggering_actor == github.repository_owner",
-                      "inputs.variant == 'edge' && github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-edge-approve.yml@refs/heads/main'",
-                      "inputs.variant != 'edge' && github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-approve.yml@refs/heads/main'"):
+                      "(contains(fromJSON('[\"edge\",\"podman\"]'), inputs.variant) && github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-edge-approve.yml@refs/heads/main'",
+                      "(!contains(fromJSON('[\"edge\",\"podman\"]'), inputs.variant) && github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-approve.yml@refs/heads/main'"):
             self.assertIn(guard, workflow)
-        for variant in ("generic", "rpi4", "edge"):
+        for variant in ("generic", "rpi4", "edge", "podman"):
             with tempfile.TemporaryDirectory() as tmp, patch.dict(
                 os.environ, VARIANT=variant, SOURCE="a"*40, DIGEST="sha256:"+"b"*64,
                 RUN_ID="11", ATTEMPT="2", GITHUB_RUN_NUMBER="42", GITHUB_RUN_ID="13",
@@ -36,5 +36,5 @@ class Approval(unittest.TestCase):
                 data = json.loads(predicate.read_text())
                 self.assertEqual((data["variant"], data["sequence"], data["run"], data["attempt"]),
                                  (variant, 42, "11", "2"))
-                self.assertEqual(data["channel"], "edge" if variant == "edge" else "k3s")
+                self.assertEqual(data["channel"], variant if variant in ("edge", "podman") else "k3s")
                 self.assertEqual("-rpi4" in Path(tmp, "env").read_text(), variant == "rpi4")

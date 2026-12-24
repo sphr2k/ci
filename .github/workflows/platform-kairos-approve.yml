@@ -10,7 +10,7 @@ on:
 permissions: {}
 jobs:
   approve:
-    if: ((inputs.variant == 'edge' && github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-edge-approve.yml@refs/heads/main') || (inputs.variant != 'edge' && github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-approve.yml@refs/heads/main')) && github.ref_protected && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.run_attempt == '1'
+    if: ((contains(fromJSON('["edge","podman"]'), inputs.variant) && github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-edge-approve.yml@refs/heads/main') || (!contains(fromJSON('["edge","podman"]'), inputs.variant) && github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-approve.yml@refs/heads/main')) && github.ref_protected && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.run_attempt == '1'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

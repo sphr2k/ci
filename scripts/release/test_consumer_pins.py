@@ -22,17 +22,17 @@ class ConsumerPins(unittest.TestCase):
         self.assertNotIn("ignoreTests", config)
         # Also a passing update sets the status, so a missing right shows before the first conflict.
         self.assertEqual(config["statusCheckWhen"], {"artifactError": "always"})
-        manual = {name for rule in config["packageRules"] if rule["automerge"] is False for name in rule["matchRepositories"]}
+        manual = {name for rule in config["packageRules"] if rule.get("automerge") is False for name in rule["matchRepositories"]}
         self.assertEqual(set(config["repositories"]) - manual, {"sphr2k/flareding", "sphr2k/neonops"})
 
     def test_finds_every_answers_file(self):
-        manager, = json.loads(consumer_pins.CONFIG.read_text())["customManagers"]
+        manager, _ = json.loads(consumer_pins.CONFIG.read_text())["customManagers"]
         pattern = re.compile(manager["managerFilePatterns"][1].strip("/"))
         for name, expected in ((".copier-answers.yml", True), (".copier-answers.forge.yml", True), ("a/.copier-answers.yml", False)):
             self.assertEqual(bool(pattern.search(name)), expected, name)
 
     def test_finds_every_pin_but_not_the_kairos_ones(self):
-        manager, = json.loads(consumer_pins.CONFIG.read_text())["customManagers"]
+        manager, _ = json.loads(consumer_pins.CONFIG.read_text())["customManagers"]
         patterns = [re.compile(item.replace("(?<", "(?P<")) for item in manager["matchStrings"]]
         pin = "a" * 40
 
@@ -41,6 +41,7 @@ class ConsumerPins(unittest.TestCase):
         for text in (f"uses: sphr2k/ci/.github/workflows/go.yml@{pin}",
                      f"uses: sphr2k/ci/.github/workflows/go-oci.yml@{pin}", f"ci_ref: {pin}", f"CI_REVISION: {pin}",
                      f"uses: sphr2k/ci/.github/workflows/data.yml@{pin}",
+                     f"uses: sphr2k/ci/.github/workflows/private.yml@{pin}",
                      f"repository: sphr2k/ci\n          ref: {pin}"):
             self.assertTrue(found(text), text)
         self.assertFalse(found(f"uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@{pin}"))

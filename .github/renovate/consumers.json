@@ -1,11 +1,12 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Weekly pull requests that move sphr2k/ci's consumers to its current revision, run by scripts/release/consumer_pins.py. sphr2k/cloud is missing on purpose: Forge accepts only the exact revisions it pins there.",
+  "description": "Weekly pull requests that move sphr2k/ci's consumers to its current revision and sphr2k/aiostreams to the current upstream release, run by scripts/release/consumer_pins.py. sphr2k/cloud is missing on purpose: Forge accepts only the exact revisions it pins there.",
   "repositories": [
     "sphr2k/mcp",
     "sphr2k/flareding",
     "sphr2k/neonops",
-    "sphr2k/platform"
+    "sphr2k/platform",
+    "sphr2k/aiostreams"
   ],
   "onboarding": false,
   "requireConfig": "ignored",
@@ -30,7 +31,8 @@
     {
       "description": "Every merge there releases and rolls out.",
       "matchRepositories": [
-        "sphr2k/mcp"
+        "sphr2k/mcp",
+        "sphr2k/aiostreams"
       ],
       "automerge": false
     },
@@ -40,6 +42,36 @@
         "sphr2k/platform"
       ],
       "automerge": false
+    },
+    {
+      "description": "The upstream release under sphr2k/aiostreams. The type sets the version of the images.",
+      "matchPackageNames": [
+        "ghcr.io/viren070/aiostreams"
+      ],
+      "semanticCommitType": "feat",
+      "commitMessageAction": "update",
+      "commitMessageTopic": "AIOStreams",
+      "commitMessageExtra": "to {{newValue}}",
+      "branchTopic": "upstream"
+    },
+    {
+      "matchPackageNames": [
+        "ghcr.io/viren070/aiostreams"
+      ],
+      "matchUpdateTypes": [
+        "patch"
+      ],
+      "semanticCommitType": "fix"
+    },
+    {
+      "description": "Only releases, no rebuilt tags.",
+      "matchPackageNames": [
+        "ghcr.io/viren070/aiostreams"
+      ],
+      "matchUpdateTypes": [
+        "digest"
+      ],
+      "enabled": false
     }
   ],
   "allowedCommands": [
@@ -71,7 +103,7 @@
         "/^\\.copier-answers(?:\\.[a-z-]+)?\\.yml$/"
       ],
       "matchStrings": [
-        "sphr2k/ci/\\.github/workflows/(?:autopilot|build-oci-packages|data|docker-oci|go(?:-[a-z-]+)?|qualify-continuous|release-[a-z]+|worker)\\.yml@(?<currentDigest>[a-f0-9]{40})",
+        "sphr2k/ci/\\.github/workflows/(?:autopilot|build-oci-packages|data|docker-oci|go(?:-[a-z-]+)?|private|qualify-continuous|release-[a-z]+|worker)\\.yml@(?<currentDigest>[a-f0-9]{40})",
         "repository: sphr2k/ci\\s+ref: (?<currentDigest>[a-f0-9]{40})",
         "CI_REVISION: (?<currentDigest>[a-f0-9]{40})",
         "ci_ref: (?<currentDigest>[a-f0-9]{40})"
@@ -80,6 +112,17 @@
       "depNameTemplate": "sphr2k/ci",
       "packageNameTemplate": "https://github.com/sphr2k/ci",
       "currentValueTemplate": "main"
+    },
+    {
+      "description": "Upstream image under the overlays of sphr2k/aiostreams.",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/^overlays/aiostreams/Dockerfile$/"
+      ],
+      "matchStrings": [
+        "AIO_IMAGE=(?<depName>ghcr\\.io/viren070/aiostreams):(?<currentValue>v[0-9.]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
     }
   ]
 }

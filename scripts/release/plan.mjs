@@ -22,7 +22,8 @@ export function validateTitle(title) {
 }
 
 export function releasePolicy(previous, changes) {
-  const commits = changes.map(message => parser.parse(message));
+  // Only the title counts. The body of an update quotes the changelog of its package, with that package's breaking changes.
+  const commits = changes.map(message => parser.parse(message.split('\n', 1)[0]));
   const breaking = commits.some(commit => commit.notes.length > 0);
   if (!previous) return { version: 'v0.1.0', breaking, commits };
   if (!commits.length) return { version: '', breaking: false, commits };

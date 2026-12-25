@@ -18,7 +18,7 @@ jobs:
     if: >-
       github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private &&
       (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     permissions:
       contents: read
@@ -75,7 +75,7 @@ jobs:
   # Treats the packages as data and never runs the caller's code.
   publish:
     needs: build
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     permissions:
       contents: read

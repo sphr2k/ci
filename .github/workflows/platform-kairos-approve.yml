@@ -9,7 +9,7 @@ permissions: {}
 jobs:
   approve:
     if: github.workflow_ref == 'sphr2k/platform/.github/workflows/kairos-approve.yml@refs/heads/main' && github.ref_protected && github.event_name == 'workflow_dispatch' && github.actor == github.repository_owner && github.triggering_actor == github.repository_owner && github.run_attempt == '1'
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     permissions:
       actions: read

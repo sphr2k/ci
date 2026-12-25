@@ -26,7 +26,7 @@ permissions: {}
 jobs:
   protected-main:
     if: github.event_name != 'pull_request' && !github.ref_protected
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     steps:
       - run: |
@@ -34,7 +34,7 @@ jobs:
           exit 1
   inventory:
     if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       # GitHub hides draft releases from contents-read tokens.
@@ -55,7 +55,7 @@ jobs:
     needs: inventory
     if: >-
       !cancelled() && (github.event_name == 'pull_request' || needs.inventory.result == 'success')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read

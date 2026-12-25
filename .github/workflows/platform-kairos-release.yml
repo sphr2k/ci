@@ -8,7 +8,7 @@ on:
 permissions: {}
 jobs:
   configuration:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 2
     permissions: {}
     outputs:
@@ -45,7 +45,7 @@ jobs:
   provenance:
     needs: build
     if: needs.build.outputs.digest != '' && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: read

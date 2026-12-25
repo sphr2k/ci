@@ -219,8 +219,8 @@ jobs:
           persist-credentials: false
       - uses: ./.ci/actions/setup
         with:
-          tools: oras gh
           registry: true
+      # Includes the platformctl that the repository pins.
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
         with:
           working_directory: source

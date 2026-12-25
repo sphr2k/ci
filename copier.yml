@@ -3,11 +3,6 @@ _templates_suffix: .jinja
 # Adopted projects bring their own command. Setting _exclude replaces Copier's defaults.
 _exclude:
   - .git
-  # Adopted repositories take only the workflow and the answers.
-  - "{% if workflow_only %}*{% endif %}"
-  - "{% if workflow_only %}!/.github{% endif %}"
-  - "{% if workflow_only %}!/.github/**{% endif %}"
-  - "{% if workflow_only %}!/{{ _copier_conf.answers_file }}{% endif %}"
   - "{% if target != './cmd/app' %}/cmd{% endif %}"
   - "{% if profile != 'operator' %}/config{% endif %}"
 # Rendered once. The product owns them afterwards.
@@ -19,66 +14,30 @@ language:
   choices:
     - go
     - typescript
-    - private
+    - none
   default: go
-  help: Language of a public product, or `private` for a private repository of any language
-workflow_only:
-  type: bool
-  when: "{{ language != 'private' }}"
-  default: false
-  help: Take only the CI workflow, for an existing project?
+  help: Language of the new project, or `none` for only the workflow of an existing repository
 module:
   type: str
-  when: "{{ language == 'go' and not workflow_only }}"
+  when: "{{ language == 'go' }}"
   help: Go module path (github.com/OWNER/PROJECT)
   validator: "{% if not module | regex_search('^github[.]com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') %}Expected github.com/OWNER/PROJECT{% endif %}"
 profile:
   type: str
   choices: "{{ ['worker'] if language == 'typescript' else ['image', 'cli', 'operator'] }}"
   default: "{{ 'worker' if language == 'typescript' else 'image' }}"
-  when: "{{ language != 'private' and not workflow_only }}"
+  when: "{{ language != 'none' }}"
 
 target:
   type: str
-  when: "{{ language == 'go' and not workflow_only }}"
+  when: "{{ language == 'go' }}"
   default: ./cmd/app
   help: Go executable package (for existing-project adoption)
   validator: "{% if not target | regex_search('^[.]/[A-Za-z0-9_./-]+$') or '..' in target %}Expected a relative Go package such as ./cmd/app{% endif %}"
 
-# The inputs of go.yml. A scaffolded project derives them from its profile and target.
-product:
-  type: str
-  when: "{{ language == 'go' and workflow_only }}"
-  default: ""
-  help: Product name, if the repository holds several. Also names the workflow file
-
-directory:
-  type: str
-  when: "{{ language == 'go' and workflow_only }}"
-  default: "."
-  help: Module directory
-
-cli:
-  type: str
-  when: "{{ language == 'go' and workflow_only }}"
-  default: "{{ target if profile == 'cli' and not workflow_only else '' }}"
-  help: Go package released as a command-line tool
-
-images:
-  type: str
-  when: "{{ language == 'go' and workflow_only }}"
-  default: "{{ target if profile != 'cli' and not workflow_only else '' }}"
-  help: Go packages released as images, separated by spaces
-
-not_shipped:
-  type: str
-  when: "{{ language == 'go' and workflow_only }}"
-  default: ""
-  help: Further module paths that release nothing, separated by spaces
-
 repository:
   type: str
-  when: "{{ language == 'typescript' and not workflow_only }}"
+  when: "{{ language == 'typescript' }}"
   help: GitHub repository (OWNER/PROJECT)
   validator: "{% if not repository | regex_search('^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$') %}Expected OWNER/PROJECT{% endif %}"
 
@@ -90,53 +49,13 @@ name:
 
 static_assets:
   type: bool
-  when: "{{ language == 'typescript' and not workflow_only }}"
+  when: "{{ language == 'typescript' }}"
   default: false
   help: Serve static assets next to the Worker?
 
 durable_object:
   type: bool
-  when: "{{ language == 'typescript' and not workflow_only }}"
+  when: "{{ language == 'typescript' }}"
   default: false
   help: Add a SQLite Durable Object?
 
-# The inputs of worker.yml.
-image:
-  type: str
-  when: "{{ language == 'typescript' and workflow_only }}"
-  default: ""
-  help: Image to release, if any
-
-image_bake_file:
-  type: str
-  when: "{{ language == 'typescript' and image != '' }}"
-  default: docker-bake.hcl
-
-image_smoke_entrypoint:
-  type: str
-  when: "{{ language == 'typescript' and image != '' }}"
-  default: ""
-
-image_smoke_argument:
-  type: str
-  when: "{{ language == 'typescript' and image != '' }}"
-  default: "--version"
-
-shipped_paths:
-  type: str
-  when: "{{ language == 'typescript' and workflow_only }}"
-  default: ""
-  help: JSON list of Git pathspecs that release a version, if the default does not fit
-
-# The inputs of private.yml.
-bake_file:
-  type: str
-  when: "{{ language == 'private' }}"
-  default: ""
-  help: Docker Bake file of the images to release, if any. The task test:images tests them
-
-image_gate:
-  type: str
-  when: "{{ language == 'private' and bake_file != '' }}"
-  default: image-smoke
-  help: Name of the image test in the signed test result

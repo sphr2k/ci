@@ -68,14 +68,13 @@ def clone(directory, token):
     os.environ["GITOPS_REPO"] = str(directory)
 
 
-def platformctl(cli, command, root, *arguments):
-    run(str(cli), "homelab", command, "gitops", "--repo-root", str(root), "--platform-file", str(root / "platform.yaml"),
-        "--non-interactive", *arguments)
+def platformctl(cli, root, *arguments):
+    run(str(cli), *arguments, "--repo-root", str(root), "--non-interactive")
 
 
 def published(cli, root, gitops, scratch):
     """Return what differs between the source and the published state."""
-    platformctl(cli, "plan", root, "--output", str(scratch))
+    platformctl(cli, root, "export", "manifests", "--to", str(scratch))
     run("rm", "-r", str(gitops / "rendered"))
     run("cp", "-R", f"{scratch}/.", str(gitops))
     changes = read("git", "-C", str(gitops), "status", "--porcelain")
@@ -148,7 +147,7 @@ def plan(env, cli, root, gitops, scratch):
         if changes := published(cli, scratch / "main", gitops, scratch / "base"):
             sys.exit(f"::error::main is not what is published. Updates wait until it is.\n{changes}")
     run("mise", "run", "check", env={**os.environ, "PLATFORMCTL": str(cli)})
-    platformctl(cli, "plan", root)
+    platformctl(cli, root, "plan", "apps")
 
 
 def main(command, env):
@@ -161,7 +160,7 @@ def main(command, env):
             plan(env, cli, root, gitops, scratch)
             return
         previous = read("git", "-C", str(gitops), "rev-parse", "HEAD")
-        platformctl(cli, "apply", root, "--yes")
+        platformctl(cli, root, "apply", "apps", "--yes")
         revision = read("git", "-C", str(gitops), "rev-parse", "HEAD")
     if not wait(env, revision):
         sys.exit(f"::error::Argo CD did not become healthy at {revision[:8]}. {go_back(env, previous, revision)} "

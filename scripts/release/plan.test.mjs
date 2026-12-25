@@ -26,11 +26,17 @@ test('shipping fixes, refactors, dependencies and legacy commits bump patch', ()
 
 test('conventional features and breaks use the pre-1.0 and stable policies', () => {
   assert.deepEqual(plan('v0.1.1', ['fix: repair call', 'feat: add command']), { version: 'v0.2.0', breaking: false });
-  for (const message of ['fix(api)!: remove field', 'refactor(api): remove field\n\nBREAKING CHANGE: new API',
-    'feat!: replace API\n\nBREAKING-CHANGE: migrate before updating']) {
+  for (const message of ['fix(api)!: remove field', 'feat!: replace API\n\nMigrate before updating']) {
     assert.deepEqual(plan('v0.2.3', [message]), { version: 'v0.3.0', breaking: true });
     assert.deepEqual(plan('v1.2.3', [message]), { version: 'v2.0.0', breaking: true });
   }
+});
+
+test('the changelog that an update quotes neither breaks nor fills the release', () => {
+  const update = `fix(deps): update module to v94\n\nBREAKING CHANGE: \`Edit\` is renamed\n${'* note\n'.repeat(9000)}`;
+  const { version, breaking, commits } = releasePolicy('v1.2.3', [update]);
+  assert.deepEqual({ version, breaking }, { version: 'v1.2.4', breaking: false });
+  assert.deepEqual(commits.map(commit => [commit.header, commit.notes]), [['fix(deps): update module to v94', []]]);
 });
 
 test('pull request titles use the same Conventional Commits parser', () => {

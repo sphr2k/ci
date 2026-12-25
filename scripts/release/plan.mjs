@@ -87,6 +87,13 @@ function notesFor(commits) {
   return notes;
 }
 
+// Messages of the commits on main after `base` that touch a shipped path.
+function shippedCommits(base, source, paths) {
+  return git('rev-list', '--first-parent', '--reverse', `${base}..${source}`).split('\n').filter(Boolean)
+    .filter(commit => git('diff', '--name-only', `${commit}^1`, commit, '--', ...paths))
+    .map(commit => git('show', '-s', '--format=%B', commit));
+}
+
 function plan() {
   const { GITHUB_REPOSITORY: repo, GITHUB_SHA: source, GITHUB_REF: ref,
     GITHUB_EVENT_NAME: event, SHIPPED_PATHS: rawPaths, PRODUCT: product = '' } = process.env;
@@ -127,22 +134,33 @@ function plan() {
   if (!Array.isArray(paths) || !paths.length || !paths.every(path => typeof path === 'string')) {
     throw new Error('Configure the shipped build-input paths.');
   }
-  const changed = [];
-  if (previous) {
-    for (const commit of git('rev-list', '--first-parent', '--reverse',
-      `${previous.target_commitish}..${source}`).split('\n').filter(Boolean)) {
-      if (git('diff', '--name-only', `${commit}^1`, commit, '--', ...paths)) {
-        changed.push(git('show', '-s', '--format=%B', commit));
-      }
-    }
-  }
+  const changed = previous ? shippedCommits(previous.target_commitish, source, paths) : [];
   const release = releasePolicy(previous?.tag_name, changed);
   if (!release.version) return output({ mode: 'none' });
   output({ mode: 'build', version: release.version, 'previous-version': previous?.tag_name ?? '',
     breaking: release.breaking, notes: Buffer.from(notesFor(release.commits)).toString('base64') });
 }
 
+// A private repository has no protected branch and no immutable releases. The next version follows
+// from its last release; the release itself comes after the images are published.
+export function planPrivate(releases, source, paths, initial = 'v0.1.0') {
+  if (!stable.test(initial)) throw new Error('The initial version must look like v1.2.3.');
+  const [previous] = releases.filter(release => stable.test(release)).sort(semver.rcompare);
+  if (!previous) return { version: initial, notes: notesFor([]) };
+  const base = git('rev-parse', `refs/tags/${previous}^{commit}`);
+  // Another run has released this commit or a newer one.
+  if (!ancestor(base, source) || base === source) return { version: '', notes: '' };
+  const { version, commits } = releasePolicy(previous, shippedCommits(base, source, paths));
+  return { version, notes: notesFor(commits) };
+}
+
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === 'title') validateTitle(process.env.PR_TITLE);
+  else if (process.argv[2] === 'private') {
+    const { GITHUB_REPOSITORY: repo, GITHUB_SHA: source, SHIPPED_PATHS, INITIAL_VERSION } = process.env;
+    const releases = gh('--paginate', `repos/${repo}/releases?per_page=100`, '--jq', '.[] | select(.draft | not) | .tag_name');
+    const { version, notes } = planPrivate(releases.split('\n'), source, JSON.parse(SHIPPED_PATHS), INITIAL_VERSION);
+    output({ version, notes: Buffer.from(notes).toString('base64') });
+  }
   else plan();
 }

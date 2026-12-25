@@ -26,6 +26,12 @@ def wrap(path):
                 len(manifests) != 1 or manifests[0].get("mediaType") != MANIFEST or
                 manifests[0].get("platform") != {"os": "linux", "architecture": "amd64"}):
                 raise ValueError("expected one linux/amd64 runtime manifest")
+            # The build time would give an unchanged image a new digest, and consumers would roll it out again.
+            annotations = manifests[0].get("annotations", {})
+            if annotations.pop("org.opencontainers.image.created", None):
+                if not annotations:
+                    del manifests[0]["annotations"]
+                index = json.dumps(root, separators=(",", ":")).encode()
             digest = hashlib.sha256(index).hexdigest()
             blob_name = "blobs/sha256/" + digest
             if any(entry.name == blob_name for entry in entries):

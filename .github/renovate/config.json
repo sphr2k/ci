@@ -35,13 +35,21 @@
       "addLabels": ["review"]
     },
     {
+      "description": "Before 1.0 a minor version may break as well.",
+      "matchCurrentVersion": "/^v?0\\./",
+      "matchUpdateTypes": ["minor"],
+      "groupName": null,
+      "automerge": false,
+      "addLabels": ["review"]
+    },
+    {
       "description": "Every other repository runs this one's main.",
       "matchRepositories": ["sphr2k/ci"],
       "automerge": false
     },
     {
       "description": "Hijacked packages are usually found within days.",
-      "matchDatasources": ["npm"],
+      "matchDatasources": ["npm", "pypi"],
       "minimumReleaseAge": "3 days"
     },
     {

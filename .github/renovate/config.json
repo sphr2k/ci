@@ -24,23 +24,23 @@
       "groupName": "dependencies"
     },
     {
-      "description": "A deployment rolls out one component at a time.",
-      "matchRepositories": ["sphr2k/cloud", "sphr2k/homelab"],
-      "groupName": null
-    },
-    {
       "description": "The owner decides about breaking changes.",
       "matchUpdateTypes": ["major"],
       "automerge": false,
       "addLabels": ["review"]
     },
     {
-      "description": "Before 1.0 a minor version may break as well.",
+      "description": "Before 1.0 a minor version may break as well. They share a pull request, because modules like k8s.io only build together.",
       "matchCurrentVersion": "/^v?0\\./",
       "matchUpdateTypes": ["minor"],
-      "groupName": null,
+      "groupName": "dependencies before 1.0",
       "automerge": false,
       "addLabels": ["review"]
+    },
+    {
+      "description": "A deployment rolls out one component at a time.",
+      "matchRepositories": ["sphr2k/cloud", "sphr2k/homelab"],
+      "groupName": null
     },
     {
       "description": "Every other repository runs this one's main.",

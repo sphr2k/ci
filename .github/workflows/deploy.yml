@@ -92,7 +92,8 @@ jobs:
       FORGE_STACK: ${{ matrix.stack }}
     concurrency:
       group: tofu-stack-${{ matrix.stack }}-${{ github.event_name == 'push' && 'main' || github.event.pull_request.number }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+      # A label changes what the plan may do, but not the commit. Its run waits, only a new commit cancels.
+      cancel-in-progress: ${{ github.event.action == 'synchronize' }}
     permissions:
       actions: read
       checks: write
@@ -196,7 +197,7 @@ jobs:
     # One rollout after the other.
     concurrency:
       group: gitops-${{ github.event.pull_request.number || 'main' }}
-      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+      cancel-in-progress: ${{ github.event.action == 'synchronize' }}
     permissions:
       actions: read
       contents: read

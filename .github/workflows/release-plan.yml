@@ -74,20 +74,19 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        if: github.event_name != 'pull_request'
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        if: github.event_name != 'pull_request'
         with:
           node-version: '24'
           package-manager-cache: false
-      - run: npm ci --prefix .ci/scripts/release --ignore-scripts --no-audit --no-fund
-      - if: github.event_name == 'pull_request'
-        env:
-          PR_TITLE: ${{ github.event.pull_request.title }}
-        run: node .ci/scripts/release/plan.mjs title
+      - if: github.event_name != 'pull_request'
+        run: npm ci --prefix .ci/scripts/release --ignore-scripts --no-audit --no-fund
       - id: plan
         if: github.event_name != 'pull_request'
         working-directory: source

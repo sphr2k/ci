@@ -17,7 +17,32 @@ on:
   workflow_call:
 permissions: {}
 jobs:
+  # Required next to `result`. The title of a pull request sets the version. It is a check of its own because it may
+  # change without a commit: an edit then checks the title only and leaves the build and its result alone.
+  title:
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --prefix .ci/scripts/release --ignore-scripts --no-audit --no-fund
+      - env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node .ci/scripts/release/plan.mjs title
+
   select:
+    # A new base is an edit too, but it changes what is built.
+    if: github.event.action != 'edited' || github.event.changes.base
     runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
@@ -127,8 +152,10 @@ jobs:
           cache: false
       - run: mise run check
 
-  # The one required check. A skipped job has nothing to say, a failed or cancelled one stops the merge.
+  # The required check of everything that runs. A skipped job has nothing to say, a failed or cancelled one stops the
+  # merge. After an edit nothing ran, so the job takes another name and the result of the commit stays.
   result:
+    name: ${{ (github.event.action != 'edited' || github.event.changes.base) && 'result' || 'edited' }}
     needs: [select, workers, go, images, data, check]
     if: always()
     runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}

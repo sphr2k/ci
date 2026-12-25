@@ -1,8 +1,8 @@
 import datetime
+import io
 import json
 from pathlib import Path
 import stat
-import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -28,9 +28,12 @@ class StateBackupTest(unittest.TestCase):
             "bucket": "states", "key": key, "endpoints": {"s3": "https://example.test"}}}}))
 
     def pull(self):
-        raw = b'{"serial": 7, "lineage": "x"}'
-        with patch.object(state_backup.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, raw)):
-            state_backup.pull(self.root, "demo", self.copies)
+        raw = b'{"serial": 7, "lineage": "x", "encrypted_data": "y"}'
+        with patch.object(state_backup.urllib.request, "urlopen", return_value=io.BytesIO(raw)) as send:
+            state_backup.pull(self.root, "demo", self.copies, ENV)
+        request = send.call_args.args[0]
+        self.assertEqual((request.method, request.full_url), ("GET", "https://example.test/states/demo/terraform.tfstate"))
+        self.assertIsNone(request.get_header("If-none-match"))
         return raw
 
     def test_refuses_a_state_outside_the_stack_directory(self):
@@ -39,7 +42,7 @@ class StateBackupTest(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(SystemExit):
                 state_backup.target(self.root, "demo")
 
-    def test_pull_keeps_the_bytes_private(self):
+    def test_pull_copies_the_stored_bytes_and_keeps_them_private(self):
         raw = self.pull()
         copy, = self.copies.iterdir()
         self.assertRegex(copy.name, r"^\d{8}T\d{6}Z-7\.tfstate$")
@@ -72,7 +75,7 @@ class StateBackupTest(unittest.TestCase):
         self.assertEqual(send.call_count, 2)
 
     def test_signature_is_stable(self):
-        request = state_backup.signed_put("https://example.test", "/states/_backup/demo/a", b"{}", ENV, NOW)
+        request = state_backup.signed("PUT", "https://example.test", "/states/_backup/demo/a", ENV, NOW, b"{}")
         self.assertRegex(request.get_header("Authorization"),
                          r"^AWS4-HMAC-SHA256 Credential=id/20260102/auto/s3/aws4_request, "
                          r"SignedHeaders=host;if-none-match;x-amz-content-sha256;x-amz-date;x-amz-security-token, "

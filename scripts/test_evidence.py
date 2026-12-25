@@ -33,6 +33,7 @@ def verified_statement(kind, value, invocation=INVOCATION):
             "signature": {"certificate": {
                 "runInvocationURI": invocation,
                 "buildSignerURI": BUILDER,
+                "buildSignerDigest": WORKFLOW.partition("@")[2],
                 "buildConfigURI": f"{SOURCE}/.github/workflows/ci.yml@{REF}",
                 "sourceRepositoryURI": SOURCE,
                 "sourceRepositoryRef": REF,
@@ -154,6 +155,17 @@ class EvidencePolicyTest(unittest.TestCase):
         result = self.verify(PROVENANCE, [verified_statement(PROVENANCE, provenance())])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout), [provenance()])
+
+    def test_a_workflow_called_at_main_is_known_by_its_commit(self):
+        def result(ref, revision=WORKFLOW.partition("@")[2]):
+            value, signer = provenance(), BUILDER.partition("@")[0] + "@" + ref
+            value["runDetails"]["builder"]["id"] = signer
+            statement = verified_statement(PROVENANCE, value)
+            statement["verificationResult"]["signature"]["certificate"] |= {"buildSignerURI": signer, "buildSignerDigest": revision}
+            return self.verify(PROVENANCE, [statement]).returncode
+        self.assertEqual(result("refs/heads/main"), 0)
+        self.assertNotEqual(result("refs/heads/other"), 0)
+        self.assertNotEqual(result("refs/heads/main", "d" * 40), 0)
 
     def test_github_provenance_rejects_mismatched_metadata(self):
         for field in ("type", "commit", "workflow", "builder", "run"):

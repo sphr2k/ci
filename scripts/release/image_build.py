@@ -53,7 +53,7 @@ def candidate(repo, source, signer, name, spec, digest, published_image=None):
 def context():
     repo = os.environ["GITHUB_REPOSITORY"]
     signer = invocation()
-    finalize.require(os.environ["BUILDER_REF"] == f"{WORKFLOW}@{signer['revision']}" and
+    finalize.require(os.environ["BUILDER_REF"] in release.evidence.signer_refs(f"{WORKFLOW}@{signer['revision']}") and
                      os.environ["RUNNER_ENVIRONMENT"] == "github-hosted" and
                      os.environ["GITHUB_EVENT_NAME"] in ("push", "workflow_dispatch"),
                      "unexpected native image build context")

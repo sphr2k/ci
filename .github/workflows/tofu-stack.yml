@@ -78,11 +78,11 @@ jobs:
       packages: read
       pull-requests: write
     steps:
-      - name: Require immutable workflow
+      - name: Require the workflow at main or a commit
         env:
           CALLABLE_REF: ${{ job.workflow_ref }}
           CALLABLE_SHA: ${{ job.workflow_sha }}
-        run: '[[ "$CALLABLE_SHA" =~ ^[a-f0-9]{40}$ && "$CALLABLE_REF" == *@"$CALLABLE_SHA" ]]'
+        run: '[[ "$CALLABLE_SHA" =~ ^[a-f0-9]{40}$ && ( "$CALLABLE_REF" == *@"$CALLABLE_SHA" || "$CALLABLE_REF" == *@refs/heads/main ) ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}

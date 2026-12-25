@@ -62,6 +62,8 @@ class Builder(unittest.TestCase):
     def test_only_exact_hosted_main_and_policy(self):
         build.main("prepare", self.root)
         self.assertEqual(json.loads((self.root / "qualification.json").read_bytes()), self.record["qualification"])
+        with patch.dict(os.environ, BUILDER_REF=f"{build.WORKFLOW}@refs/heads/main"):
+            build.context()
         for key in ("GITHUB_ACTIONS", "GITHUB_REF", "GITHUB_REF_PROTECTED", "GITHUB_EVENT_NAME",
                     "RUNNER_ENVIRONMENT", "BUILDER_SHA", "BUILDER_REF", "GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"):
             with self.subTest(key), patch.dict(os.environ, {key: "wrong"}), self.assertRaises(ValueError):

@@ -30,7 +30,7 @@ def context():
     revision = os.environ["BUILDER_SHA"]
     require(release.matches(release.REPO, repo) and all(part not in (".", "..") for part in repo.split("/"))
             and release.matches(finalize.REVISION, revision)
-            and os.environ["BUILDER_REF"] == f"{WORKFLOW}@{revision}"
+            and os.environ["BUILDER_REF"] in release.evidence.signer_refs(f"{WORKFLOW}@{revision}")
             and os.environ["RUNNER_ENVIRONMENT"] == "github-hosted"
             and os.environ["GITHUB_EVENT_NAME"] in release.RELEASE_EVENTS, "unexpected build context")
     source = release.require_public_main(repo)

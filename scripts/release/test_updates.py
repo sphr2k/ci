@@ -16,9 +16,10 @@ class Updates(unittest.TestCase):
         self.assertNotIn("ghs_secret", " ".join(args))
         self.assertEqual(kwargs["env"], {"PATH": "/bin", "RENOVATE_TOKEN": "ghs_secret"})
 
-    def test_the_owner_merges_breaking_versions_and_this_repository(self):
+    def test_the_owner_merges_major_versions_of_deployments_and_this_repository(self):
         waiting = [rule for rule in self.config["packageRules"] if rule.get("automerge") is False]
-        self.assertEqual([rule.get("matchUpdateTypes") or rule["matchRepositories"] for rule in waiting], [["major"], ["minor"], ["sphr2k/ci"]])
+        self.assertEqual([(rule["matchRepositories"], rule.get("matchUpdateTypes")) for rule in waiting],
+                         [(["sphr2k/cloud", "sphr2k/homelab"], ["major"]), (["sphr2k/ci"], None)])
         self.assertNotIn("ignoreTests", self.config)
 
     def test_finds_the_pinned_release_of_a_stack(self):

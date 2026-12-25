@@ -24,18 +24,10 @@
       "groupName": "dependencies"
     },
     {
-      "description": "The owner decides about breaking changes.",
-      "matchUpdateTypes": ["major"],
-      "automerge": false,
-      "addLabels": ["review"]
-    },
-    {
-      "description": "Before 1.0 a minor version may break as well. They share a pull request, because modules like k8s.io only build together.",
+      "description": "They may break as well, so they stay out of the other group. Modules like k8s.io only build together.",
       "matchCurrentVersion": "/^v?0\\./",
       "matchUpdateTypes": ["minor"],
-      "groupName": "dependencies before 1.0",
-      "automerge": false,
-      "addLabels": ["review"]
+      "groupName": "dependencies before 1.0"
     },
     {
       "description": "A deployment rolls out one component at a time.",
@@ -43,9 +35,19 @@
       "groupName": null
     },
     {
-      "description": "Every other repository runs this one's main.",
+      "description": "The check of a product runs its tests, so it decides alone. A deployment only shows a plan, so the owner decides about major versions.",
+      "matchRepositories": ["sphr2k/cloud", "sphr2k/homelab"],
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "addLabels": ["review"]
+    },
+    {
+      "description": "Every other repository runs this one's main. The owner gets one pull request a week.",
       "matchRepositories": ["sphr2k/ci"],
-      "automerge": false
+      "automerge": false,
+      "groupName": "dependencies",
+      "separateMajorMinor": false,
+      "schedule": ["* * * * 1"]
     },
     {
       "description": "Hijacked packages are usually found within days.",

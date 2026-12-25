@@ -5,6 +5,9 @@
 
 A pull request runs the plan. If it is an update, it may merge only while main is what is published and the last
 rollout was healthy. While a branch is published from a working tree, updates therefore wait.
+
+A merge publishes. If Argo CD does not become healthy, the previous state is published again. main then differs from it,
+so updates wait until a person has merged a fix.
 """
 import base64
 import json
@@ -101,6 +104,7 @@ def waiting(applications, revision):
 
 
 def wait(env, revision):
+    """Tell whether every application became healthy at the revision in time."""
     deadline, last = time.time() + MINUTES * 60, None
     while True:
         try:
@@ -114,10 +118,26 @@ def wait(env, revision):
             print(time.strftime("%H:%M:%S"), "\n         ".join(state) or "all applications healthy", flush=True)
             last = state
         if not state:
-            return
+            return True
         if time.time() > deadline:
-            sys.exit(f"::error::Argo CD did not become healthy at {revision[:8]}. Updates wait until a rollout succeeds.")
+            return False
         time.sleep(15)
+
+
+def go_back(env, previous, revision):
+    """Publish the previous state as a new commit and say what happened. A newer state of somebody else stays."""
+    if previous == revision:
+        return "This rollout changed nothing, so there is nothing to go back to."
+    with tempfile.TemporaryDirectory() as temporary, forge.leased(env, ["github"]) as credentials:
+        gitops = Path(temporary) / "gitops"
+        clone(gitops, credentials["GH_TOKEN"])
+        git = ("git", "-C", str(gitops))
+        if read(*git, "rev-parse", "HEAD") != revision:
+            return "Somebody has published a newer state, which stays."
+        commit = read(*git, "commit-tree", previous + "^{tree}", "-p", revision, "-m",
+                      f"rollback: {revision[:8]} did not become healthy")
+        run(*git, "push", "--quiet", "origin", f"{commit}:refs/heads/{read(*git, 'branch', '--show-current')}")
+    return f"The state of {previous[:8]} is published again as {commit[:8]}."
 
 
 def plan(env, cli, root, gitops, scratch):
@@ -140,9 +160,12 @@ def main(command, env):
         if command == "plan":
             plan(env, cli, root, gitops, scratch)
             return
+        previous = read("git", "-C", str(gitops), "rev-parse", "HEAD")
         platformctl(cli, "apply", root, "--yes")
         revision = read("git", "-C", str(gitops), "rev-parse", "HEAD")
-    wait(env, revision)
+    if not wait(env, revision):
+        sys.exit(f"::error::Argo CD did not become healthy at {revision[:8]}. {go_back(env, previous, revision)} "
+                 "Updates wait until a rollout succeeds.")
 
 
 if __name__ == "__main__":

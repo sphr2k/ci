@@ -88,7 +88,7 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    uses: ./.github/workflows/private.yml
+    uses: ./.github/workflows/images.yml
     with:
       bake-file: ${{ fromJSON(needs.select.outputs.images).bake-file }}
       shipped-paths: ${{ fromJSON(needs.select.outputs.images).shipped-paths }}

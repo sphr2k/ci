@@ -141,9 +141,9 @@ function plan() {
     breaking: release.breaking, notes: Buffer.from(notesFor(release.commits)).toString('base64') });
 }
 
-// A private repository has no protected branch and no immutable releases. The next version follows
-// from its last release; the release itself comes after the images are published.
-export function planPrivate(releases, source, paths, initial = 'v0.1.0') {
+// Images of a Bake file. The next version follows from the last release. The release itself comes after the
+// images are published, so there is no reservation to recover.
+export function planImages(releases, source, paths, initial = 'v0.1.0') {
   if (!stable.test(initial)) throw new Error('The initial version must look like v1.2.3.');
   const [previous] = releases.filter(release => stable.test(release)).sort(semver.rcompare);
   if (!previous) return { version: initial, notes: notesFor([]) };
@@ -156,10 +156,10 @@ export function planPrivate(releases, source, paths, initial = 'v0.1.0') {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (process.argv[2] === 'title') validateTitle(process.env.PR_TITLE);
-  else if (process.argv[2] === 'private') {
+  else if (process.argv[2] === 'images') {
     const { GITHUB_REPOSITORY: repo, GITHUB_SHA: source, SHIPPED_PATHS, INITIAL_VERSION } = process.env;
     const releases = gh('--paginate', `repos/${repo}/releases?per_page=100`, '--jq', '.[] | select(.draft | not) | .tag_name');
-    const { version, notes } = planPrivate(releases.split('\n'), source, JSON.parse(SHIPPED_PATHS), INITIAL_VERSION);
+    const { version, notes } = planImages(releases.split('\n'), source, JSON.parse(SHIPPED_PATHS), INITIAL_VERSION);
     output({ version, notes: Buffer.from(notes).toString('base64') });
   }
   else plan();

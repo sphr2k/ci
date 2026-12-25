@@ -1,0 +1,156 @@
+name: Check, build and release the images of a Bake file
+# All images of docker-bake.hcl share one version. The bake file gives each one its platforms and its tags with the
+# variable VERSION, which is `dev` on a pull request. The caller's task test:images tests them. Building may run on
+# the caller's own runner. Signing runs on GitHub's, because consumers accept no other.
+on:
+  workflow_call:
+    inputs:
+      bake-file:
+        type: string
+        default: docker-bake.hcl
+      shipped-paths:
+        description: JSON array of Git pathspecs. A merge that changes one of them releases a version
+        type: string
+        required: true
+      initial-version:
+        description: Version of the first release
+        type: string
+        default: v0.1.0
+    outputs:
+      images:
+        description: JSON object from bake target to published image with its digest
+        value: ${{ jobs.images.outputs.images }}
+      version:
+        description: Published version, empty when nothing shipped changed
+        value: ${{ jobs.images.outputs.version }}
+permissions: {}
+concurrency:
+  group: images-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    runs-on: ${{ vars.RUNNER_MEDIUM || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          cache: false
+      - run: mise run check
+
+  images:
+    needs: check
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ${{ vars.RUNNER_LARGE || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      images: ${{ steps.publish.outputs.images }}
+      version: ${{ steps.version.outputs.version }}
+      notes: ${{ steps.version.outputs.notes }}
+    env:
+      BAKE_FILE: ${{ inputs.bake-file }}
+      REVISION: ${{ github.sha }}
+      VERSION: dev
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --prefix .ci/scripts/release --ignore-scripts --no-audit --no-fund
+      - if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node .ci/scripts/release/plan.mjs title
+      - id: version
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHIPPED_PATHS: ${{ inputs.shipped-paths }}
+          INITIAL_VERSION: ${{ inputs.initial-version }}
+        run: node .ci/scripts/release/plan.mjs images
+      - if: steps.version.outputs.version != ''
+        env:
+          NEXT: ${{ steps.version.outputs.version }}
+        run: echo "VERSION=$NEXT" >> "$GITHUB_ENV"
+      # Images for arm64 are emulated.
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - run: python3 -B .ci/scripts/release/images.py load
+      - run: mise run test:images
+      - if: github.event_name == 'pull_request'
+        run: python3 -B .ci/scripts/release/images.py build
+      - uses: ./.ci/actions/setup
+        if: steps.version.outputs.version != ''
+        with:
+          registry: true
+      - id: publish
+        if: steps.version.outputs.version != ''
+        run: python3 -B .ci/scripts/release/images.py publish
+
+  # Provenance says that this workflow published the image from a commit on protected main, after its tests.
+  sign:
+    needs: images
+    if: needs.images.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: ./.ci/actions/setup
+        with:
+          tools: gh oras
+          registry: true
+          signing: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGES: ${{ needs.images.outputs.images }}
+          REVISION: ${{ job.workflow_sha }}
+        run: python3 -B .ci/scripts/release/images.py sign
+
+  # Last, so a release always has its signed images. A rerun after a failure publishes the same version again.
+  release:
+    needs: [images, sign]
+    runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          IMAGES: ${{ needs.images.outputs.images }}
+          NOTES: ${{ needs.images.outputs.notes }}
+          VERSION: ${{ needs.images.outputs.version }}
+        run: python3 -B scripts/release/images.py release

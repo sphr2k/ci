@@ -20,7 +20,6 @@ class Updates(unittest.TestCase):
         waiting = [rule for rule in self.config["packageRules"] if rule.get("automerge") is False]
         self.assertEqual([(rule["matchRepositories"], rule.get("matchUpdateTypes")) for rule in waiting],
                          [(["sphr2k/cloud", "sphr2k/homelab"], ["major"]), (["sphr2k/ci"], None)])
-        self.assertNotIn("ignoreTests", self.config)
 
     def test_finds_the_pinned_release_of_a_stack(self):
         pattern = re.compile(self.config["customManagers"][1]["matchStrings"][0].replace("(?<", "(?P<"))

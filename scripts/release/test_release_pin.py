@@ -92,9 +92,17 @@ class ReferencesTest(unittest.TestCase):
         self.write("stacks/alpha/stack.json", '{"components": ["missing"]}')
         with self.assertRaises(ValueError):
             self.verify(more)
+
+    def test_a_portal_declares_every_component_that_no_other_stack_rolls_out(self):
         self.write("stacks/alpha/stack.json", '{"portalConfig": "config/portal.yaml"}')
-        (self.root / "stacks/beta/release-pin.json").unlink()
-        self.verify(more)
+        self.write("stacks/alpha/config/portal.yaml", "servers:\n  - id: alpha\n    deployment: managed\n"
+                   "  - id: elsewhere\n    url: https://example.org\nworkers:\n  - id: tool\n    worker:\n      containerImage: runtime\n")
+        self.verify(self.record(names=("alpha", "tool")))
+        for names in (("alpha", "tool", "beta"), ("alpha",)):
+            with self.subTest(names), self.assertRaises(ValueError):
+                self.verify(self.record(names=names))
+        self.write("stacks/beta/release-pin.json", pin())
+        self.verify(self.record(names=("alpha", "tool", "beta")))
 
     def test_a_channel_of_its_own_carries_data(self):
         self.write("stacks/index/release-pin.json", pin(PIN.replace(":main", ":data-main")))

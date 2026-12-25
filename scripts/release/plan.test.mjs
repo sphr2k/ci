@@ -123,7 +123,7 @@ test('images get their next version from the last release and the shipped commit
     assert.equal(planImages(['v1.0.0'], docs, paths).version, '');
     const fix = commit('app', 'fix: repair');
     const plan = planImages(['images-abc', 'v1.0.0'], fix, paths);
-    assert.deepEqual(plan, { version: 'v1.0.1', notes: '- fix: repair' });
+    assert.deepEqual(plan, { version: 'v1.0.1', previous: 'v1.0.0', breaking: false, notes: '- fix: repair' });
     assert.equal(planImages(['v1.0.0'], commit('app', 'feat!: replace'), paths).version, 'v2.0.0');
     git('tag', 'v1.0.1', fix);
     assert.equal(planImages(['v1.0.0', 'v1.0.1'], first, paths).version, '');

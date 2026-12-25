@@ -54,6 +54,8 @@ jobs:
       images: ${{ steps.publish.outputs.images }}
       version: ${{ steps.version.outputs.version }}
       notes: ${{ steps.version.outputs.notes }}
+      previous-version: ${{ steps.version.outputs.previous-version }}
+      breaking: ${{ steps.version.outputs.breaking }}
     env:
       BAKE_FILE: ${{ inputs.bake-file }}
       REVISION: ${{ github.sha }}
@@ -107,7 +109,8 @@ jobs:
         if: steps.version.outputs.version != ''
         run: python3 -B .ci/scripts/release/images.py publish
 
-  # Provenance says that this workflow published the image from a commit on protected main, after its tests.
+  # Provenance says that this workflow published the image from a commit on protected main, after its tests. The signed
+  # release record names all images of the version.
   sign:
     needs: images
     if: needs.images.outputs.version != ''
@@ -133,6 +136,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           IMAGES: ${{ needs.images.outputs.images }}
           REVISION: ${{ job.workflow_sha }}
+          VERSION: ${{ needs.images.outputs.version }}
+          PREVIOUS_VERSION: ${{ needs.images.outputs.previous-version }}
+          BREAKING: ${{ needs.images.outputs.breaking }}
         run: python3 -B .ci/scripts/release/images.py sign
 
   # Last, so a release always has its signed images. A rerun after a failure publishes the same version again.

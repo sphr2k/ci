@@ -6,6 +6,10 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
+
+import finalize
+import oci_record
 
 WORKFLOW = "sphr2k/ci/.github/workflows/images.yml"
 PUBLISH = Path(__file__).resolve().parents[1] / "registry/publish.sh"
@@ -34,6 +38,34 @@ def publish(env):
         summary.writelines(f"- `{image}`\n" for image in images.values())
 
 
+def release_record(env):
+    """The same record as finalize.py writes for Go products."""
+    signer = {"workflow": WORKFLOW, "revision": env["REVISION"]}
+    artifacts = {}
+    for name, image in json.loads(env["IMAGES"]).items():
+        repository, digest = image.split("@")
+        index = json.loads(oci_record.oci_bundles.oras("manifest", "fetch", image))
+        artifacts[name] = {
+            "repository": repository, "digest": digest, "mediaType": index["mediaType"], "signer": signer,
+            "platforms": {f"{item['platform']['os']}/{item['platform']['architecture']}": item["digest"]
+                          for item in index["manifests"]}}
+    return {
+        "schemaVersion": 1, "version": env["VERSION"], "sourceRevision": env["GITHUB_SHA"], "sourceRef": "refs/heads/main",
+        "previousVersion": env["PREVIOUS_VERSION"] or None, "breaking": env["BREAKING"] == "true",
+        "recordSigner": env["REVISION"],
+        "evidence": {"runId": env["GITHUB_RUN_ID"], "runAttempt": env["GITHUB_RUN_ATTEMPT"]}, "artifacts": artifacts}
+
+
+def publish_record(env):
+    """Until the GitHub release exists, a rerun may replace the record together with the images."""
+    repository = oci_record.repository(env["GITHUB_REPOSITORY"])
+    with tempfile.TemporaryDirectory() as work:
+        layout = Path(work, "layout")
+        digest = oci_record.prepare_layout(Path(work), layout, finalize.record_text(release_record(env)).encode())
+        finalize.upload(f"{layout}:record", f"{repository}:{env['VERSION']}")
+    subprocess.run([str(PUBLISH), repository, digest, WORKFLOW, env["REVISION"]], check=True)
+
+
 def main(command, env):
     if command == "load":
         # The runner tests its own platform. The other ones come from the same Dockerfile.
@@ -45,9 +77,11 @@ def main(command, env):
     elif command == "sign":
         for image in json.loads(env["IMAGES"]).values():
             subprocess.run([str(PUBLISH), *image.split("@"), WORKFLOW, env["REVISION"]], check=True)
+        publish_record(env)
     elif command == "release":
         notes = base64.b64decode(env["NOTES"]).decode() + "\n\n" + "\n".join(
             f"- `{image}`" for image in json.loads(env["IMAGES"]).values())
+        notes += f"\n\nSigned release record: `{oci_record.repository(env['GITHUB_REPOSITORY'])}:{env['VERSION']}`"
         subprocess.run(["gh", "release", "create", env["VERSION"], "--repo", env["GITHUB_REPOSITORY"],
                         "--target", env["GITHUB_SHA"], "--title", env["VERSION"], "--notes", notes], check=True)
     else:

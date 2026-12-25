@@ -147,12 +147,12 @@ function plan() {
 export function planImages(releases, source, paths, initial = 'v0.1.0') {
   if (!stable.test(initial)) throw new Error('The initial version must look like v1.2.3.');
   const [previous] = releases.filter(release => stable.test(release)).sort(semver.rcompare);
-  if (!previous) return { version: initial, notes: notesFor([]) };
+  if (!previous) return { version: initial, previous: '', breaking: false, notes: notesFor([]) };
   const base = git('rev-parse', `refs/tags/${previous}^{commit}`);
   // Another run has released this commit or a newer one.
-  if (!ancestor(base, source) || base === source) return { version: '', notes: '' };
-  const { version, commits } = releasePolicy(previous, shippedCommits(base, source, paths));
-  return { version, notes: notesFor(commits) };
+  if (!ancestor(base, source) || base === source) return { version: '', previous, breaking: false, notes: '' };
+  const { version, breaking, commits } = releasePolicy(previous, shippedCommits(base, source, paths));
+  return { version, previous, breaking, notes: notesFor(commits) };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
@@ -160,8 +160,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
   else if (process.argv[2] === 'images') {
     const { GITHUB_REPOSITORY: repo, GITHUB_SHA: source, SHIPPED_PATHS, INITIAL_VERSION } = process.env;
     const releases = gh('--paginate', `repos/${repo}/releases?per_page=100`, '--jq', '.[] | select(.draft | not) | .tag_name');
-    const { version, notes } = planImages(releases.split('\n'), source, JSON.parse(SHIPPED_PATHS), INITIAL_VERSION);
-    output({ version, notes: Buffer.from(notes).toString('base64') });
+    const { version, previous, breaking, notes } = planImages(releases.split('\n'), source, JSON.parse(SHIPPED_PATHS), INITIAL_VERSION);
+    output({ version, 'previous-version': previous, breaking, notes: Buffer.from(notes).toString('base64') });
   }
   else plan();
 }

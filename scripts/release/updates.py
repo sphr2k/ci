@@ -1,0 +1,22 @@
+#!/usr/bin/env python3
+"""Run Renovate over every repository that the short-lived GitHub token from Forge reaches.
+
+A pull request opened with a job's own token would start no checks.
+"""
+import os
+from pathlib import Path
+import subprocess
+
+CONFIG = Path(__file__).resolve().parents[2] / ".github/renovate/config.json"
+RENOVATE = ("ghcr.io/renovatebot/renovate:45.49.6"
+            "@sha256:912af70bc66d1204339576df0100dede11b13dad290f748544c4f2afd23697b6")
+
+
+def main(env, run=subprocess.run):
+    run(["docker", "run", "--rm", "--env", "RENOVATE_TOKEN", "--env", "RENOVATE_CONFIG_FILE=/config.json",
+         "--volume", f"{CONFIG}:/config.json:ro", RENOVATE],
+        env={"PATH": env["PATH"], "RENOVATE_TOKEN": env["GH_TOKEN"]}, check=True, timeout=3300)
+
+
+if __name__ == "__main__":
+    main(os.environ)

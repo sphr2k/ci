@@ -1,0 +1,94 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "The rules for every repository, run by scripts/release/updates.py. A renovate.json in a repository contains only what is special there.",
+  "autodiscover": true,
+  "onboarding": false,
+  "requireConfig": "optional",
+  "gitAuthor": "sphr2k-homelab-forge[bot] <350031274+sphr2k-homelab-forge[bot]@users.noreply.github.com>",
+  "extends": ["config:recommended", ":disableDependencyDashboard"],
+  "semanticCommits": "enabled",
+  "semanticCommitType": "fix",
+  "semanticCommitScope": "deps",
+  "automerge": true,
+  "automergeType": "pr",
+  "automergeStrategy": "squash",
+  "platformAutomerge": true,
+  "internalChecksFilter": "strict",
+  "prHourlyLimit": 0,
+  "prConcurrentLimit": 0,
+  "postUpdateOptions": ["gomodTidy"],
+  "packageRules": [
+    {
+      "description": "A product releases once for all of them.",
+      "matchUpdateTypes": ["minor", "patch", "digest", "pin", "pinDigest"],
+      "groupName": "dependencies"
+    },
+    {
+      "description": "A deployment rolls out one component at a time.",
+      "matchRepositories": ["sphr2k/cloud", "sphr2k/homelab"],
+      "groupName": null
+    },
+    {
+      "description": "The owner decides about breaking changes.",
+      "matchUpdateTypes": ["major"],
+      "automerge": false,
+      "addLabels": ["review"]
+    },
+    {
+      "description": "Every other repository runs this one's main.",
+      "matchRepositories": ["sphr2k/ci"],
+      "automerge": false
+    },
+    {
+      "description": "Hijacked packages are usually found within days.",
+      "matchDatasources": ["npm"],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "Consumers call it at main. Only the Kairos workflows name a commit, because hosts verify it.",
+      "matchPackageNames": ["sphr2k/ci"],
+      "enabled": false
+    },
+    {
+      "description": "The upstream release under sphr2k/aiostreams. The type sets the version of the images.",
+      "matchPackageNames": ["ghcr.io/viren070/aiostreams"],
+      "groupName": null,
+      "semanticCommitType": "feat",
+      "semanticCommitScope": "",
+      "commitMessageAction": "update",
+      "commitMessageTopic": "AIOStreams",
+      "commitMessageExtra": "to {{newValue}}"
+    },
+    {
+      "matchPackageNames": ["ghcr.io/viren070/aiostreams"],
+      "matchUpdateTypes": ["patch"],
+      "semanticCommitType": "fix"
+    },
+    {
+      "description": "Only releases, no rebuilt tags.",
+      "matchPackageNames": ["ghcr.io/viren070/aiostreams"],
+      "matchUpdateTypes": ["digest"],
+      "enabled": false
+    }
+  ],
+  "customManagers": [
+    {
+      "description": "Upstream image under the overlays of sphr2k/aiostreams.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^overlays/aiostreams/Dockerfile$/"],
+      "matchStrings": [
+        "AIO_IMAGE=(?<depName>ghcr\\.io/viren070/aiostreams):(?<currentValue>v[0-9.]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
+      ],
+      "datasourceTemplate": "docker"
+    },
+    {
+      "description": "The release that a stack in sphr2k/cloud rolls out.",
+      "customType": "regex",
+      "managerFilePatterns": ["/^stacks/[^/]+/release-pin\\.json$/"],
+      "matchStrings": [
+        "\"artifact\": \"(?<depName>ghcr\\.io/[^:\"]+):(?<currentValue>[a-z0-9-]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
+      ],
+      "datasourceTemplate": "docker"
+    }
+  ]
+}

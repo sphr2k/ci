@@ -38,7 +38,7 @@ class TofuStackTest(unittest.TestCase):
             ("delivery/deploy.py", ["feed", "gateway"]),
             ("delivery/provider.tfrc", ["feed", "gateway", "network"]),
             ("stacks/backend.tf", ["feed", "gateway", "network"]),
-            (".github/workflows/stacks.yml", ["feed", "gateway", "network"]),
+            (".github/workflows/ci.yml", ["feed", "gateway", "network"]),
             ("README.md", []),
             ("stacks/network-old/tofu/main.tf", []),
         ):
@@ -53,7 +53,7 @@ class TofuStackTest(unittest.TestCase):
             tofu_stack.main(*arguments)
         return output.read_text()
 
-    def test_reads_the_change_from_the_first_parent_unless_a_stack_is_named(self):
+    def test_reads_the_change_from_the_first_parent(self):
         def git(*arguments):
             subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.org", *arguments],
                            cwd=self.root, check=True, stdout=subprocess.DEVNULL)
@@ -64,11 +64,7 @@ class TofuStackTest(unittest.TestCase):
         (self.root / "stacks/feed/release-pin.json").unlink()
         git("add", ".")
         git("commit", "-qm", "change")
-        self.assertEqual(self.run_main("select", stack=""), 'stacks=["feed", "network"]\n')
-        self.assertEqual(self.run_main("select", stack="gateway"), 'stacks=["gateway"]\n')
-        for unknown in ("absent", "../stacks/feed"):
-            with self.subTest(unknown), self.assertRaises(SystemExit):
-                self.run_main("select", stack=unknown)
+        self.assertEqual(self.run_main("select", stack=""), 'stacks=["feed", "network"]\ngitops=false\n')
 
     def setup_stack(self, stack, command):
         """Return the variables passed to OpenTofu."""
@@ -96,18 +92,17 @@ class TofuStackTest(unittest.TestCase):
 
     def test_applies_only_a_merged_and_planned_pull_request(self):
         env = {"GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": "a", "PR_NUMBER": "7",
-               "GITHUB_WORKFLOW_REF": "o/r/.github/workflows/stacks.yml@refs/heads/main"}
+               "GITHUB_WORKFLOW_REF": "o/r/.github/workflows/ci.yml@refs/heads/main"}
 
         def mode(event, pulls=(), conclusions=()):
             def github(endpoint):
-                if endpoint.startswith("repos/o/r/actions/workflows/stacks.yml/runs?") and "head_sha=tip" in endpoint:
+                if endpoint.startswith("repos/o/r/actions/workflows/ci.yml/runs?") and "head_sha=tip" in endpoint:
                     return {"workflow_runs": [{"conclusion": conclusion} for conclusion in conclusions]}
                 return {"repos/o/r/commits/a/pulls": pulls, "repos/o/r/pulls/7": {"head": {"sha": "tip"}}}[endpoint]
             with patch.object(tofu_stack.finalize, "github", side_effect=github):
                 return tofu_stack.mode({**env, "GITHUB_EVENT_NAME": event})
         merged = {"number": 7, "merged_at": "now", "merge_commit_sha": "a"}
         self.assertEqual(mode("pull_request"), {"command": "plan", "pr": "7"})
-        self.assertEqual(mode("workflow_dispatch"), {"command": "plan", "dispatch": "true"})
         self.assertEqual(mode("push"), {"command": "plan"})
         self.assertEqual(mode("push", [{**merged, "merged_at": None}, {**merged, "merge_commit_sha": "b"}], ["success"]), {"command": "plan"})
         self.assertEqual(mode("push", [merged], ["failure"]), {"command": "plan"})
@@ -119,22 +114,25 @@ class TofuStackTest(unittest.TestCase):
         marker, worker = change("terraform_data", "delete", "create"), change("cloudflare_worker", "delete", "create")
         idle = change("cloudflare_worker", "no-op")
 
-        def review(changes, labels=(), dispatch=False, outputs=None):
-            """Return whether the plan was applied."""
+        def accepted(changes, *labels, branch="feat/x", outputs=None):
             shown = json.dumps({"resource_changes": changes, "output_changes": outputs or {}})
-            with patch.object(tofu_stack.subprocess, "run", return_value=unittest.mock.Mock(stdout=shown)) as run, \
-                    patch.object(tofu_stack.finalize, "outputs") as applied:
-                tofu_stack.review(self.root, labels, dispatch)
-            self.assertEqual(run.call_count, 1 + applied.call_count)
-            return applied.called
-        self.assertFalse(review([marker, idle]))
-        self.assertTrue(review([marker, idle], dispatch=True))
-        for labels, dispatch in (((), False), (("other",), False), ((), True)):
-            with self.assertRaises(SystemExit):
-                review([worker], labels, dispatch)
-        self.assertFalse(review([worker], ("allow-destroy",)))
-        self.assertFalse(review([marker, change("cloudflare_worker", "update")], dispatch=True))
-        self.assertFalse(review([marker], dispatch=True, outputs={"url": {"actions": ["update"]}}))
+            with patch.object(tofu_stack.subprocess, "run", return_value=unittest.mock.Mock(stdout=shown)):
+                try:
+                    tofu_stack.review(self.root, labels, branch)
+                except SystemExit:
+                    return False
+            return True
+        update = {"branch": "renovate/mcp-release"}
+        self.assertTrue(accepted([marker, idle]))
+        self.assertTrue(accepted([marker, idle], **update))
+        for labels in ((), ("other",), ("allow-changes",)):
+            self.assertFalse(accepted([worker], *labels))
+        self.assertTrue(accepted([worker], "allow-destroy"))
+        self.assertFalse(accepted([worker], "allow-destroy", **update))
+        for more in ({"changes": [marker, change("cloudflare_worker", "update")]}, {"changes": [marker], "outputs": {"url": {"actions": ["update"]}}}):
+            self.assertTrue(accepted(**more))
+            self.assertFalse(accepted(**more, **update))
+            self.assertTrue(accepted(more["changes"], "allow-changes", outputs=more.get("outputs"), **update))
 
 
 if __name__ == "__main__":

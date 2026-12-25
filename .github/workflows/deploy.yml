@@ -1,21 +1,28 @@
-name: OpenTofu stacks plan and apply
-# Plain OpenTofu through tf-via-pr. A pull request plans with read-only
-# credentials and posts the plan; merging it is the approval; the push to main
-# applies exactly that saved plan. A dispatch on main plans and applies only
-# when every change is on terraform_data (an autopilot's release-marker bump).
-# Every changed stack runs as its own job. scripts/tofu_stack.py knows the
-# layout of a stack and when it counts as changed. The state is
-# <stack>/terraform.tfstate in the backend that all stacks share, and each
-# successful apply copies it to _backup/<stack>/.
-# Callers are private repositories whose Forge grants pin this workflow by
-# commit (private-pr and private-main modes).
+name: Plan and roll out a deployment
+# The one entry for every repository that owns desired state. The caller is the same file everywhere:
+#
+#   on:
+#     pull_request:
+#       types: [opened, synchronize, reopened, labeled, unlabeled]
+#     push:
+#       branches: [main]
+#   permissions:
+#     {actions: read, checks: write, contents: read, id-token: write, packages: read, pull-requests: write}
+#   jobs:
+#     ci:
+#       uses: sphr2k/ci/.github/workflows/deploy.yml@main
+#
+# A pull request shows the plan and gets read access only. Merging it is the approval. The run on main applies the
+# plan, waits until the target is healthy and starts the update run again. The repository's files decide what runs:
+#
+# - stacks/*/tofu: every changed OpenTofu stack in its own job, through tf-via-pr. scripts/tofu_stack.py knows the
+#   layout of a stack. Its state is <stack>/terraform.tfstate in the backend that all stacks share, and each
+#   successful apply copies it to _backup/<stack>/.
+# - platform.yaml: manifests that platformctl renders into the GitOps repository, see scripts/gitops.py.
+#
+# Forge accepts this workflow for the callers in its policy and derives the rights from the event.
 on:
   workflow_call:
-    inputs:
-      stack:
-        description: The only stack to run, for a dispatch. Empty runs the changed ones.
-        type: string
-        default: ''
 permissions: {}
 defaults:
   run:
@@ -27,13 +34,14 @@ jobs:
       ((github.event_name == 'pull_request' &&
         github.event.pull_request.head.repo.full_name == github.repository &&
         github.event.pull_request.base.ref == 'main') ||
-       ((github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'))
-    runs-on: ${{ vars.RUNNER_SMALL || 'runcloud-standard-2' }}
+        (github.event_name == 'push' && github.ref == 'refs/heads/main'))
+    runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
       stacks: ${{ steps.select.outputs.stacks }}
+      gitops: ${{ steps.select.outputs.gitops }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -49,9 +57,24 @@ jobs:
           persist-credentials: false
       - id: select
         working-directory: source
-        env:
-          STACK: ${{ inputs.stack }}
         run: python3 -B ../.ci/scripts/tofu_stack.py select
+
+  # The checks of a GitOps repository need platformctl, so its own job runs them.
+  check:
+    needs: select
+    if: needs.select.outputs.gitops == 'false'
+    runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          cache: false
+      - run: mise run check
 
   tofu:
     needs: select
@@ -61,7 +84,7 @@ jobs:
       matrix:
         stack: ${{ fromJSON(needs.select.outputs.stacks) }}
     name: ${{ matrix.stack }}
-    runs-on: ${{ vars.RUNNER_SMALL || 'runcloud-standard-2' }}
+    runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
     timeout-minutes: 40
     # The stack's setup and rollout scripts lease through the same client, for this stack.
     env:
@@ -78,11 +101,6 @@ jobs:
       packages: read
       pull-requests: write
     steps:
-      - name: Require the workflow at main or a commit
-        env:
-          CALLABLE_REF: ${{ job.workflow_ref }}
-          CALLABLE_SHA: ${{ job.workflow_sha }}
-        run: '[[ "$CALLABLE_SHA" =~ ^[a-f0-9]{40}$ && ( "$CALLABLE_REF" == *@"$CALLABLE_SHA" || "$CALLABLE_REF" == *@refs/heads/main ) ]]'
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
@@ -126,7 +144,7 @@ jobs:
           tool: tofu
           working-directory: source/stacks/${{ matrix.stack }}/tofu
           command: ${{ steps.mode.outputs.command }}
-          pr-number: ${{ steps.mode.outputs.pr || (steps.mode.outputs.dispatch && '0') || '' }}
+          pr-number: ${{ steps.mode.outputs.pr || '' }}
           format: ${{ steps.mode.outputs.command == 'plan' }}
           validate: ${{ steps.mode.outputs.command == 'plan' }}
           arg-lock: ${{ github.event_name != 'pull_request' }}
@@ -135,18 +153,17 @@ jobs:
           upload-plan: ${{ github.event_name == 'pull_request' }}
           comment-pr: ${{ github.event_name == 'pull_request' && 'always' || 'never' }}
           expand-diff: true
-      - name: Refuse deletions, apply a dispatched plan that only replaces release markers
-        id: auto
+      - name: Refuse deletions, and changes beyond a release that would merge on their own
         if: steps.mode.outputs.command == 'plan'
         env:
-          DISPATCH: ${{ steps.mode.outputs.dispatch }}
+          BRANCH: ${{ github.head_ref }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
           STACK: ${{ matrix.stack }}
         working-directory: source
         run: python3 -B ../.ci/scripts/tofu_stack.py review
       - name: Read the applied state
         id: state
-        if: steps.mode.outputs.command == 'apply' || steps.auto.outputs.applied == 'true'
+        if: steps.mode.outputs.command == 'apply'
         env:
           ROOT: source/stacks/${{ matrix.stack }}/tofu
           STACK: ${{ matrix.stack }}
@@ -170,3 +187,70 @@ jobs:
         env:
           ROOT: source/stacks/${{ matrix.stack }}/tofu
         run: rm -rf "$ROOT/tfplan" "$RUNNER_TEMP/state-backup"
+
+  gitops:
+    needs: select
+    if: needs.select.outputs.gitops == 'true'
+    runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
+    timeout-minutes: 45
+    # One rollout after the other.
+    concurrency:
+      group: gitops-${{ github.event.pull_request.number || 'main' }}
+      cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    permissions:
+      actions: read
+      contents: read
+      id-token: write
+      packages: read
+    env:
+      FORGE_ORIGIN: ${{ vars.FORGE_ORIGIN }}
+    steps:
+      # A pull request also renders main, the first parent of its merge commit.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: ./.ci/actions/setup
+        with:
+          tools: oras gh
+          registry: true
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          working_directory: source
+          cache: false
+      - if: github.event_name == 'pull_request'
+        working-directory: source
+        env:
+          BRANCH: ${{ github.head_ref }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 -B ../.ci/scripts/gitops.py plan
+      - if: github.event_name == 'push'
+        working-directory: source
+        env:
+          ARGOCD_STATUS_URL: ${{ vars.ARGOCD_STATUS_URL }}
+        run: python3 -B ../.ci/scripts/gitops.py apply
+
+  # The one required check. A skipped job has nothing to say, a failed or cancelled one stops the merge.
+  result:
+    needs: [select, check, tofu, gitops]
+    if: always()
+    runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled') || needs.select.result == 'skipped'
+        run: exit 1
+      - run: echo "Everything that had to run passed."
+
+  announce:
+    needs: result
+    if: github.event_name == 'push' && vars.FORGE_ORIGIN != ''
+    permissions:
+      id-token: write
+    uses: ./.github/workflows/announce.yml

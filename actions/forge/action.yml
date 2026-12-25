@@ -11,7 +11,7 @@ inputs:
     description: Space-separated credential types (github, doppler, oracle, cloudflare-api, cloudflare-r2). Empty takes every grant.
     default: ''
   stack:
-    description: OpenTofu stack this job runs for. Only tofu-stack.yml sets it
+    description: OpenTofu stack this job runs for. Only deploy.yml sets it
     default: ''
   r2-prefix:
     description: Selects the R2 grant for this directory if the job holds several

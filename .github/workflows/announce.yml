@@ -1,0 +1,22 @@
+name: Start the update run
+# The last step of product.yml and deploy.yml on main. A new version may concern other repositories, a finished
+# rollout lets the next update go live, and the other updates of the same repository need a rebase.
+# It is a workflow of its own, so that Forge can tell it from the jobs that release or roll out.
+on:
+  workflow_call:
+permissions: {}
+jobs:
+  start:
+    runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - env:
+          FORGE_ORIGIN: ${{ vars.FORGE_ORIGIN }}
+        run: python3 -B scripts/release/announce.py

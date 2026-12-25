@@ -141,7 +141,7 @@ jobs:
   announce:
     needs: result
     # Without a status function GitHub adds success(), which is false as soon as any job above was skipped.
-    if: ${{ !cancelled() && needs.result.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && vars.FORGE_ORIGIN != '' }}
+    if: ${{ !cancelled() && needs.result.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     permissions:
       id-token: write
     uses: ./.github/workflows/announce.yml

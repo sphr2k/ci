@@ -1,11 +1,11 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "The rules for every repository, run by scripts/release/updates.py. A renovate.json in a repository contains only what is special there.",
+  "description": "The rules for every repository, run by scripts/release/updates.py. A renovate.json in a repository contains only what is special there. The presets are in globalExtends, because Renovate applies extends after these rules, and its own groups would win.",
   "autodiscover": true,
   "onboarding": false,
   "requireConfig": "optional",
   "gitAuthor": "sphr2k-homelab-forge[bot] <350031274+sphr2k-homelab-forge[bot]@users.noreply.github.com>",
-  "extends": ["config:recommended", ":disableDependencyDashboard"],
+  "globalExtends": ["config:recommended", ":disableDependencyDashboard"],
   "semanticCommits": "enabled",
   "semanticCommitType": "fix",
   "semanticCommitScope": "deps",
@@ -35,13 +35,21 @@
       "addLabels": ["review"]
     },
     {
+      "description": "Before 1.0 a minor version may break as well.",
+      "matchCurrentVersion": "/^v?0\\./",
+      "matchUpdateTypes": ["minor"],
+      "groupName": null,
+      "automerge": false,
+      "addLabels": ["review"]
+    },
+    {
       "description": "Every other repository runs this one's main.",
       "matchRepositories": ["sphr2k/ci"],
       "automerge": false
     },
     {
       "description": "Hijacked packages are usually found within days.",
-      "matchDatasources": ["npm"],
+      "matchDatasources": ["npm", "pypi"],
       "minimumReleaseAge": "3 days"
     },
     {

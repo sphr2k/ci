@@ -33,7 +33,7 @@ class Settings(unittest.TestCase):
         self.assertEqual([image["name"] for image in result["images"]], ["platform-operator", "platform-agent"])
         self.assertEqual([(product["name"], product.get("kind")) for product in result["products"]],
                          [("platformctl", None), ("platform-operator", "image"), ("platform-agent", "image")])
-        self.assertEqual(result["products"][0]["inputs"], [".github/workflows/ci.yml", "projects/platform/.golangci.yml"])
+        self.assertEqual(result["products"][0]["inputs"], [".github/workflows/ci.yml", "product.toml", "projects/platform/.golangci.yml"])
 
     def test_a_provider_is_released_on_its_own(self):
         result = settings("sphr2k/platform", "projects/quadlet-provider", "quadlet-provider", provider="quadlet")

@@ -13,7 +13,7 @@ DIRECTORY = re.compile(r"\.|[A-Za-z0-9_][A-Za-z0-9_./-]*")
 DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
 CLI_PLATFORMS = ["linux/amd64", "linux/arm64", "darwin/amd64", "darwin/arm64"]
 # Changing only these releases nothing. Relative to the module.
-NOT_SHIPPED = ("docs", "hack", ".github", "mise.toml", "mise.lock", ".golangci.yml", ".copier-answers.yml", ".gitignore")
+NOT_SHIPPED = ("docs", "hack", ".github", "mise.toml", "mise.lock", ".golangci.yml", ".copier-answers.yml", ".gitignore", "product.toml")
 
 
 def settings(repository, workflow, directory, product, cli, images, provider, not_shipped):
@@ -35,7 +35,7 @@ def settings(repository, workflow, directory, product, cli, images, provider, no
     base = "" if directory == "." else directory + "/"
     products = [{"name": name, "target": path, **(
         {"platforms": CLI_PLATFORMS} if path in cli else {"kind": "image", "platforms": CLI_PLATFORMS[:2]}),
-        "inputs": [workflow] + [base + ".golangci.yml"] * (name == names[0])} for name, path in zip(names, targets)]
+        "inputs": [workflow, "product.toml"] + [base + ".golangci.yml"] * (name == names[0])} for name, path in zip(names, targets)]
     return {
         "binary": names[0],
         "cli": cli[0] if cli else "",

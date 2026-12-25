@@ -11,7 +11,7 @@ permissions:
   attestations: read
 jobs:
   worker:
-    uses: sphr2k/ci/.github/workflows/worker.yml@{{ ci_ref }}
+    uses: sphr2k/ci/.github/workflows/worker.yml@main
 {%- if image or shipped_paths %}
     with:
 {%- endif %}

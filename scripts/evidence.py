@@ -118,6 +118,11 @@ def verify_statements(data, image, subject, expected_type, invocation, predicate
     return matches
 
 
+def signer_refs(workflow):
+    """Return how a caller may have named WORKFLOW@COMMIT: by this commit, or at protected main (ADR-017)."""
+    return workflow, workflow.partition("@")[0] + "@refs/heads/main"
+
+
 def verify_provenance(value, certificate, repo, commit, workflow):
     source = "https://github.com/" + repo
     ref = certificate.get("sourceRepositoryRef")
@@ -134,8 +139,9 @@ def verify_provenance(value, certificate, repo, commit, workflow):
     require(len(dependencies) == 1 and dependencies[0].get("digest", {}).get("gitCommit") == commit,
             "provenance source dependency mismatch")
     run = value["runDetails"]
-    signer = "https://github.com/" + workflow
-    require(run["builder"].get("id") == signer == certificate.get("buildSignerURI"), "provenance builder mismatch")
+    signers = ["https://github.com/" + ref for ref in signer_refs(workflow)]
+    require(run["builder"].get("id") == certificate.get("buildSignerURI") and certificate["buildSignerURI"] in signers and
+            certificate.get("buildSignerDigest") == workflow.partition("@")[2], "provenance builder mismatch")
     require(run["metadata"].get("invocationId") == certificate["runInvocationURI"], "provenance invocation mismatch")
 
 def main():

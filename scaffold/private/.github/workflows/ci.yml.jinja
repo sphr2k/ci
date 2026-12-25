@@ -11,7 +11,7 @@ permissions:
 {%- endif %}
 jobs:
   ci:
-    uses: sphr2k/ci/.github/workflows/private.yml@{{ ci_ref }}
+    uses: sphr2k/ci/.github/workflows/private.yml@main
 {%- if bake_file %}
     with:
       bake-file: {{ bake_file }}

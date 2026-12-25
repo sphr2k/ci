@@ -34,7 +34,9 @@ runs:
         SUBJECT: ${{ inputs.subject }}
         PLATFORM: ${{ inputs.platform }}
         WORKFLOW: ${{ inputs.workflow }}
-      run: '"$GITHUB_ACTION_PATH/../../scripts/prepare-evidence.sh" "$KIND" "$IMAGE" "$ROOT" "$SUBJECT" "$PLATFORM" "$WORKFLOW"'
+        REVISION: ${{ inputs.revision }}
+      # The test result names the commit that ran, also if the caller named main.
+      run: '"$GITHUB_ACTION_PATH/../../scripts/prepare-evidence.sh" "$KIND" "$IMAGE" "$ROOT" "$SUBJECT" "$PLATFORM" "${WORKFLOW%@*}@$REVISION"'
     - shell: bash
       env:
         IMAGE: ${{ inputs.image }}

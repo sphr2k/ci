@@ -16,7 +16,7 @@ permissions:
   id-token: write
 jobs:
   {{ product or 'go' }}:
-    uses: sphr2k/ci/.github/workflows/go.yml@{{ ci_ref }}
+    uses: sphr2k/ci/.github/workflows/go.yml@main
 {%- if directory != '.' or product or cli or images or not_shipped %}
     with:
 {%- endif %}

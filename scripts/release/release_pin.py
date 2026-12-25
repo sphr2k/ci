@@ -55,6 +55,25 @@ def components(root, stack):
     return set(settings.get("components", [] if "portalConfig" in settings else [stack]))
 
 
+def configured(portal):
+    """Return the managed servers, standalone Workers and images that a portal.yaml declares."""
+    found = set(re.findall(r"^  - id: ([a-z0-9-]+)\n(?:(?!  - id: ).*\n)*?    deployment: managed", portal, re.M))
+    if "\nworkers:\n" in portal:
+        found |= set(re.findall(r"^  - id: ([a-z0-9-]+)\n", portal.split("\nworkers:\n", 1)[1], re.M))
+    return found | set(re.findall(r"^      containerImage: ([a-z0-9-]+)$", portal, re.M))
+
+
+def check_portal(root, stack, artifacts):
+    """A portal has to declare exactly the components that no other stack rolls out from the same release."""
+    declared = configured((root / "stacks" / stack / config(root, stack)["portalConfig"]).read_text())
+    pins = pinned(root)
+    elsewhere = {component for name, pin in pins.items() if name != stack and pin == pins[stack]
+                 for component in components(root, name)}
+    require(declared <= artifacts, f"the release lacks {', '.join(sorted(declared - artifacts))}")
+    unknown = artifacts - declared - elsewhere
+    require(not unknown, f"portal.yaml does not declare {', '.join(sorted(unknown))}. Add them to this pull request")
+
+
 def policy(repo, channel, declared, shared, record, minimum):
     """Build the rules for one release. Its record only claims which revisions of sphr2k/ci made it.
 
@@ -95,6 +114,8 @@ def references(root, stack):
     pins = pinned(root)
     shared = "portalConfig" in config(root, stack) or list(pins.values()).count((repo, channel)) > 1
     claimed = continuous.read_record(oci_record.payload(oci_record.repository(repo), digest))
+    if "portalConfig" in config(root, stack):
+        check_portal(root, stack, set(claimed["artifacts"]))
     rules = policy(repo, channel, components(root, stack), shared, claimed, (root / MINIMUM).read_text().strip())
     with registry_verify.pinned_trusted_root():
         record = continuous.verified_record(repo, digest, rules)

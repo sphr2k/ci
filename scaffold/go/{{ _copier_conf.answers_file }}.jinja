@@ -1,2 +1,0 @@
-{#- Formatters in the consumers expect double quotes. -#}
-{{ (_copier_answers | to_nice_yaml).rstrip() | regex_replace("(?m): ''$", ': ""') }}

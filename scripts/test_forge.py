@@ -125,6 +125,21 @@ class ErrorTest(unittest.TestCase):
                 self.assertRaises(forge.Denied) as raised:
             forge.call("Forge github", "https://x", "canary", {})
         self.assertEqual(str(raised.exception), "Forge github: HTTP 403 permission_denied")
+        self.assertIsNone(raised.exception.retry_after)
+
+    def test_waits_as_long_as_forge_asks_when_its_tokens_are_used_up(self):
+        def limited():
+            return forge.urllib.error.HTTPError("https://x", 429, "", {"Retry-After": "90"}, io.BytesIO(b'{"error":"rate_limited"}'))
+        granted = contextlib.nullcontext(io.BytesIO(b'{"grants":[]}'))
+        with patch.object(forge.urllib.request.OpenerDirector, "open", side_effect=[limited(), granted]), \
+                patch.object(forge, "identity", return_value="jwt"), patch.object(forge.time, "sleep") as sleep:
+            self.assertEqual(forge.forge(ENV, "grants", "grants"), {"grants": []})
+        sleep.assert_called_once_with(90)
+        with patch.object(forge.urllib.request.OpenerDirector, "open", side_effect=lambda *_, **__: (_ for _ in ()).throw(limited())), \
+                patch.object(forge, "identity", return_value="jwt"), patch.object(forge.time, "sleep"), \
+                patch.object(forge.time, "monotonic", side_effect=[0, 0, 90, 600]), \
+                self.assertRaisesRegex(forge.Denied, "HTTP 429 rate_limited"):
+            forge.forge(ENV, "grants", "grants")
 
 
 if __name__ == "__main__":

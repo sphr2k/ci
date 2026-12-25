@@ -31,6 +31,7 @@ EXCHANGES = {
 
 class Denied(Exception):
     """A failed lease. The message holds no credentials."""
+    retry_after = None
 
 
 def require(condition, message):
@@ -54,7 +55,11 @@ def call(label, url, bearer, body=None, method=None, headers=None):
     except urllib.error.HTTPError as error:
         # Forge explains a refusal with a fixed code such as permission_denied.
         code = re.search(rb'"error":\s*"([a-z_]{1,64})"', error.read(4096))
-        raise Denied(f"{label}: HTTP {error.code}" + (f" {code[1].decode()}" if code else "")) from None
+        denied = Denied(f"{label}: HTTP {error.code}" + (f" {code[1].decode()}" if code else ""))
+        if error.code == 429:
+            seconds = error.headers.get("Retry-After", "")
+            denied.retry_after = max(1, int(seconds)) if seconds.isdecimal() else 5
+        raise denied from None
     except (OSError, ValueError) as error:
         raise Denied(f"{label}: {type(error).__name__}") from None
 
@@ -79,8 +84,16 @@ def forge(env, path, audience, body=None):
     require(re.fullmatch(r"https://[A-Za-z0-9.-]+", origin), "invalid FORGE_ORIGIN")
     # All stacks share one caller workflow, so a stack's job has to name its stack.
     stack = env.get("FORGE_STACK")
-    return call("Forge " + audience, f"{origin}/v1/sts/{path}", identity(env, "forge-" + audience), body,
-                headers={"Forge-Stack": stack} if stack else None)
+    # Forge issues a limited number of tokens at a time. Many update pull requests at once exceed it for minutes.
+    deadline = time.monotonic() + 600
+    while True:
+        try:
+            return call("Forge " + audience, f"{origin}/v1/sts/{path}", identity(env, "forge-" + audience), body,
+                        headers={"Forge-Stack": stack} if stack else None)
+        except Denied as denied:
+            if denied.retry_after is None or time.monotonic() + denied.retry_after > deadline:
+                raise
+            time.sleep(denied.retry_after)
 
 
 def grants(env, types=(), r2_prefix=""):

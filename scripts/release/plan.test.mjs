@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { releasePolicy, validateTitle } from './plan.mjs';
+import { planPrivate, releasePolicy, validateTitle } from './plan.mjs';
 
 const plan = (previous, changes) => {
   const { version, breaking } = releasePolicy(previous, changes);
@@ -90,5 +90,39 @@ test('plans from first-parent shipped history and recovers a draft before new ve
     assert.equal(run(docs, shipped), recovery);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a private repository gets its next version from the last release and the shipped commits', () => {
+  const directory = mkdtempSync(join(tmpdir(), 'plan-private-'));
+  const previousDirectory = process.cwd();
+  const git = (...args) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args],
+    { cwd: directory, encoding: 'utf8' }).trim();
+  const commit = (file, message) => {
+    writeFileSync(join(directory, file), message);
+    git('add', '.');
+    git('commit', '-qm', message);
+    return git('rev-parse', 'HEAD');
+  };
+  try {
+    git('init', '-q', '-b', 'main');
+    const first = commit('app', 'feat: start');
+    process.chdir(directory);
+    const paths = ['.', ':(exclude)README.md'];
+    assert.equal(planPrivate([''], first, paths).version, 'v0.1.0');
+    assert.equal(planPrivate([], first, paths, 'v1.0.0').version, 'v1.0.0');
+    git('tag', 'v1.0.0');
+    assert.equal(planPrivate(['v1.0.0'], first, paths).version, '');
+    const docs = commit('README.md', 'docs: explain');
+    assert.equal(planPrivate(['v1.0.0'], docs, paths).version, '');
+    const fix = commit('app', 'fix: repair');
+    const plan = planPrivate(['images-abc', 'v1.0.0'], fix, paths);
+    assert.deepEqual(plan, { version: 'v1.0.1', notes: '- fix: repair' });
+    assert.equal(planPrivate(['v1.0.0'], commit('app', 'feat!: replace'), paths).version, 'v2.0.0');
+    git('tag', 'v1.0.1', fix);
+    assert.equal(planPrivate(['v1.0.0', 'v1.0.1'], first, paths).version, '');
+  } finally {
+    process.chdir(previousDirectory);
+    rmSync(directory, { recursive: true });
   }
 });

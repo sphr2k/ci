@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Render a deployment repository with platformctl, publish the result to its GitOps repository and wait for Argo CD.
 
-`platform.yaml` names the GitOps repository. PLATFORMCTL_IMAGE in the environment of `mise.toml` pins platformctl.
+`platform.yaml` names the GitOps repository. The repository pins platformctl in its `mise.toml`.
 
 A pull request runs the plan. If it is an update, it may merge only while main is what is published and the last
 rollout was healthy. While a branch is published from a working tree, updates therefore wait.
@@ -16,7 +16,6 @@ from pathlib import Path
 import re
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import urllib.request
@@ -24,7 +23,6 @@ import urllib.request
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "actions/forge"))
 import forge  # noqa: E402
 
-IMAGE = re.compile(r"(ghcr\.io/[a-z0-9_./-]+):v[0-9.]+@(sha256:[0-9a-f]{64})")
 REPOSITORY = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git")
 UPDATE = "renovate/"
 MINUTES = 25
@@ -36,22 +34,6 @@ def run(*command, **options):
 
 def read(*command, **options):
     return run(*command, stdout=subprocess.PIPE, **options).stdout.strip()
-
-
-def install(directory):
-    """Install the pinned platformctl. The digest covers the index, the manifest and the archive."""
-    match = IMAGE.fullmatch(read("mise", "exec", "--", "printenv", "PLATFORMCTL_IMAGE"))
-    if not match:
-        sys.exit("::error::PLATFORMCTL_IMAGE in mise.toml must name a version and its digest")
-    image, digest = match.groups()
-    manifest = json.loads(read("oras", "manifest", "fetch", "--platform", "linux/amd64", f"{image}@{digest}"))
-    layer, = manifest["layers"]
-    archive = directory / "platformctl.tar.gz"
-    run("oras", "blob", "fetch", "--output", str(archive), f"{image}@{layer['digest']}")
-    with tarfile.open(archive) as content:
-        content.extract("platformctl", directory, filter="data")
-    archive.unlink()
-    return directory / "platformctl"
 
 
 def clone(directory, token):
@@ -68,13 +50,14 @@ def clone(directory, token):
     os.environ["GITOPS_REPO"] = str(directory)
 
 
-def platformctl(cli, root, *arguments):
-    run(str(cli), *arguments, "--repo-root", str(root), "--non-interactive")
+def platformctl(root, *arguments):
+    """Run the version of the checked out repository, also for another revision of it."""
+    run("mise", "exec", "--", "platformctl", *arguments, "--repo-root", str(root), "--non-interactive")
 
 
-def published(cli, root, gitops, scratch):
+def published(root, gitops, scratch):
     """Return what differs between the source and the published state."""
-    platformctl(cli, root, "export", "manifests", "--to", str(scratch))
+    platformctl(root, "export", "manifests", "--to", str(scratch))
     run("rm", "-r", str(gitops / "rendered"))
     run("cp", "-R", f"{scratch}/.", str(gitops))
     changes = read("git", "-C", str(gitops), "status", "--porcelain")
@@ -139,28 +122,28 @@ def go_back(env, previous, revision):
     return f"The state of {previous[:8]} is published again as {commit[:8]}."
 
 
-def plan(env, cli, root, gitops, scratch):
+def plan(env, root, gitops, scratch):
     if env["BRANCH"].startswith(UPDATE):
         if last_rollout(env) != "success":
             sys.exit("::error::The last rollout failed. Updates wait until one succeeds.")
         run("git", "worktree", "add", "--quiet", "--detach", str(scratch / "main"), "HEAD^1")
-        if changes := published(cli, scratch / "main", gitops, scratch / "base"):
+        if changes := published(scratch / "main", gitops, scratch / "base"):
             sys.exit(f"::error::main is not what is published. Updates wait until it is.\n{changes}")
-    run("mise", "run", "check", env={**os.environ, "PLATFORMCTL": str(cli)})
-    platformctl(cli, root, "plan", "apps")
+    run("mise", "run", "check")
+    platformctl(root, "plan", "apps")
 
 
 def main(command, env):
     root = Path.cwd()
     with tempfile.TemporaryDirectory() as temporary, forge.leased(env, ["github"]) as credentials:
         scratch = Path(temporary)
-        cli, gitops = install(scratch), scratch / "gitops"
+        gitops = scratch / "gitops"
         clone(gitops, credentials["GH_TOKEN"])
         if command == "plan":
-            plan(env, cli, root, gitops, scratch)
+            plan(env, root, gitops, scratch)
             return
         previous = read("git", "-C", str(gitops), "rev-parse", "HEAD")
-        platformctl(cli, root, "apply", "apps", "--yes")
+        platformctl(root, "apply", "apps", "--yes")
         revision = read("git", "-C", str(gitops), "rev-parse", "HEAD")
     if not wait(env, revision):
         sys.exit(f"::error::Argo CD did not become healthy at {revision[:8]}. {go_back(env, previous, revision)} "

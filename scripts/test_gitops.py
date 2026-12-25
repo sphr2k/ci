@@ -26,7 +26,7 @@ class Gitops(unittest.TestCase):
         with patch.object(gitops, "last_rollout", return_value=rollout), patch.object(gitops, "run"), \
                 patch.object(gitops, "published", return_value=changes) as published, patch.object(gitops, "platformctl"):
             try:
-                gitops.plan({"BRANCH": branch}, "cli", Path("root"), Path("gitops"), Path("scratch"))
+                gitops.plan({"BRANCH": branch}, Path("root"), Path("gitops"), Path("scratch"))
             except SystemExit:
                 return False, published.called
             return True, published.called
@@ -66,11 +66,6 @@ class Gitops(unittest.TestCase):
                 head = git(origin, "rev-parse", "main")
                 self.assertIn("newer state", gitops.go_back({}, good, bad))
                 self.assertEqual(git(origin, "rev-parse", "main"), head)
-
-    def test_reads_only_a_pinned_platformctl(self):
-        for value in ("", "ghcr.io/o/cli:v1.0.0", "ghcr.io/o/cli@sha256:" + "a" * 64):
-            with self.subTest(value), patch.object(gitops, "read", return_value=value), self.assertRaises(SystemExit):
-                gitops.install(Path("."))
 
 
 if __name__ == "__main__":

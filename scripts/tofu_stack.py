@@ -24,7 +24,9 @@ import release_pin  # noqa: E402
 
 NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
 MODULE = re.compile(r'^\s*source\s*=\s*"(\.\.?/[^"]+)"', re.M)
-CALLER = ".github/workflows/stacks.yml"
+CALLER = ".github/workflows/ci.yml"
+# Updates by Renovate merge on their own.
+UPDATE = "renovate/"
 
 
 def modules(directory):
@@ -88,9 +90,6 @@ def mode(env):
     repo, commit = env["GITHUB_REPOSITORY"], env["GITHUB_SHA"]
     if env["GITHUB_EVENT_NAME"] == "pull_request":
         return {"command": "plan", "pr": env["PR_NUMBER"]}
-    if env["GITHUB_EVENT_NAME"] == "workflow_dispatch":
-        # `review` decides from the plan itself whether to apply it.
-        return {"command": "plan", "dispatch": "true"}
     merged = [pull["number"] for pull in finalize.github(f"repos/{repo}/commits/{commit}/pulls")
               if pull["merged_at"] and pull["merge_commit_sha"] == commit]
     if not merged:
@@ -120,35 +119,27 @@ def only_markers(plan):
                 if change["change"]["actions"] != ["no-op"]))
 
 
-def review(directory, labels, dispatch):
-    """Refuse unexpected deletions. Apply the plan of a dispatch if it only replaces release markers."""
+def review(directory, labels, branch):
+    """Refuse deletions, and an update that changes more than its release, unless the owner accepted them by label."""
     show = subprocess.run(["tofu", "show", "-json", "tfplan"], cwd=directory, check=True, stdout=subprocess.PIPE)
     plan = json.loads(show.stdout)
     deleted = deletions(plan)
     if deleted and "allow-destroy" not in labels:
         sys.exit(f"::error::Plan deletes {', '.join(deleted)}. Add the label allow-destroy to the pull request to accept.")
-    if not dispatch:
-        return
-    if not only_markers(plan):
-        print("::warning::The plan changes more than release markers; not applied. Change it through a pull request.")
-        return
-    subprocess.run(["tofu", "apply", "-input=false", "-no-color", "tfplan"], cwd=directory, check=True)
-    finalize.outputs({"applied": "true"})
+    if branch.startswith(UPDATE) and not only_markers(plan) and "allow-changes" not in labels:
+        sys.exit("::error::This update changes more than the release. Add the label allow-changes to the pull request to accept.")
 
 
 def main(command, *arguments):
     root = Path.cwd()
     if command == "select":
-        named = os.environ["STACK"]
-        if named and not (NAME.fullmatch(named) and (root / "stacks" / named / "tofu").is_dir()):
-            sys.exit("::error::unknown stack")
-        stacks = [named] if named else select(root, changed_files(root))
+        stacks = select(root, changed_files(root))
         print("Stacks:", ", ".join(stacks) or "none")
-        finalize.outputs({"stacks": json.dumps(stacks)})
+        finalize.outputs({"stacks": json.dumps(stacks), "gitops": json.dumps((root / "platform.yaml").is_file())})
     elif command == "mode":
         finalize.outputs(mode(os.environ))
     elif command == "review":
-        review(root / "stacks" / os.environ["STACK"] / "tofu", json.loads(os.environ["LABELS"]) or [], os.environ["DISPATCH"] == "true")
+        review(root / "stacks" / os.environ["STACK"] / "tofu", json.loads(os.environ["LABELS"]) or [], os.environ["BRANCH"])
     elif command == "setup":
         setup(root, os.environ["STACK"], *arguments)
     else:

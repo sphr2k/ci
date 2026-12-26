@@ -50,8 +50,12 @@ func (m *machine) docker(_ context.Context, args ...string) ([]byte, error) {
 }
 
 func (m *machine) describe(_ context.Context, repository, digest string) (string, map[string]string, error) {
-	if !strings.HasPrefix(repository, "ghcr.io/sphr2k/app/") || m.stored[digest] == nil {
+	platforms, exists := m.stored[digest]
+	if !strings.HasPrefix(repository, "ghcr.io/sphr2k/app/") || !exists {
 		return "", nil, errors.New("not found")
+	}
+	if platforms == nil {
+		return "manifest", nil, nil
 	}
 	return "index", m.stored[digest], nil
 }
@@ -88,6 +92,20 @@ func TestPushBuildsOnceAndLoadsWhatItHasPushed(t *testing.T) {
 	if want := []string{"pull --quiet --platform linux/amd64 ghcr.io/sphr2k/app/one@sha256:1a", "tag ghcr.io/sphr2k/app/one@sha256:1a ghcr.io/sphr2k/app/one:v1.0.0",
 		"pull --quiet --platform linux/amd64 ghcr.io/sphr2k/app/two@sha256:2a", "tag ghcr.io/sphr2k/app/two@sha256:2a ghcr.io/sphr2k/app/two:v1.0.0"}; !slices.Equal(m.commands[1:], want) {
 		t.Errorf("got %q", m.commands[1:])
+	}
+}
+
+func TestASinglePlatformHasNoIndex(t *testing.T) {
+	m, b := start(t)
+	m.stored["sha256:2"] = nil
+	images, err := b.Push(t.Context())
+	if err != nil || images[1].Tested != "sha256:2" || !slices.Equal(images[1].Platforms, []string{"linux/amd64"}) {
+		t.Errorf("got %+v, %v", images, err)
+	}
+	m, b = start(t)
+	m.stored["sha256:1"] = nil
+	if images, err := b.Push(t.Context()); err == nil {
+		t.Errorf("one of two platforms is missing: %+v", images)
 	}
 }
 

@@ -211,6 +211,10 @@ func (b Builder) load(ctx context.Context, name string, t target, digest string)
 	if err != nil {
 		return Image{}, err
 	}
+	if platforms == nil && len(t.platforms) == 1 {
+		// BuildKit stores a single platform without an index.
+		platforms = map[string]string{t.platforms[0]: digest}
+	}
 	result := Image{Name: name, Reference: t.repository + "@" + digest, Tested: platforms[b.Platform], Platforms: slices.Sorted(maps.Keys(platforms))}
 	if !slices.Equal(result.Platforms, slices.Sorted(slices.Values(t.platforms))) {
 		return result, fmt.Errorf("the registry has the platforms %q, the file names %q", result.Platforms, t.platforms)

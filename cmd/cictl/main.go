@@ -41,6 +41,7 @@ const usage = `usage: cictl COMMAND
   gitops     plan or apply the GitOps state of a deployment repository
   announce   start the update run of sphr2k/ci
   updates    run Renovate for every repository that Forge grants
+  runner     show or switch the runner provider of private repositories
   release    release one product of a plan as this job, or complete its earlier release, and print the result as JSON
 `
 
@@ -97,6 +98,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runReceipt(ctx, args, getenv, stderr)
 	case "provenance":
 		return runProvenance(ctx, args, getenv, stdout, stderr)
+	case "runner":
+		return runRunner(ctx, args, getenv, stdout, stderr)
 	case "release":
 		return runRelease(ctx, args, getenv, stdout, stderr)
 	default:

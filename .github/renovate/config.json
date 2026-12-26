@@ -57,7 +57,7 @@
       "minimumReleaseAge": "3 days"
     },
     {
-      "description": "Consumers call it at main. Only the Kairos workflows name a commit, because hosts verify it.",
+      "description": "Consumers call it at main.",
       "matchPackageNames": ["sphr2k/ci"],
       "enabled": false
     },

@@ -32,6 +32,7 @@ type world struct {
 
 	broken     map[string]error // reads that fail, by name
 	mutable    bool
+	latest     bool
 	beforeSign func()
 	onMain     func() // runs when main is read
 }
@@ -113,13 +114,14 @@ func (w *world) CreateDraft(_ context.Context, draft Reservation) (Reservation, 
 	return draft, w.write("draft "+draft.Tag, func() { w.drafts = append(w.drafts, draft) })
 }
 
-func (w *world) Publish(_ context.Context, id int64, body string) error {
+func (w *world) Publish(_ context.Context, id int64, body string, latest bool) error {
 	return w.write("publish", func() {
 		r := &w.drafts[id-1]
 		if !r.Draft {
 			w.t.Error("a release was published twice")
 		}
 		r.Draft, r.Immutable, r.Body = false, !w.mutable, body
+		w.latest = latest
 	})
 }
 

@@ -56,6 +56,9 @@ func TestPublish(t *testing.T) {
 			continue
 		}
 		requireComplete(t, w, release, "- fix: a")
+		if w.latest != (name == "images") {
+			t.Errorf("%s: latest is %t", name, w.latest)
+		}
 		if name == "quadlet-provider-v0.1.1" && w.tags["ghcr.io/sphr2k/platform/terraform-provider-quadlet:0.1.1"] == "" {
 			t.Error("a provider needs its version without v")
 		}

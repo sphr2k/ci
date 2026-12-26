@@ -4,11 +4,13 @@ go 1.27.0
 
 require (
 	github.com/go-git/go-git/v5 v5.19.5
+	github.com/google/go-containerregistry v0.22.1
 	github.com/google/go-github/v94 v94.0.0
 	github.com/opencontainers/go-digest v1.0.0
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/pelletier/go-toml/v2 v2.4.3
 	go.yaml.in/yaml/v4 v4.0.0
+	oras.land/oras-go/v2 v2.7.1
 )
 
 require (
@@ -31,6 +33,7 @@ require (
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
+	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 )

@@ -19,7 +19,6 @@ import (
 	"github.com/sphr2k/ci/internal/plan"
 	"github.com/sphr2k/ci/internal/proof"
 	"github.com/sphr2k/ci/internal/registry"
-	"github.com/sphr2k/ci/internal/release"
 )
 
 // runRelease needs GH_TOKEN with contents: write, a docker login that may write packages, and id-token: write.
@@ -51,8 +50,7 @@ func runRelease(ctx context.Context, args []string, getenv func(string) string, 
 	if err != nil {
 		return err
 	}
-	publisher := release.Publisher{Repository: job.Repository, Registry: job.registry, GitHub: source, Evidence: job.issuer}
-	result, err := deliver.Release(ctx, publisher, job.registry, job.Job, planned, *name, artifacts)
+	result, err := deliver.Release(ctx, deliver.Place{Registry: job.registry, GitHub: source, Issuer: job.issuer}, job.Job, planned, *name, artifacts)
 	if err != nil {
 		return err
 	}

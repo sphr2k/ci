@@ -135,3 +135,11 @@ func TestReleaseNeedsAJob(t *testing.T) {
 		}
 	}
 }
+
+func TestImagesNeedsACommand(t *testing.T) {
+	for _, args := range [][]string{{"images"}, {"images", "publish"}} {
+		if out, _, err := cictl(nil, args...); err == nil || out != "" {
+			t.Errorf("%q: %v, printed %q", args, err, out)
+		}
+	}
+}

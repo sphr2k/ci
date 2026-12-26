@@ -66,6 +66,10 @@ func (o origin) signers() []string {
 
 // VerifyArtifacts checks every artifact of a release.
 func (c Checker) VerifyArtifacts(ctx context.Context, release record.Release) error {
+	return c.verify(ctx, release, slices.Sorted(maps.Keys(release.Artifacts)))
+}
+
+func (c Checker) verify(ctx context.Context, release record.Release, names []string) error {
 	if err := release.Validate(); err != nil {
 		return err
 	}
@@ -74,7 +78,7 @@ func (c Checker) VerifyArtifacts(ctx context.Context, release record.Release) er
 	}
 	group, ctx := errgroup.WithContext(ctx)
 	group.SetLimit(parallel)
-	for _, name := range slices.Sorted(maps.Keys(release.Artifacts)) {
+	for _, name := range names {
 		artifact := release.Artifacts[name]
 		check := check{c, release, artifact}
 		for _, platform := range check.subjects() {

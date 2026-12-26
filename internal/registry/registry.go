@@ -41,14 +41,14 @@ func New() (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Connect(http.DefaultTransport, credentials.Credential(store)), nil
+	return Connect(http.DefaultTransport, credentials.Credential(store), 2*time.Second, 5*time.Second, 10*time.Second), nil
 }
 
-// Connect uses the given transport and login.
-func Connect(transport http.RoundTripper, credential auth.CredentialFunc) *Client {
+// Connect uses the given transport and login. It waits this long before it repeats a request, see patiently.
+func Connect(transport http.RoundTripper, credential auth.CredentialFunc, wait ...time.Duration) *Client {
 	return &Client{
 		client: &auth.Client{Client: &http.Client{Transport: retry.NewTransport(transport)}, Cache: auth.NewCache(), Credential: credential},
-		wait:   []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second},
+		wait:   wait,
 	}
 }
 
@@ -86,7 +86,7 @@ func (c *Client) Tag(ctx context.Context, repository, digest, tag string) error 
 	if err != nil {
 		return err
 	}
-	raw, found, err := manifest(ctx, remote, digest)
+	raw, found, err := c.manifest(ctx, remote, digest)
 	if err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func (c *Client) Describe(ctx context.Context, repository, digest string) (strin
 	if err != nil {
 		return "", nil, err
 	}
-	raw, _, err := manifest(ctx, remote, digest)
+	raw, _, err := c.manifest(ctx, remote, digest)
 	if err != nil {
 		return "", nil, err
 	}
@@ -123,20 +123,40 @@ func (c *Client) Describe(ctx context.Context, repository, digest string) (strin
 	return index.MediaType, platforms, nil
 }
 
-func manifest(ctx context.Context, remote *remote.Repository, digest string) ([]byte, ocispec.Descriptor, error) {
+// manifest reads a manifest by its digest. Whoever names a digest has seen it, so a missing one is tried again.
+func (c *Client) manifest(ctx context.Context, remote *remote.Repository, digest string) (raw []byte, found ocispec.Descriptor, err error) {
 	if err := godigest.Digest(digest).Validate(); err != nil {
-		return nil, ocispec.Descriptor{}, fmt.Errorf("%q: %w", digest, err)
+		return nil, found, fmt.Errorf("%q: %w", digest, err)
 	}
-	found, body, err := remote.Manifests().FetchReference(ctx, digest)
-	if err != nil {
-		return nil, found, err
-	}
-	defer body.Close()
-	if found.Size > maxManifest {
-		return nil, found, fmt.Errorf("%s: %w", digest, errdef.ErrSizeExceedsLimit)
-	}
-	raw, err := content.ReadAll(body, found)
+	err = c.patiently(ctx, func() error {
+		var body io.ReadCloser
+		if found, body, err = remote.Manifests().FetchReference(ctx, digest); err != nil {
+			return err
+		}
+		defer body.Close()
+		if found.Size > maxManifest {
+			return fmt.Errorf("%s: %w", digest, errdef.ErrSizeExceedsLimit)
+		}
+		raw, err = content.ReadAll(body, found)
+		return err
+	})
 	return raw, found, err
+}
+
+// patiently repeats a request while GHCR answers "not found". It can take some seconds until it shows what it has just
+// stored.
+func (c *Client) patiently(ctx context.Context, request func() error) error {
+	for _, wait := range c.wait {
+		if err := request(); !missing(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	return request()
 }
 
 // PushRecord stores a release record under a tag.
@@ -170,7 +190,7 @@ func (c *Client) PullRecord(ctx context.Context, repository, digest string) ([]b
 	if err != nil {
 		return nil, err
 	}
-	raw, _, err := manifest(ctx, remote, digest)
+	raw, _, err := c.manifest(ctx, remote, digest)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +219,7 @@ func (c *Client) Attach(ctx context.Context, repository, digest, predicateType s
 	}
 	// GHCR cannot delete the earlier list.
 	remote.SkipReferrersGC = true
-	_, subject, err := manifest(ctx, remote, digest)
+	_, subject, err := c.manifest(ctx, remote, digest)
 	if err != nil {
 		return err
 	}
@@ -218,11 +238,11 @@ func (c *Client) Attach(ctx context.Context, repository, digest, predicateType s
 	})
 }
 
-// store uploads the parts of a manifest and then the manifest. GHCR can answer "not found" for a part that it has just
-// stored. What was stored stays, so another attempt completes the same digest.
+// store uploads the parts of a manifest and then the manifest. What was stored stays, so another attempt completes the same
+// digest.
 func (c *Client) store(ctx context.Context, remote *remote.Repository, parts map[*ocispec.Descriptor][]byte, finish func() error) error {
 	parts[&ocispec.DescriptorEmptyJSON] = ocispec.DescriptorEmptyJSON.Data
-	push := func() error {
+	return c.patiently(ctx, func() error {
 		for descriptor, data := range parts {
 			stored, err := remote.Blobs().Exists(ctx, *descriptor)
 			if err != nil {
@@ -235,18 +255,7 @@ func (c *Client) store(ctx context.Context, remote *remote.Repository, parts map
 			}
 		}
 		return finish()
-	}
-	for _, wait := range c.wait {
-		if err := push(); !missing(err) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
-		}
-	}
-	return push()
+	})
 }
 
 // PushFile stores the content of a file, so that evidence can be attached to it, and returns the digest of its manifest. A

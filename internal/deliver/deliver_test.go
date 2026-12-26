@@ -44,7 +44,7 @@ type place struct {
 	registry  http.Handler
 	authority *attesttest.Authority
 	store     *registry.Client
-	publisher release.Publisher
+	place     Place
 
 	main     string
 	releases []release.Reservation
@@ -70,7 +70,7 @@ func start(t *testing.T) *place {
 		}
 		return nil
 	}}
-	p.publisher = release.Publisher{Repository: repository, Registry: p.store, GitHub: p, Evidence: proof.NewIssuer(checker, p.signer(), p.store)}
+	p.place = Place{Registry: p.store, GitHub: p, Issuer: proof.NewIssuer(checker, p.signer(), p.store)}
 	return p
 }
 
@@ -236,7 +236,7 @@ func planned(kind product.Kind, name string, decision plan.Decision, build ...pr
 
 func (p *place) release(job attest.Job, what plan.Plan, artifacts map[string]string) (Result, error) {
 	p.t.Helper()
-	return Release(p.t.Context(), p.publisher, p.store, job, what, what.Products[0].Name, artifacts)
+	return Release(p.t.Context(), p.place, job, what, what.Products[0].Name, artifacts)
 }
 
 var goImage = planned(product.Go, "", plan.Decision{Action: plan.Build, Version: "v0.1.0", Tag: "v0.1.0", Notes: "- feat: a"},
@@ -363,7 +363,7 @@ func TestNothingIsReleased(t *testing.T) {
 		}
 	}
 	p := start(t)
-	if _, err := Release(t.Context(), p.publisher, p.store, p.as(record.Qualifier, "1"), workers, "other", nil); err == nil {
+	if _, err := Release(t.Context(), p.place, p.as(record.Qualifier, "1"), workers, "other", nil); err == nil {
 		t.Error("released an unknown product")
 	}
 }

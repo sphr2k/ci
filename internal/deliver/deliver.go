@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 
 	"github.com/sphr2k/ci/internal/attest"
 	"github.com/sphr2k/ci/internal/plan"
@@ -70,9 +69,7 @@ func Release(ctx context.Context, p release.Publisher, registry release.Inspecto
 			return promote(ctx, p, digest, release.MainChannel, decision)
 		}
 	}
-	workflow, _, _ := strings.Cut(job.JobWorkflow, "@")
-	candidate := record.Release{Schema: record.Continuous, Repository: job.Repository, Source: job.Commit,
-		Signer: record.Signer{Workflow: workflow, Revision: job.JobRevision, Run: record.Run{ID: job.Run, Attempt: job.Attempt}}}
+	candidate := record.Release{Schema: record.Continuous, Repository: job.Repository, Source: job.Commit, Signer: signer(job)}
 	if versioned {
 		candidate.Schema, candidate.Version, candidate.Previous, candidate.Breaking = record.Versioned, decision.Version, decision.Previous, decision.Breaking
 		if item.Kind == product.Go {

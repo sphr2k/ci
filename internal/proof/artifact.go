@@ -160,7 +160,7 @@ func (c check) content(ctx context.Context, s subject, from origin) error {
 	}
 	layer := manifest.Layers[0]
 	name := layer.Annotations[ocispec.AnnotationTitle]
-	signed, err := c.file(ctx, "ghcr.io/"+strings.ToLower(c.release.Repository)+"-evidence", name, layer.Digest, layer.Size)
+	signed, err := c.file(ctx, fileEvidence(c.release.Repository), name, layer.Digest, layer.Size)
 	if err == nil {
 		err = c.provenance(ctx, signed, from)
 	}
@@ -168,6 +168,11 @@ func (c check) content(ctx context.Context, s subject, from origin) error {
 		return fmt.Errorf("evidence of %s: %w", name, err)
 	}
 	return nil
+}
+
+// fileEvidence is the registry repository with the evidence of files.
+func fileEvidence(repository string) string {
+	return "ghcr.io/" + strings.ToLower(repository) + "-evidence"
 }
 
 func (c check) checkManifest(manifest ocispec.Manifest) error {

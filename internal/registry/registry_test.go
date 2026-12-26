@@ -2,6 +2,8 @@ package registry
 
 import (
 	"bytes"
+	"compress/gzip"
+	"encoding/json"
 	"io"
 	"log"
 	"maps"
@@ -225,5 +227,81 @@ func TestDescribe(t *testing.T) {
 		if _, _, err := client.Describe(t.Context(), "ghcr.io/sphr2k/app", digest); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// The evidence of a file is found through the manifest of its bytes. Another manifest would hide the published evidence.
+func TestFileManifestIsThePublishedOne(t *testing.T) {
+	file, err := os.Open("../proof/testdata/registry.json.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	text, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var published struct {
+		Content map[string][]byte
+		Tags    map[string]string
+	}
+	if err := json.NewDecoder(text).Decode(&published); err != nil {
+		t.Fatal(err)
+	}
+	const tag = "file-05a970a376a61ce8255157a676d34d2cb75389172b3334919e737d53379cc174"
+	want := published.Content[published.Tags[tag]]
+	var manifest ocispec.Manifest
+	if err := json.Unmarshal(want, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	got, err := fileManifest(ocispec.Descriptor{MediaType: manifest.Layers[0].MediaType, Digest: manifest.Layers[0].Digest, Size: manifest.Layers[0].Size})
+	if err != nil || !bytes.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s\n%v", got, want, err)
+	}
+}
+
+func TestFile(t *testing.T) {
+	f, client := start(t)
+	const evidenceRepository = "ghcr.io/sphr2k/app-evidence"
+	directory := t.TempDir()
+	path := directory + "/app.tar.gz"
+	if err := os.WriteFile(path, []byte("content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := client.PushFile(t.Context(), evidenceRepository, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	count := len(f.requests)
+	if again, err := client.PushFile(t.Context(), evidenceRepository, path); err != nil || again != digest {
+		t.Errorf("got %s, %v", again, err)
+	}
+	for _, request := range f.requests[count:] {
+		if !strings.HasPrefix(request, "HEAD") && !strings.HasPrefix(request, "GET") {
+			t.Errorf("wrote again: %s", request)
+		}
+	}
+	content := godigest.FromString("content")
+	if image, err := (evidence.Client{Transport: f}).OpenFile(t.Context(), evidenceRepository, content, 7); err != nil || image.Digest().String() != digest {
+		t.Errorf("not found: %v", err)
+	}
+	blob := ocispec.Descriptor{MediaType: "application/octet-stream", Digest: content, Size: 7}
+	if err := client.Download(t.Context(), evidenceRepository, blob, directory+"/copy"); err != nil {
+		t.Error(err)
+	}
+	if got, err := os.ReadFile(directory + "/copy"); err != nil || string(got) != "content" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	blob.Size = 6
+	if err := client.Download(t.Context(), evidenceRepository, blob, directory+"/other"); err == nil {
+		t.Error("accepted another size")
+	}
+	// A tag that somebody has moved is not overwritten.
+	data, record := load(t)
+	if err := client.PushRecord(t.Context(), evidenceRepository, "file-"+content.Encoded(), data); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.PushFile(t.Context(), evidenceRepository, path); err == nil {
+		t.Errorf("replaced %s", record)
 	}
 }

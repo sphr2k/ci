@@ -29,6 +29,7 @@ const usage = `usage: cictl COMMAND
   inventory  print main and the releases of GITHUB_REPOSITORY as JSON, read with GH_TOKEN
   forge      lease the credentials of this job, for the command in FORGE_RUN or for its later steps
   plan       print what a run checks, builds and releases as JSON, and explain it on stderr
+  attest     sign the evidence of an artifact that the workflow of this job has built
   release    release one product of a plan as this job, or complete its earlier release, and print the result as JSON
 `
 
@@ -65,6 +66,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runForge(ctx, forge.FromActions(getenv, stdout), getenv, stdout, stderr)
 	case "plan":
 		return runPlan(args, getenv, stdout, stderr)
+	case "attest":
+		return runAttest(ctx, args, getenv, stderr)
 	case "release":
 		return runRelease(ctx, args, getenv, stdout, stderr)
 	default:

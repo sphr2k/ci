@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"time"
 
 	godigest "github.com/opencontainers/go-digest"
@@ -246,4 +247,58 @@ func (c *Client) store(ctx context.Context, remote *remote.Repository, parts map
 		}
 	}
 	return push()
+}
+
+// PushFile stores the content of a file, so that evidence can be attached to it, and returns the digest of its manifest. A
+// registry attaches evidence only to a manifest. The same file always has the same one, which keeps earlier evidence.
+func (c *Client) PushFile(ctx context.Context, repository, path string) (string, error) {
+	remote, err := c.repository(repository)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	layer := content.NewDescriptorFromBytes("application/octet-stream", data)
+	raw, err := fileManifest(layer)
+	if err != nil {
+		return "", err
+	}
+	want, tag := content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, raw), "file-"+layer.Digest.Encoded()
+	found, err := c.Resolve(ctx, repository, tag)
+	if err != nil || found == want.Digest.String() {
+		return found, err
+	}
+	if found != "" {
+		return "", fmt.Errorf("%s:%s belongs to another manifest", repository, tag)
+	}
+	return want.Digest.String(), c.store(ctx, remote, map[*ocispec.Descriptor][]byte{&layer: data}, func() error {
+		return remote.PushReference(ctx, want, bytes.NewReader(raw), tag)
+	})
+}
+
+func fileManifest(layer ocispec.Descriptor) ([]byte, error) {
+	layer.Annotations = map[string]string{ocispec.AnnotationTitle: "payload"}
+	return json.Marshal(ocispec.Manifest{Versioned: specs.Versioned{SchemaVersion: 2}, MediaType: ocispec.MediaTypeImageManifest,
+		ArtifactType: evidence.FileType, Config: ocispec.DescriptorEmptyJSON, Layers: []ocispec.Descriptor{layer},
+		Annotations: map[string]string{ocispec.AnnotationCreated: "1970-01-01T00:00:00Z"}})
+}
+
+// Download writes a blob to a file and checks its digest.
+func (c *Client) Download(ctx context.Context, repository string, blob ocispec.Descriptor, path string) error {
+	remote, err := c.repository(repository)
+	if err != nil {
+		return err
+	}
+	body, err := remote.Blobs().Fetch(ctx, blob)
+	if err != nil {
+		return err
+	}
+	defer body.Close()
+	data, err := content.ReadAll(body, blob)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, data, 0o600)
 }

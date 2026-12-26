@@ -36,6 +36,9 @@ const usage = `usage: cictl COMMAND
   attest     sign the evidence of an artifact that the workflow of this job has built
   provenance print the signed provenance of a file that this job has built, for gh attestation verify --bundle
   stack      select, prepare, review or back up the OpenTofu stacks of a deployment repository
+  gitops     plan or apply the GitOps state of a deployment repository
+  announce   start the update run of sphr2k/ci
+  updates    run Renovate for every repository that Forge grants
   release    release one product of a plan as this job, or complete its earlier release, and print the result as JSON
 `
 
@@ -78,6 +81,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runImages(ctx, args, getenv, stdout, stderr)
 	case "stack":
 		return runStack(ctx, args, getenv, stdout, stderr)
+	case "gitops":
+		return runGitOps(ctx, args, getenv, stdout, stderr)
+	case "announce":
+		return announce(ctx, forge.FromActions(getenv, stdout), nil)
+	case "updates":
+		return runUpdates(ctx, getenv, stdout, stderr)
 	case "attest":
 		return runAttest(ctx, args, getenv, stderr)
 	case "provenance":

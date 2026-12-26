@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -158,5 +159,36 @@ func TestArtifactNeedsAKnownKind(t *testing.T) {
 		if out, _, err := cictl(nil, args...); err == nil || out != "" {
 			t.Errorf("%q: %v, printed %q", args, err, out)
 		}
+	}
+}
+
+func TestAnnounce(t *testing.T) {
+	const dispatched = "https://api.github.com/repos/sphr2k/ci/actions/workflows/updates.yml/dispatches"
+	for name, test := range map[string]struct {
+		status int
+		works  bool
+	}{"started": {204, true}, "refused": {403, false}, "down": {502, false}} {
+		server := &forgetest.Server{Grants: `[{"type":"github","request":{}}]`, Answer: func(r forgetest.Request) *http.Response {
+			if r.URL == dispatched {
+				return forgetest.Response(test.status, "")
+			}
+			return nil
+		}}
+		env := forgetest.Environment()
+		client := forge.FromActions(func(name string) string { return env[name] }, io.Discard)
+		client.Transport = server
+		if err := announce(t.Context(), client, server); (err == nil) != test.works {
+			t.Errorf("%s: %v", name, err)
+		}
+		sent := server.Requests(dispatched)
+		if len(sent) != 1 || sent[0].Method != "POST" || sent[0].Body != `{"ref":"main"}` || sent[0].Bearer == "" {
+			t.Errorf("%s: sent %+v", name, sent)
+		}
+		if revoked := server.Requests("https://api.github.com/installation/token"); len(revoked) != 1 {
+			t.Errorf("%s: the token was not revoked", name)
+		}
+	}
+	if _, _, err := cictl(nil, "gitops", "delete"); err == nil {
+		t.Error("accepted an unknown command")
 	}
 }

@@ -12,6 +12,10 @@ on:
         description: Optional single package name below the caller repository
         type: string
         default: ''
+      product:
+        description: Product of go.yml that releases this image. Separates the digests of several products in one run
+        type: string
+        default: ''
       version:
         type: string
         default: ''
@@ -78,13 +82,13 @@ jobs:
         run: >-
           python3 -B .ci/scripts/release/go_image.py build --name "$NAME" --version "$VERSION" --target "$TARGET"
           --module "source/$DIRECTORY"
-      # go.yml calls this workflow in a matrix, whose outputs would overwrite each other.
+      # go.yml calls this workflow in a matrix, whose outputs would overwrite each other. All products and attempts of
+      # a run share its artifacts. A product name has no dot, so its prefix matches no other product.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: go-oci-candidate-${{ inputs.image-name || 'root' }}
+          name: go-oci-candidate-${{ github.run_attempt }}-${{ inputs.product }}.${{ inputs.image-name || 'root' }}
           path: ${{ runner.temp }}/go-oci-candidate-${{ inputs.image-name || 'root' }}.json
           if-no-files-found: error
-          overwrite: true
           retention-days: 30
   smoke:
     needs: build

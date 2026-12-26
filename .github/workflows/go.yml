@@ -170,6 +170,7 @@ jobs:
       directory: ${{ inputs.directory }}
       target: ${{ matrix.image.target }}
       image-name: ${{ matrix.image.name }}
+      product: ${{ inputs.product }}
       require-source-check-proof: ${{ needs.targets.outputs.shared == 'true' }}
       source-check-proof: ${{ needs.proof.outputs.proof }}
       version: ${{ needs.plan.outputs.version }}
@@ -194,7 +195,8 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: go-oci-candidate-*
+          # Evidence belongs to one attempt. "Re-run failed jobs" finds no complete set here and fails, "Re-run all jobs" works.
+          pattern: go-oci-candidate-${{ github.run_attempt }}-${{ inputs.product }}.*
           merge-multiple: true
           path: candidates
       - id: digests

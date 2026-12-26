@@ -12,7 +12,6 @@ import (
 	"os"
 	"strings"
 	"testing"
-	"time"
 
 	server "github.com/google/go-containerregistry/pkg/registry"
 	godigest "github.com/opencontainers/go-digest"
@@ -48,9 +47,7 @@ func (f *fake) RoundTrip(r *http.Request) (*http.Response, error) {
 func start(t *testing.T) (*fake, *Client) {
 	t.Helper()
 	f := &fake{handler: server.New(server.Logger(log.New(io.Discard, "", 0))), fail: func(*http.Request) int { return 0 }}
-	client := Connect(f, auth.StaticCredential("ghcr.io", auth.EmptyCredential))
-	client.wait = []time.Duration{0, 0}
-	return f, client
+	return f, Connect(f, auth.StaticCredential("ghcr.io", auth.EmptyCredential), 0, 0)
 }
 
 func load(t *testing.T) (data []byte, digest string) {
@@ -303,5 +300,25 @@ func TestFile(t *testing.T) {
 	}
 	if _, err := client.PushFile(t.Context(), evidenceRepository, path); err == nil {
 		t.Errorf("replaced %s", record)
+	}
+}
+
+func TestGHCRShowsAManifestLate(t *testing.T) {
+	data, digest := load(t)
+	for late, works := range map[int]bool{2: true, 3: false} {
+		f, client := start(t)
+		if err := client.PushRecord(t.Context(), repository, "record-1", data); err != nil {
+			t.Fatal(err)
+		}
+		f.fail = func(r *http.Request) int {
+			if r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, digest) && late > 0 {
+				late--
+				return http.StatusNotFound
+			}
+			return 0
+		}
+		if err := client.Tag(t.Context(), repository, digest, "v0.4.0"); (err == nil) != works {
+			t.Errorf("works is %t: %v", works, err)
+		}
 	}
 }

@@ -136,7 +136,7 @@ func (i Issuer) SignArtifact(ctx context.Context, release record.Release, name s
 	if err := each(func(ctx context.Context, n int) error { return i.signAll(ctx, from, artifact.Repository, prepared[n]) }); err != nil {
 		return err
 	}
-	return i.readBack(ctx, func() error { return i.VerifyArtifacts(ctx, release) })
+	return i.readBack(ctx, func() error { return i.verify(ctx, release, []string{name}) })
 }
 
 // statements are what is signed for one subject, besides its provenance.

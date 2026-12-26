@@ -67,7 +67,7 @@ func (s *scanner) scan(_ context.Context, source string) (json.RawMessage, error
 }
 
 func (p *place) attest(builder, name, image, version string, s *scanner) error {
-	issuer := p.publisher.Evidence.(proof.Issuer)
+	issuer := p.place.Issuer
 	return Attest(p.t.Context(), issuer, p.store, p.as(builder, "1"), name, image, version, s.scan)
 }
 
@@ -99,7 +99,7 @@ func TestAttestedArtifactsCanBeReleased(t *testing.T) {
 		}, planned(product.Go, "app", plan.Decision{Action: plan.Build, Version: "v0.1.0", Tag: "app/v0.1.0"}, product.Target{Name: "terraform-provider-app", Kind: "provider"}), record.Finalizer, 3, 0},
 		"Bake images": {func(p *place, s *scanner) (map[string]string, error) {
 			built := map[string]string{"one": p.index(image+"/one", "", "", oci, "", both...), "two": p.index(image+"/two", "", "", oci, "", both...)}
-			return built, errors.Join(p.attest(record.Images, "one", built["one"], "v0.1.0", s), p.attest(record.Images, "two", built["two"], "v0.1.0", s))
+			return built, nil // The release signs them.
 		}, planned(product.Images, "", version, product.Target{Name: "app", Kind: "bake"}), record.Images, 0, 0},
 		"Worker and image": {func(p *place, s *scanner) (map[string]string, error) {
 			built := map[string]string{"worker": image + "/worker@" + p.manifest(image+"/worker", workerType, "code"),
@@ -175,7 +175,7 @@ func (forgetful) Attach(context.Context, string, string, string, []byte) error {
 func TestALostSignatureIsNoticed(t *testing.T) {
 	p := start(t)
 	built := p.index(image, "v0.1.0", "", oci, "", "linux/amd64", "linux/arm64")
-	issuer := p.publisher.Evidence.(proof.Issuer)
+	issuer := p.place.Issuer
 	issuer.Registry = forgetful{p.store}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()

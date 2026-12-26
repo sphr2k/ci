@@ -11,7 +11,9 @@ import (
 	"github.com/sphr2k/ci/internal/attest"
 	"github.com/sphr2k/ci/internal/plan"
 	"github.com/sphr2k/ci/internal/product"
+	"github.com/sphr2k/ci/internal/proof"
 	"github.com/sphr2k/ci/internal/record"
+	"github.com/sphr2k/ci/internal/registry"
 	"github.com/sphr2k/ci/internal/release"
 )
 
@@ -25,10 +27,18 @@ type Result struct {
 	Record string `json:"record"`
 }
 
+// Place is where a release goes, and who signs it.
+type Place struct {
+	Registry *registry.Client
+	GitHub   release.GitHub
+	Issuer   proof.Issuer
+}
+
 // Release publishes one product of a plan as the running job. Artifacts maps the name of each artifact to
 // REPOSITORY@DIGEST. To complete an earlier release, none are needed.
-func Release(ctx context.Context, p release.Publisher, registry release.Inspector, job attest.Job, planned plan.Plan, name string, artifacts map[string]string) (Result, error) {
-	if planned.Repository != job.Repository || planned.Repository != p.Repository || planned.Source != job.Commit {
+func Release(ctx context.Context, to Place, job attest.Job, planned plan.Plan, name string, artifacts map[string]string) (Result, error) {
+	p := release.Publisher{Repository: job.Repository, Registry: to.Registry, GitHub: to.GitHub, Evidence: to.Issuer}
+	if planned.Repository != job.Repository || planned.Source != job.Commit {
 		return Result{}, errors.New("the plan was made for another repository or commit")
 	}
 	at := slices.IndexFunc(planned.Products, func(candidate plan.Product) bool { return candidate.Name == name })
@@ -80,8 +90,16 @@ func Release(ctx context.Context, p release.Publisher, registry release.Inspecto
 	if err != nil {
 		return Result{}, err
 	}
-	if candidate, err = release.Assemble(ctx, registry, candidate, components); err != nil {
+	if candidate, err = release.Assemble(ctx, to.Registry, candidate, components); err != nil {
 		return Result{}, err
+	}
+	if item.Kind == product.Images {
+		// The images were built on a runner of the caller. This workflow vouches for them, on one of GitHub.
+		for _, name := range slices.Sorted(maps.Keys(candidate.Artifacts)) {
+			if err := to.Issuer.SignArtifact(ctx, candidate, name, nil); err != nil {
+				return Result{}, err
+			}
+		}
 	}
 	if versioned {
 		if err := p.Publish(ctx, candidate, decision.Notes); err != nil {

@@ -108,10 +108,11 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      # The rollout scripts of a stack read artifacts with oras.
       # GHCR refuses OpenTofu's first request without a login, even when it installs a public provider.
       - uses: ./.ci/actions/setup
         with:
-          tools: opentofu gh
+          tools: opentofu gh oras
           registry: true
       - uses: ./.ci/actions/cictl
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

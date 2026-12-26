@@ -48,8 +48,10 @@ func (p *place) index(repository, version, artifactType, layerType, title string
 func (p *place) single(repository, os, architecture string) string {
 	config := encode(p.t, ocispec.Platform{OS: os, Architecture: architecture})
 	p.put(repository, "", config)
+	layer := ocispec.Descriptor{MediaType: oci, Digest: godigest.FromString("layer"), Size: int64(len("layer"))}
+	p.put(repository, "", []byte("layer"))
 	return repository + "@" + p.put(repository, ocispec.MediaTypeImageManifest, encode(p.t, ocispec.Manifest{Versioned: specs.Versioned{SchemaVersion: 2},
-		MediaType: ocispec.MediaTypeImageManifest, Config: ocispec.Descriptor{MediaType: ocispec.MediaTypeImageConfig, Digest: godigest.FromBytes(config), Size: int64(len(config))}}))
+		MediaType: ocispec.MediaTypeImageManifest, Config: ocispec.Descriptor{MediaType: ocispec.MediaTypeImageConfig, Digest: godigest.FromBytes(config), Size: int64(len(config))}, Layers: []ocispec.Descriptor{layer}}))
 }
 
 // scanner stands for syft. It notes what it was asked for, and files have to exist.

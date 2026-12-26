@@ -111,45 +111,59 @@ func runProvenance(ctx context.Context, args []string, getenv func(string) strin
 	return err
 }
 
-// session is the running job with its access to the registry and to GitHub.
-type session struct {
-	attest.Job
+// access is the registry and GitHub, with the login of the job.
+type access struct {
 	github   *github.Client
 	registry *registry.Client
-	issuer   proof.Issuer
+	checker  proof.Checker
 	cache    string
 }
 
-func (s session) close() { os.RemoveAll(s.cache) }
+func (a access) close() { os.RemoveAll(a.cache) }
+
+func open(ctx context.Context, getenv func(string) string) (a access, err error) {
+	if a.github, err = githubClient(getenv); err != nil {
+		return a, err
+	}
+	shared, err := hub.New(a.github, "sphr2k/ci")
+	if err != nil {
+		return a, err
+	}
+	if a.registry, err = registry.New(); err != nil {
+		return a, err
+	}
+	login, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
+	if err != nil {
+		return a, err
+	}
+	if a.cache, err = os.MkdirTemp("", "cictl-"); err != nil {
+		return a, err
+	}
+	client := evidence.Client{Cache: a.cache, Credentials: credentials.Credential(login)}
+	trust, err := client.Trust(ctx, evidence.GitHub)
+	if err != nil {
+		a.close()
+		return a, err
+	}
+	a.checker = proof.Checker{Client: client, Trust: trust, Approved: proof.Approve(shared)}
+	return a, nil
+}
+
+// session is the running job, which can sign.
+type session struct {
+	access
+	attest.Job
+	issuer proof.Issuer
+}
 
 func connect(ctx context.Context, getenv func(string) string, stderr io.Writer) (s session, err error) {
 	signer := attest.Signer{Token: forge.FromActions(getenv, stderr).Identity}
 	if s.Job, err = signer.Job(ctx); err != nil {
 		return s, err
 	}
-	if s.github, err = github.NewClient(github.WithAuthToken(getenv("GH_TOKEN"))); err != nil {
+	if s.access, err = open(ctx, getenv); err != nil {
 		return s, err
 	}
-	shared, err := hub.New(s.github, "sphr2k/ci")
-	if err != nil {
-		return s, err
-	}
-	if s.registry, err = registry.New(); err != nil {
-		return s, err
-	}
-	login, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
-	if err != nil {
-		return s, err
-	}
-	if s.cache, err = os.MkdirTemp("", "cictl-"); err != nil {
-		return s, err
-	}
-	client := evidence.Client{Cache: s.cache, Credentials: credentials.Credential(login)}
-	trust, err := client.Trust(ctx, evidence.GitHub)
-	if err != nil {
-		s.close()
-		return s, err
-	}
-	s.issuer = proof.NewIssuer(proof.Checker{Client: client, Trust: trust, Approved: proof.Approve(shared)}, signer, s.registry)
+	s.issuer = proof.NewIssuer(s.checker, signer, s.registry)
 	return s, nil
 }

@@ -1,0 +1,280 @@
+{
+  "main": {
+    "sha": "6eb8b095abed055c1ebd8d5ddcc187e30e05f5b1",
+    "protected": true
+  },
+  "releases": [
+    {
+      "id": 497583016,
+      "tag_name": "quadlet-provider/v0.1.1",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "17418773eb05348e306f170f8300d097af91464b"
+    },
+    {
+      "id": 497619907,
+      "tag_name": "platform/v0.12.3",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "e7e489c2b7c295f88c9b98e4f354eb2e5f86e0a0"
+    },
+    {
+      "id": 497596806,
+      "tag_name": "platform/v0.12.2",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "17418773eb05348e306f170f8300d097af91464b"
+    },
+    {
+      "id": 497564691,
+      "tag_name": "platform/v0.12.1",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "0dffcd9913061c7ae36be48faeca970cb5bb235c"
+    },
+    {
+      "id": 496783931,
+      "tag_name": "platform/v0.12.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "592d83801c54fd57cdbca318a26c6c30c2d00e50"
+    },
+    {
+      "id": 497631138,
+      "tag_name": "forge/v0.8.1",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "e7e489c2b7c295f88c9b98e4f354eb2e5f86e0a0"
+    },
+    {
+      "id": 497416855,
+      "tag_name": "forge/v0.8.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "d70d7aae28e8523be9d35e5dabf5a9ddbe9921c5"
+    },
+    {
+      "id": 497626094,
+      "tag_name": "cloudflare-provider/v0.1.1",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "e7e489c2b7c295f88c9b98e4f354eb2e5f86e0a0"
+    },
+    {
+      "id": 496084914,
+      "tag_name": "quadlet-provider/v0.1.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "c81ecc8e3778de7fab51afadc00b0663d69a507b"
+    },
+    {
+      "id": 496176430,
+      "tag_name": "platform/v0.9.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "aadd24831aff07dbb8229145c70df23cd5861508"
+    },
+    {
+      "id": 496066901,
+      "tag_name": "platform/v0.8.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "a07b620f379aa6118ce3940ba133ba57ba421ed2"
+    },
+    {
+      "id": 496047055,
+      "tag_name": "platform/v0.7.1",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "a239a6c535582bd8c6195a0f6af9c3e2e6fb95d3"
+    },
+    {
+      "id": 495997001,
+      "tag_name": "platform/v0.7.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "0a48e550e87a4317c54aaf4ec68fe9294300a1fe"
+    },
+    {
+      "id": 495910781,
+      "tag_name": "platform/v0.6.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "2a664cca353f7046b71722fa62d944d9bfdb2209"
+    },
+    {
+      "id": 495889121,
+      "tag_name": "platform/v0.5.1",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "4b93ecd2d3b5d2e5a3314277b464fa8b977c0254"
+    },
+    {
+      "id": 496575034,
+      "tag_name": "platform/v0.11.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "54c9873e660a5270a6264e1f2328607cd6a919a1"
+    },
+    {
+      "id": 496485635,
+      "tag_name": "platform/v0.10.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "028f60cfc39a9335ecd1945b5ea9ace627a7dae9"
+    },
+    {
+      "id": 496353247,
+      "tag_name": "forge/v0.7.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "d22c70e59963ef4c88860a6d5133d1ad8cbac26f"
+    },
+    {
+      "id": 496293078,
+      "tag_name": "forge/v0.6.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "1efe791c111264c95fce96dc30fccb610ad03f23"
+    },
+    {
+      "id": 496253304,
+      "tag_name": "forge/v0.5.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "27541e668ce3723dd573fbcb95d73d114421df3a"
+    },
+    {
+      "id": 496206063,
+      "tag_name": "forge/v0.4.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "7b8dca46543fcb6d7ee559706a8a57650c55e165"
+    },
+    {
+      "id": 496064277,
+      "tag_name": "forge/v0.3.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "a07b620f379aa6118ce3940ba133ba57ba421ed2"
+    },
+    {
+      "id": 496549914,
+      "tag_name": "cloudflare-provider/v0.1.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "77af82182471da48619f69479b5475a316c3bc07"
+    },
+    {
+      "id": 495345343,
+      "tag_name": "platform/v0.5.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "24a7aa695617c947656e0b57ad51787a38ec3c68"
+    },
+    {
+      "id": 495170030,
+      "tag_name": "platform/v0.4.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "ba70614d4ab4ae458a04bf029e9efc38953efde3"
+    },
+    {
+      "id": 495118597,
+      "tag_name": "platform/v0.3.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "ac3ec7710732cf4074d58920f240246cc298c57f"
+    },
+    {
+      "id": 495075551,
+      "tag_name": "platform/v0.2.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "f1372b29d058117286150c3eb6dbcbbadc3a6e66"
+    },
+    {
+      "id": 494602375,
+      "tag_name": "platform/v0.1.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "5442253eb86531c2481820ba0b6a7404102c2edc"
+    },
+    {
+      "id": 494961069,
+      "tag_name": "forge/v0.2.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "d36950b073455b6aad8512a8238de836454c3851"
+    },
+    {
+      "id": 494580665,
+      "tag_name": "forge/v0.1.0",
+      "draft": false,
+      "prerelease": false,
+      "immutable": true,
+      "target_commitish": "5442253eb86531c2481820ba0b6a7404102c2edc"
+    }
+  ],
+  "tags": {
+    "cloudflare-provider/v0.1.0": "77af82182471da48619f69479b5475a316c3bc07",
+    "cloudflare-provider/v0.1.1": "e7e489c2b7c295f88c9b98e4f354eb2e5f86e0a0",
+    "forge/v0.1.0": "5442253eb86531c2481820ba0b6a7404102c2edc",
+    "forge/v0.2.0": "d36950b073455b6aad8512a8238de836454c3851",
+    "forge/v0.3.0": "a07b620f379aa6118ce3940ba133ba57ba421ed2",
+    "forge/v0.4.0": "7b8dca46543fcb6d7ee559706a8a57650c55e165",
+    "forge/v0.5.0": "27541e668ce3723dd573fbcb95d73d114421df3a",
+    "forge/v0.6.0": "1efe791c111264c95fce96dc30fccb610ad03f23",
+    "forge/v0.7.0": "d22c70e59963ef4c88860a6d5133d1ad8cbac26f",
+    "forge/v0.8.0": "d70d7aae28e8523be9d35e5dabf5a9ddbe9921c5",
+    "forge/v0.8.1": "e7e489c2b7c295f88c9b98e4f354eb2e5f86e0a0",
+    "platform/v0.1.0": "5442253eb86531c2481820ba0b6a7404102c2edc",
+    "platform/v0.10.0": "028f60cfc39a9335ecd1945b5ea9ace627a7dae9",
+    "platform/v0.11.0": "54c9873e660a5270a6264e1f2328607cd6a919a1",
+    "platform/v0.12.0": "592d83801c54fd57cdbca318a26c6c30c2d00e50",
+    "platform/v0.12.1": "0dffcd9913061c7ae36be48faeca970cb5bb235c",
+    "platform/v0.12.2": "17418773eb05348e306f170f8300d097af91464b",
+    "platform/v0.12.3": "e7e489c2b7c295f88c9b98e4f354eb2e5f86e0a0",
+    "platform/v0.2.0": "f1372b29d058117286150c3eb6dbcbbadc3a6e66",
+    "platform/v0.3.0": "ac3ec7710732cf4074d58920f240246cc298c57f",
+    "platform/v0.4.0": "ba70614d4ab4ae458a04bf029e9efc38953efde3",
+    "platform/v0.5.0": "24a7aa695617c947656e0b57ad51787a38ec3c68",
+    "platform/v0.5.1": "4b93ecd2d3b5d2e5a3314277b464fa8b977c0254",
+    "platform/v0.6.0": "2a664cca353f7046b71722fa62d944d9bfdb2209",
+    "platform/v0.7.0": "0a48e550e87a4317c54aaf4ec68fe9294300a1fe",
+    "platform/v0.7.1": "a239a6c535582bd8c6195a0f6af9c3e2e6fb95d3",
+    "platform/v0.8.0": "a07b620f379aa6118ce3940ba133ba57ba421ed2",
+    "platform/v0.9.0": "aadd24831aff07dbb8229145c70df23cd5861508",
+    "quadlet-provider/v0.1.0": "c81ecc8e3778de7fab51afadc00b0663d69a507b",
+    "quadlet-provider/v0.1.1": "17418773eb05348e306f170f8300d097af91464b"
+  }
+}

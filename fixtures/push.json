@@ -1,0 +1,8 @@
+{
+  "name": "push",
+  "repository": "sphr2k/platform",
+  "ref": "refs/heads/main",
+  "sha": "6eb8b095abed055c1ebd8d5ddcc187e30e05f5b1",
+  "protected": true,
+  "private": false
+}

@@ -4,11 +4,16 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/sphr2k/ci/internal/forge"
+	"github.com/sphr2k/ci/internal/forge/forgetest"
 	"github.com/sphr2k/ci/internal/gittest"
 	"github.com/sphr2k/ci/internal/plan"
 )
@@ -68,6 +73,44 @@ func TestAFailedProductFailsThePlanAfterItIsWritten(t *testing.T) {
 	out, _, err := cictl(nil, "plan", "--repo", repo.Directory, "--event-file", save(t, event), "--inventory", save(t, inventory))
 	if err == nil || !json.Valid([]byte(out)) {
 		t.Errorf("got %v and %q", err, out)
+	}
+}
+
+func TestForgeLimitsCredentialsToTheCommand(t *testing.T) {
+	for script, want := range map[string]int{`test "$GH_TOKEN" = secret-token`: 0, `false | true; exit 7`: 1, `exit 7`: 7} {
+		server := &forgetest.Server{Grants: `[{"type":"github","request":{}}]`}
+		environment := forgetest.Environment()
+		environment["FORGE_RUN"] = script
+		getenv := func(name string) string { return environment[name] }
+		var out, stderr bytes.Buffer
+		client := forge.FromActions(getenv, &out)
+		client.Transport = server
+		err := runForge(t.Context(), client, getenv, &out, &stderr)
+		code := 0
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+			code = exit.ExitCode()
+		} else if err != nil {
+			t.Error(err)
+		}
+		if code != want || len(server.Requests("https://api.github.com/installation/token")) != 1 {
+			t.Errorf("%s: exit %d, want %d", script, code, want)
+		}
+	}
+}
+
+func TestForgeExportsToLaterSteps(t *testing.T) {
+	server := &forgetest.Server{Grants: `[{"type":"github","request":{}}]`}
+	environment := forgetest.Environment()
+	environment["GITHUB_ENV"] = filepath.Join(t.TempDir(), "env")
+	getenv := func(name string) string { return environment[name] }
+	client := forge.FromActions(getenv, io.Discard)
+	client.Transport = server
+	if err := runForge(t.Context(), client, getenv, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(environment["GITHUB_ENV"])
+	if err != nil || !strings.HasPrefix(string(data), "GH_TOKEN<<") || len(server.Requests("https://api.github.com/")) != 0 {
+		t.Errorf("got %q, %v", data, err)
 	}
 }
 

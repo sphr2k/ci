@@ -32,6 +32,12 @@ jobs:
       - run: node --test scripts/registry/sign.test.mjs
 
       - run: scripts/install-tools.sh go goreleaser gh oras
+      - run: go vet ./...
+        env:
+          GOTOOLCHAIN: local
+      - run: go test ./...
+        env:
+          GOTOOLCHAIN: local
       - run: scripts/registry/test-file.sh
       - name: Reject tampered GitHub TSA evidence
         run: python3 -B scripts/check-trust.py

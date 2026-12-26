@@ -6,8 +6,8 @@
 A pull request runs the plan. If it is an update, it may merge only while main is what is published and the last
 rollout was healthy. While a branch is published from a working tree, updates therefore wait.
 
-A merge publishes. If Argo CD does not become healthy, the previous state is published again. main then differs from it,
-so updates wait until a person has merged a fix.
+A merge publishes, but only while its commit is the newest one on main. If Argo CD does not become healthy, the previous
+state is published again. main then differs from it, so updates wait until a person has merged a fix.
 """
 import base64
 import json
@@ -72,6 +72,14 @@ def last_rollout(env):
     runs = forge.call("runs", f"https://api.github.com/repos/{env['GITHUB_REPOSITORY']}/actions/workflows/{workflow}/runs"
                               "?branch=main&event=push&status=completed&per_page=1", env["GITHUB_TOKEN"])["workflow_runs"]
     return runs[0]["conclusion"] if runs else "success"
+
+
+def require_newest(env):
+    """Stop a run whose commit is no longer the tip of main, such as a rerun. It would publish an older state again."""
+    repository, commit = env["GITHUB_REPOSITORY"], env["GITHUB_SHA"]
+    tip = forge.call("main", f"https://api.github.com/repos/{repository}/branches/main", env["GITHUB_TOKEN"])["commit"]["sha"]
+    if tip != commit:
+        sys.exit(f"::error::{commit[:8]} is not the newest commit on main, {tip[:8]} is. Nothing was published.")
 
 
 def waiting(applications, revision):
@@ -143,6 +151,9 @@ def main(command, env):
             plan(env, root, gitops, scratch)
             return
         previous = read("git", "-C", str(gitops), "rev-parse", "HEAD")
+        # Rollouts run one after the other, so no newer one publishes between this check and the push. The push itself
+        # fails if somebody else has changed the clone's branch.
+        require_newest(env)
         platformctl(root, "apply", "apps", "--yes")
         revision = read("git", "-C", str(gitops), "rev-parse", "HEAD")
     if not wait(env, revision):

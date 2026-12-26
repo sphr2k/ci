@@ -236,6 +236,7 @@ jobs:
         working-directory: source
         env:
           ARGOCD_STATUS_URL: ${{ vars.ARGOCD_STATUS_URL }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: python3 -B ../.ci/scripts/gitops.py apply
 
   # The one required check. A skipped job has nothing to say, a failed or cancelled one stops the merge.

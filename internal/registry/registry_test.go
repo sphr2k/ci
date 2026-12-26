@@ -481,3 +481,61 @@ func TestPushPackageKeepsThePublishedFormat(t *testing.T) {
 		t.Error("accepted an unknown type")
 	}
 }
+
+func TestPullPackage(t *testing.T) {
+	f, client := start(t)
+	path := t.TempDir() + "/data.tar.gz"
+	if err := os.WriteFile(path, []byte("content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := client.PushPackage(t.Context(), repository, "application/vnd.sphr2k.data.v1", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := client.PullPackage(t.Context(), repository, digest, "application/vnd.sphr2k.data.v1"); err != nil || string(got) != "content" {
+		t.Errorf("got %q, %v", got, err)
+	}
+	if _, err := client.PullPackage(t.Context(), repository, digest, "application/vnd.sphr2k.other.v1"); err == nil {
+		t.Error("accepted another type")
+	}
+	handler := f.handler
+	f.handler = http.HandlerFunc(func(answer http.ResponseWriter, r *http.Request) {
+		if strings.Contains(r.URL.Path, "/blobs/") {
+			fmt.Fprint(answer, "c0ntent")
+			return
+		}
+		handler.ServeHTTP(answer, r)
+	})
+	if _, err := client.PullPackage(t.Context(), repository, digest, "application/vnd.sphr2k.data.v1"); err == nil {
+		t.Error("accepted other content")
+	}
+}
+
+func TestCopyImage(t *testing.T) {
+	_, from := start(t)
+	data, digest := load(t)
+	if err := from.PushRecord(t.Context(), repository, "v1", data); err != nil {
+		t.Fatal(err)
+	}
+	f, to := start(t)
+	for range 2 { // A second copy finds everything.
+		if err := from.CopyImage(t.Context(), repository, digest, to, "ghcr.io/other/app", "copy"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := to.PullRecord(t.Context(), "ghcr.io/other/app", digest); err != nil || !bytes.Equal(got, data) {
+		t.Errorf("got %q, %v", got, err)
+	}
+	if got, err := to.Resolve(t.Context(), "ghcr.io/other/app", "copy"); got != digest || err != nil {
+		t.Errorf("got %q, %v", got, err)
+	}
+	f.fail = func(r *http.Request) int {
+		if r.Method == http.MethodPut {
+			return http.StatusForbidden
+		}
+		return 0
+	}
+	if err := from.CopyImage(t.Context(), repository, digest, to, "ghcr.io/other/new", "copy"); err == nil {
+		t.Error("accepted a refused copy")
+	}
+}

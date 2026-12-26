@@ -4,6 +4,7 @@ package registry
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	godigest "github.com/opencontainers/go-digest"
+	"github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/errdef"
@@ -20,6 +22,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/errcode"
 	"oras.land/oras-go/v2/registry/remote/retry"
 
+	"github.com/sphr2k/ci/evidence"
 	"github.com/sphr2k/ci/internal/record"
 )
 
@@ -37,10 +40,11 @@ func New() (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return with(http.DefaultTransport, credentials.Credential(store)), nil
+	return Connect(http.DefaultTransport, credentials.Credential(store)), nil
 }
 
-func with(transport http.RoundTripper, credential auth.CredentialFunc) *Client {
+// Connect uses the given transport and login.
+func Connect(transport http.RoundTripper, credential auth.CredentialFunc) *Client {
 	return &Client{
 		client: &auth.Client{Client: &http.Client{Transport: retry.NewTransport(transport)}, Cache: auth.NewCache(), Credential: credential},
 		wait:   []time.Duration{2 * time.Second, 5 * time.Second, 10 * time.Second},
@@ -104,8 +108,7 @@ func manifest(ctx context.Context, remote *remote.Repository, digest string) ([]
 	return raw, found, err
 }
 
-// PushRecord stores a release record under a tag. GHCR can answer "not found" for a part that it has just stored. What was
-// stored stays, so another attempt completes the same digest.
+// PushRecord stores a release record under a tag.
 func (c *Client) PushRecord(ctx context.Context, repository, tag string, data []byte) error {
 	remote, err := c.repository(repository)
 	if err != nil {
@@ -119,34 +122,9 @@ func (c *Client) PushRecord(ctx context.Context, repository, tag string, data []
 	if err != nil {
 		return err
 	}
-	push := func() error {
-		for _, blob := range []struct {
-			descriptor ocispec.Descriptor
-			data       []byte
-		}{{ocispec.DescriptorEmptyJSON, ocispec.DescriptorEmptyJSON.Data}, {layer, data}} {
-			stored, err := remote.Blobs().Exists(ctx, blob.descriptor)
-			if err != nil {
-				return err
-			}
-			if !stored {
-				if err := remote.Blobs().Push(ctx, blob.descriptor, bytes.NewReader(blob.data)); err != nil {
-					return err
-				}
-			}
-		}
+	return c.store(ctx, remote, map[*ocispec.Descriptor][]byte{&layer: data}, func() error {
 		return remote.PushReference(ctx, content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, raw), bytes.NewReader(raw), tag)
-	}
-	for _, wait := range c.wait {
-		if err = push(); !missing(err) {
-			return err
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(wait):
-		}
-	}
-	return push()
+	})
 }
 
 // missing also covers writes. For them, oras-go returns the plain answer of the registry.
@@ -179,4 +157,63 @@ func (c *Client) PullRecord(ctx context.Context, repository, digest string) ([]b
 		return nil, err
 	}
 	return data, record.Content(layer, data)
+}
+
+// Attach stores a Sigstore bundle next to the artifact with this digest. Nothing may attach to the same digest at the same
+// time: GHCR has no API for attachments, so the list of them is a tag that is read and written again.
+func (c *Client) Attach(ctx context.Context, repository, digest, predicateType string, bundle []byte) error {
+	remote, err := c.repository(repository)
+	if err != nil {
+		return err
+	}
+	// GHCR cannot delete the earlier list.
+	remote.SkipReferrersGC = true
+	_, subject, err := manifest(ctx, remote, digest)
+	if err != nil {
+		return err
+	}
+	layer := content.NewDescriptorFromBytes(evidence.BundleType, bundle)
+	layer.Annotations = map[string]string{ocispec.AnnotationTitle: "bundle.json"}
+	raw, err := json.Marshal(ocispec.Manifest{Versioned: specs.Versioned{SchemaVersion: 2}, MediaType: ocispec.MediaTypeImageManifest,
+		ArtifactType: evidence.BundleType, Config: ocispec.DescriptorEmptyJSON, Layers: []ocispec.Descriptor{layer},
+		Subject: &ocispec.Descriptor{MediaType: subject.MediaType, Digest: subject.Digest, Size: subject.Size},
+		Annotations: map[string]string{ocispec.AnnotationCreated: time.Now().UTC().Format(time.RFC3339),
+			"dev.sigstore.bundle.content": "dsse-envelope", "dev.sigstore.bundle.predicateType": predicateType}})
+	if err != nil {
+		return err
+	}
+	return c.store(ctx, remote, map[*ocispec.Descriptor][]byte{&layer: bundle}, func() error {
+		return remote.Push(ctx, content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, raw), bytes.NewReader(raw))
+	})
+}
+
+// store uploads the parts of a manifest and then the manifest. GHCR can answer "not found" for a part that it has just
+// stored. What was stored stays, so another attempt completes the same digest.
+func (c *Client) store(ctx context.Context, remote *remote.Repository, parts map[*ocispec.Descriptor][]byte, finish func() error) error {
+	parts[&ocispec.DescriptorEmptyJSON] = ocispec.DescriptorEmptyJSON.Data
+	push := func() error {
+		for descriptor, data := range parts {
+			stored, err := remote.Blobs().Exists(ctx, *descriptor)
+			if err != nil {
+				return err
+			}
+			if !stored {
+				if err := remote.Blobs().Push(ctx, *descriptor, bytes.NewReader(data)); err != nil {
+					return err
+				}
+			}
+		}
+		return finish()
+	}
+	for _, wait := range c.wait {
+		if err := push(); !missing(err) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(wait):
+		}
+	}
+	return push()
 }

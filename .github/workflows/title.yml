@@ -1,0 +1,36 @@
+name: Check the title of a pull request
+# The title sets the version of a product. It may change without a commit, so its caller is a file of its own:
+#
+#   on:
+#     pull_request:
+#       types: [opened, synchronize, reopened, edited]
+#   permissions: {}
+#   jobs:
+#     ci:
+#       uses: sphr2k/ci/.github/workflows/title.yml@main
+#
+# GitHub looks for a required check only in the newest run of a workflow file. In one file with product.yml, an edit
+# would start a run without `ci / result` and block the merge.
+on:
+  workflow_call:
+permissions: {}
+jobs:
+  title:
+    runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm ci --prefix .ci/scripts/release --ignore-scripts --no-audit --no-fund
+      - env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+        run: node .ci/scripts/release/plan.mjs title

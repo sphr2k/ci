@@ -12,7 +12,15 @@ import (
 
 // Workflow is the part of a workflow file that connects jobs with each other.
 type Workflow struct {
+	On   Triggers       `yaml:"on"`
 	Jobs map[string]Job `yaml:"jobs"`
+}
+
+// Triggers are the events that a caller limits to some activities.
+type Triggers struct {
+	PullRequest struct {
+		Types []string `yaml:"types"`
+	} `yaml:"pull_request"`
 }
 
 // Job either runs steps or calls a reusable workflow.

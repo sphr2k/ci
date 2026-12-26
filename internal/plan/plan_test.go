@@ -110,24 +110,16 @@ func TestAnUnknownBaseSelectsEverything(t *testing.T) {
 	}
 }
 
-func TestATitleEditBuildsNothing(t *testing.T) {
-	repo, base := platformRepository(t)
-	if result := evaluate(t, repo, Event{Name: "pull_request", SHA: base, TitleOnly: true}, nil); len(result.Products) != 0 || result.Check {
-		t.Errorf("got %+v", result)
-	}
-}
-
 func TestEventFromActions(t *testing.T) {
 	environment := map[string]string{"GITHUB_EVENT_NAME": "pull_request", "GITHUB_REPOSITORY": "sphr2k/app",
 		"GITHUB_REF": "refs/pull/1/merge", "GITHUB_SHA": strings.Repeat("a", 40), "GITHUB_REF_PROTECTED": "false"}
 	getenv := func(name string) string { return environment[name] }
-	for payload, titleOnly := range map[string]bool{
-		`{"action":"edited","changes":{"title":{"from":"a"}},"repository":{"private":false}}`:                             true,
-		`{"action":"edited","changes":{"base":{"ref":{"from":"a"}},"title":{"from":"a"}},"repository":{"private":false}}`: false,
-		`{"action":"synchronize","repository":{"private":true}}`:                                                          false,
+	for payload, private := range map[string]bool{
+		`{"action":"opened","repository":{"private":false}}`:     false,
+		`{"action":"synchronize","repository":{"private":true}}`: true,
 	} {
 		event, err := EventFromActions(getenv, []byte(payload))
-		if err != nil || event.TitleOnly != titleOnly || event.Private != strings.Contains(payload, "true") {
+		if err != nil || event.Private != private || event.Name != "pull_request" {
 			t.Errorf("%s: %+v, %v", payload, event, err)
 		}
 	}

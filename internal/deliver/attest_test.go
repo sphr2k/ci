@@ -226,6 +226,15 @@ func TestPublishPackages(t *testing.T) {
 			t.Errorf("got %+v, %v", result, err)
 		}
 	}
+	if box, err := Container(what); err != nil || box.Name != "box" {
+		t.Error(box, err)
+	}
+	for _, kind := range []product.Kind{product.Workers, product.Go} {
+		target := product.Target{Name: "app", Kind: map[product.Kind]string{product.Workers: "worker", product.Go: "image"}[kind]}
+		if found, err := Container(planned(kind, "", plan.Decision{}, target)); err == nil {
+			t.Errorf("%s: found %v", kind, found)
+		}
+	}
 	if _, err := Packages(what, "other"); err == nil {
 		t.Error("found an unknown product")
 	}

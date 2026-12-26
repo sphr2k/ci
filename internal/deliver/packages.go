@@ -14,6 +14,7 @@ import (
 	"github.com/sphr2k/ci/internal/attest"
 	"github.com/sphr2k/ci/internal/build"
 	"github.com/sphr2k/ci/internal/plan"
+	"github.com/sphr2k/ci/internal/product"
 	"github.com/sphr2k/ci/internal/proof"
 	"github.com/sphr2k/ci/internal/record"
 	"github.com/sphr2k/ci/internal/registry"
@@ -38,6 +39,19 @@ func Packages(planned plan.Plan, name string) ([]build.Package, error) {
 		return nil, errors.New("the plan builds no packages")
 	}
 	return result, nil
+}
+
+// Container is the image that a plan builds together with the Workers of the repository.
+func Container(planned plan.Plan) (product.Target, error) {
+	for _, item := range planned.Products {
+		if item.Kind != product.Workers {
+			continue
+		}
+		if at := slices.IndexFunc(item.Build, func(target product.Target) bool { return target.Kind == "image" }); at >= 0 {
+			return item.Build[at], nil
+		}
+	}
+	return product.Target{}, errors.New("the plan builds no image for Workers")
 }
 
 // PublishPackages stores the packages in a directory and signs their evidence. It treats them as data and never runs what is

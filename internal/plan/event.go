@@ -24,8 +24,6 @@ type Event struct {
 	// Protected says that Ref is a protected branch.
 	Protected bool `json:"protected"`
 	Private   bool `json:"private"`
-	// TitleOnly is an edit of a pull request that keeps its commits and its base.
-	TitleOnly bool `json:"titleOnly,omitempty"`
 }
 
 func (e Event) validate() error {
@@ -43,13 +41,9 @@ func (e Event) validate() error {
 // EventFromActions describes the run of a GitHub job. `payload` is the content of GITHUB_EVENT_PATH.
 func EventFromActions(getenv func(string) string, payload []byte) (Event, error) {
 	var body struct {
-		Action     string `json:"action"`
 		Repository struct {
 			Private *bool `json:"private"`
 		} `json:"repository"`
-		Changes struct {
-			Base json.RawMessage `json:"base"`
-		} `json:"changes"`
 	}
 	if err := json.Unmarshal(payload, &body); err != nil {
 		return Event{}, fmt.Errorf("event payload: %w", err)
@@ -60,7 +54,6 @@ func EventFromActions(getenv func(string) string, payload []byte) (Event, error)
 	event := Event{
 		Name: getenv("GITHUB_EVENT_NAME"), Repository: getenv("GITHUB_REPOSITORY"), Ref: getenv("GITHUB_REF"),
 		SHA: getenv("GITHUB_SHA"), Protected: getenv("GITHUB_REF_PROTECTED") == "true", Private: *body.Repository.Private,
-		TitleOnly: body.Action == "edited" && body.Changes.Base == nil,
 	}
 	return event, event.validate()
 }

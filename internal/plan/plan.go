@@ -74,10 +74,6 @@ func Evaluate(event Event, inventory *Inventory, repo *source.Repository) (Plan,
 	if err := event.validate(); err != nil {
 		return result, err
 	}
-	if event.TitleOnly {
-		result.Reason = "only the title or text of the pull request changed"
-		return result, nil
-	}
 	settings, _, err := repo.Read(event.SHA, product.Settings)
 	if err != nil {
 		return result, err

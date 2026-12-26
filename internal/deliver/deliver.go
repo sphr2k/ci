@@ -157,19 +157,16 @@ func match(item plan.Product, artifacts map[string]string) (map[string]release.C
 			}
 			continue
 		}
-		name, builder := target.Name, ""
+		name, builder := item.Artifact(target), ""
 		switch {
 		case target.Kind == "cli":
-			name, builder = "cli", record.GoCLI
+			builder = record.GoCLI
 		case target.Kind == "provider":
 			builder = record.Provider
 		case target.Kind == "worker" || target.Kind == "data":
 			builder = record.Packages
 		case target.Kind == "image" && item.Kind == product.Go:
 			builder = record.GoImage
-			if item.Name == "" {
-				name = "runtime"
-			}
 		case target.Kind == "image":
 			builder = record.Docker
 		default:

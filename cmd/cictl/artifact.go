@@ -9,7 +9,6 @@ import (
 
 	"github.com/sphr2k/ci/internal/build"
 	"github.com/sphr2k/ci/internal/deliver"
-	"github.com/sphr2k/ci/internal/plan"
 	"github.com/sphr2k/ci/internal/registry"
 )
 
@@ -81,7 +80,7 @@ func runArtifact(ctx context.Context, command string, args []string, getenv func
 func runPackages(ctx context.Context, command string, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet(command+" packages", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	planFile := flags.String("plan", "", "output of cictl plan")
+	planFile := flags.String("plan", "", "output of cictl plan. Default is the variable PLAN")
 	name := flags.String("product", "", "name of the product in the plan. Workers have none")
 	source := flags.String("source", ".", "checkout of the repository")
 	directory := flags.String("directory", "", "where the packages are")
@@ -89,8 +88,8 @@ func runPackages(ctx context.Context, command string, args []string, getenv func
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	var planned plan.Plan
-	if err := read(*planFile, &planned); err != nil {
+	planned, err := readPlan(*planFile, getenv)
+	if err != nil {
 		return err
 	}
 	packages, err := deliver.Packages(planned, *name)

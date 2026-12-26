@@ -20,7 +20,6 @@ import (
 	"github.com/sphr2k/ci/internal/deliver"
 	"github.com/sphr2k/ci/internal/forge"
 	"github.com/sphr2k/ci/internal/hub"
-	"github.com/sphr2k/ci/internal/plan"
 	"github.com/sphr2k/ci/internal/proof"
 	"github.com/sphr2k/ci/internal/registry"
 )
@@ -29,14 +28,14 @@ import (
 func runRelease(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	flags := flag.NewFlagSet("release", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	planFile := flags.String("plan", "", "output of cictl plan")
+	planFile := flags.String("plan", "", "output of cictl plan. Default is the variable PLAN")
 	name := flags.String("product", "", "name of the product in the plan. The only product of a repository has none")
 	artifactsFile := flags.String("artifacts", "", "JSON object of artifact names and REPOSITORY@DIGEST. Completing a release needs none")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	var planned plan.Plan
-	if err := read(*planFile, &planned); err != nil {
+	planned, err := readPlan(*planFile, getenv)
+	if err != nil {
 		return err
 	}
 	var artifacts map[string]string

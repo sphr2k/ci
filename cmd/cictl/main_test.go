@@ -48,10 +48,15 @@ func TestPlanIsTheSameLocallyAndInAJob(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	outputs := save(t, "")
+	if err := os.WriteFile(outputs, []byte("earlier=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	job, _, err := cictl(map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_REPOSITORY": "sphr2k/app", "GITHUB_REF": "refs/heads/main",
 		"GITHUB_SHA": head, "GITHUB_REF_PROTECTED": "true",
-		"GITHUB_EVENT_PATH": save(t, map[string]any{"repository": map[string]bool{"private": false}})},
-		"plan", "--repo", repo.Directory, "--inventory", inventory)
+		"GITHUB_EVENT_PATH": save(t, map[string]any{"repository": map[string]bool{"private": false}}),
+		"GITHUB_OUTPUT":     outputs},
+		"plan", "--repo", repo.Directory, "--inventory", inventory, "--outputs")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,6 +66,12 @@ func TestPlanIsTheSameLocallyAndInAJob(t *testing.T) {
 	var result plan.Plan
 	if err := json.Unmarshal([]byte(local), &result); err != nil {
 		t.Fatal(err)
+	}
+	if written, err := os.ReadFile(outputs); err != nil || !strings.HasPrefix(string(written), "earlier=1\ngo=[{") {
+		t.Errorf("got %s, %v", written, err)
+	}
+	if _, _, err := cictl(nil, "plan", "--repo", repo.Directory, "--event-file", save(t, event), "--inventory", inventory, "--outputs"); err == nil {
+		t.Error("there is no place for the outputs")
 	}
 	if release := result.Products[0].Release; release.Tag != "v0.1.0" || !strings.Contains(explanation, "release  build v0.1.0, first release") {
 		t.Errorf("got %+v and\n%s", release, explanation)
@@ -134,6 +145,14 @@ func TestReleaseNeedsAJob(t *testing.T) {
 		}
 		if name == "outside of a job" && !strings.Contains(err.Error(), "id-token: write") {
 			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestAJobGetsItsPlanFromTheEnvironment(t *testing.T) {
+	for text, want := range map[string]string{"": "PLAN: EOF", `{"products":[]}`: "no image for Workers", `{"other":1}`: "unknown field"} {
+		if _, _, err := cictl(map[string]string{"PLAN": text}, "container", "load"); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: %v, want %q", text, err, want)
 		}
 	}
 }

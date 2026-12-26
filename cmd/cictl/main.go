@@ -138,6 +138,7 @@ func runPlan(args []string, getenv func(string) string, stdout, stderr io.Writer
 	flags.SetOutput(stderr)
 	directory := flags.String("repo", ".", "clone of the repository")
 	eventFile := flags.String("event-file", "", "recorded event. Default is the event of this GitHub job")
+	outputs := flags.Bool("outputs", false, "also write the jobs of the run to GITHUB_OUTPUT")
 	inventoryFile := flags.String("inventory", "", "output of cictl inventory. A pull request needs none")
 	if err := flags.Parse(args); err != nil {
 		return err
@@ -164,7 +165,28 @@ func runPlan(args []string, getenv func(string) string, stdout, stderr io.Writer
 	if err := write(stdout, result); err != nil {
 		return err
 	}
+	if *outputs {
+		if err := writeOutputs(getenv("GITHUB_OUTPUT"), result); err != nil {
+			return err
+		}
+	}
 	return result.Failed()
+}
+
+func writeOutputs(file string, result plan.Plan) error {
+	out, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		return fmt.Errorf("GITHUB_OUTPUT: %w", err)
+	}
+	return errors.Join(result.Outputs(out), out.Close())
+}
+
+// readPlan takes the plan of one product from the variable PLAN, because a job gets it as an input of its workflow.
+func readPlan(file string, getenv func(string) string) (planned plan.Plan, err error) {
+	if file != "" {
+		return planned, read(file, &planned)
+	}
+	return planned, decode(strings.NewReader(getenv("PLAN")), "PLAN", &planned)
 }
 
 func readEvent(file string, getenv func(string) string) (event plan.Event, err error) {
@@ -184,10 +206,14 @@ func read(file string, value any) error {
 		return err
 	}
 	defer input.Close()
+	return decode(input, file, value)
+}
+
+func decode(input io.Reader, name string, value any) error {
 	decoder := json.NewDecoder(input)
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(value); err != nil {
-		return fmt.Errorf("%s: %w", file, err)
+		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil
 }

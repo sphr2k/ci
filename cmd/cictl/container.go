@@ -10,7 +10,6 @@ import (
 
 	"github.com/sphr2k/ci/internal/bake"
 	"github.com/sphr2k/ci/internal/deliver"
-	"github.com/sphr2k/ci/internal/plan"
 	"github.com/sphr2k/ci/internal/record"
 	"github.com/sphr2k/ci/internal/registry"
 )
@@ -18,16 +17,16 @@ import (
 // runContainer builds what the plan names. Only push needs a docker login that can write packages.
 func runContainer(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: cictl container load|push --plan FILE")
+		return errors.New("usage: cictl container load|push [--plan FILE]")
 	}
 	flags := flag.NewFlagSet("container", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	planFile := flags.String("plan", "", "output of cictl plan")
+	planFile := flags.String("plan", "", "output of cictl plan. Default is the variable PLAN")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
-	var planned plan.Plan
-	if err := read(*planFile, &planned); err != nil {
+	planned, err := readPlan(*planFile, getenv)
+	if err != nil {
 		return err
 	}
 	target, err := deliver.Container(planned)

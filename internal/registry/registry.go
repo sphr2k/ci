@@ -367,3 +367,31 @@ func (c *Client) pushPlatform(ctx context.Context, remote *remote.Repository, pl
 	manifest.Platform, manifest.ArtifactType = described, index.FileType
 	return manifest, nil
 }
+
+// PushPackage stores one archive as an opaque package, without a tag. The same archive always gives the same digest.
+func (c *Client) PushPackage(ctx context.Context, repository, artifactType, path string) (string, error) {
+	remote, err := c.repository(repository)
+	if err != nil {
+		return "", err
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", err
+	}
+	kind, versioned := strings.CutSuffix(artifactType, ".v1")
+	if !versioned {
+		return "", fmt.Errorf("unexpected artifact type %q", artifactType)
+	}
+	layer := content.NewDescriptorFromBytes(kind+".layer.v1.tar+gzip", data)
+	layer.Annotations = map[string]string{ocispec.AnnotationTitle: filepath.Base(path)}
+	raw, err := json.Marshal(ocispec.Manifest{Versioned: specs.Versioned{SchemaVersion: 2}, MediaType: ocispec.MediaTypeImageManifest,
+		ArtifactType: artifactType, Config: ocispec.DescriptorEmptyJSON, Layers: []ocispec.Descriptor{layer},
+		Annotations: map[string]string{ocispec.AnnotationCreated: "1970-01-01T00:00:00Z"}})
+	if err != nil {
+		return "", err
+	}
+	manifest := content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, raw)
+	return manifest.Digest.String(), c.store(ctx, remote, map[*ocispec.Descriptor][]byte{&ocispec.DescriptorEmptyJSON: ocispec.DescriptorEmptyJSON.Data, &layer: data}, func() error {
+		return remote.Push(ctx, manifest, bytes.NewReader(raw))
+	})
+}

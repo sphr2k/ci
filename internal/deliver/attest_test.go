@@ -183,3 +183,53 @@ func TestALostSignatureIsNoticed(t *testing.T) {
 		t.Error("nothing was stored")
 	}
 }
+
+func TestPublishPackages(t *testing.T) {
+	what := planned(product.Workers, "", plan.Decision{Action: plan.Build, Version: "v0.1.0", Tag: "v0.1.0"},
+		product.Target{Name: "one", Kind: "worker", Path: "one"}, product.Target{Name: "box", Kind: "image"})
+	packages, err := Packages(what, "")
+	if err != nil || len(packages) != 1 || packages[0].Name != "one" {
+		t.Fatal(packages, err)
+	}
+	sbom := string(encode(t, map[string]any{"spdxVersion": "SPDX-2.3", "packages": contents}))
+	for name, change := range map[string]func(directory string) error{
+		"":                  func(string) error { return nil },
+		"missing inventory": func(directory string) error { return os.Remove(directory + "/one.spdx.json") },
+		"unexpected file":   func(directory string) error { return os.WriteFile(directory+"/two.tar.gz", nil, 0o600) },
+		"empty inventory": func(directory string) error {
+			return os.WriteFile(directory+"/one.spdx.json", []byte(`{"spdxVersion":"SPDX-2.3"}`), 0o600)
+		},
+		"no inventory": func(directory string) error { return os.WriteFile(directory+"/one.spdx.json", []byte("x"), 0o600) },
+	} {
+		p, directory := start(t), t.TempDir()
+		if err := errors.Join(os.WriteFile(directory+"/one.tar.gz", []byte("code"), 0o600), os.WriteFile(directory+"/one.spdx.json", []byte(sbom), 0o600), change(directory)); err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		got, err := PublishPackages(ctx, p.place.Issuer, p.store, p.as(record.Packages, "1"), packages, directory)
+		cancel()
+		if name != "" {
+			if err == nil {
+				t.Errorf("%s: published %v", name, got)
+			}
+			if digest, _ := p.store.PushPackage(t.Context(), image+"/one", workerType, directory+"/one.tar.gz"); p.signed(image + "/one@" + digest) {
+				t.Errorf("%s: signed", name)
+			}
+			continue
+		}
+		if err != nil {
+			t.Error(err)
+			continue
+		}
+		only := planned(product.Workers, "", what.Products[0].Release, what.Products[0].Build[0])
+		if result, err := p.release(p.as(record.Qualifier, "1"), only, got); err != nil || result.Version != "v0.1.0" {
+			t.Errorf("got %+v, %v", result, err)
+		}
+	}
+	if _, err := Packages(what, "other"); err == nil {
+		t.Error("found an unknown product")
+	}
+	if _, err := Packages(planned(product.Go, "", plan.Decision{}, product.Target{Name: "app", Kind: "cli"}), ""); err == nil {
+		t.Error("found packages of a CLI")
+	}
+}

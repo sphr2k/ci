@@ -8,17 +8,22 @@ import (
 	"strings"
 
 	"github.com/sphr2k/ci/internal/build"
+	"github.com/sphr2k/ci/internal/deliver"
+	"github.com/sphr2k/ci/internal/plan"
 	"github.com/sphr2k/ci/internal/registry"
 )
 
 // runArtifact builds, starts or publishes an artifact of a Go product. What it publishes, it prints as JSON: the artifacts
 // of cictl release. Commit, repository and run come from the job.
 func runArtifact(ctx context.Context, command string, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
-	usage := fmt.Errorf("usage: cictl %s cli|image|provider [flags]", command)
+	usage := fmt.Errorf("usage: cictl %s cli|image|provider|packages [flags]", command)
 	if len(args) == 0 {
 		return usage
 	}
 	kind := args[0]
+	if kind == "packages" && command != "smoke" {
+		return runPackages(ctx, command, args[1:], getenv, stdout, stderr)
+	}
 	flags := flag.NewFlagSet(command+" "+kind, flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	module := flags.String("module", ".", "directory of the Go module")
@@ -66,6 +71,48 @@ func runArtifact(ctx context.Context, command string, args []string, getenv func
 	default:
 		return usage
 	}
+	if err != nil {
+		return err
+	}
+	return write(stdout, published)
+}
+
+// runPackages builds all Workers of a repository or its data, or publishes and signs them.
+func runPackages(ctx context.Context, command string, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet(command+" packages", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	planFile := flags.String("plan", "", "output of cictl plan")
+	name := flags.String("product", "", "name of the product in the plan. Workers have none")
+	source := flags.String("source", ".", "checkout of the repository")
+	directory := flags.String("directory", "", "where the packages are")
+	inventory := flags.Bool("sbom", false, "write the inventories that a release needs, with syft")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	var planned plan.Plan
+	if err := read(*planFile, &planned); err != nil {
+		return err
+	}
+	packages, err := deliver.Packages(planned, *name)
+	if err != nil {
+		return err
+	}
+	if command == "build" {
+		p := build.Product{Module: *source, Repository: planned.Repository, Commit: planned.Source, Run: build.Exec(stderr)}
+		for _, item := range packages {
+			fmt.Fprintln(stderr, "Build", item.Name)
+			if err := p.Package(ctx, item, *directory, *inventory); err != nil {
+				return fmt.Errorf("%s: %w", item.Name, err)
+			}
+		}
+		return nil
+	}
+	job, err := connect(ctx, getenv, stderr)
+	if err != nil {
+		return err
+	}
+	defer job.close()
+	published, err := deliver.PublishPackages(ctx, job.issuer, job.registry, job.Job, packages, *directory)
 	if err != nil {
 		return err
 	}

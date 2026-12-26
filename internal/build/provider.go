@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -109,7 +110,7 @@ func (p Product) validateProvider(directory, provider string) error {
 		return fmt.Errorf("invalid provider name %q", provider)
 	}
 	files := p.providerFiles(directory, provider)
-	if err := exactly(directory, files); err != nil {
+	if err := Exactly(directory, slices.Collect(maps.Values(files))); err != nil {
 		return err
 	}
 	for _, platform := range sorted(files) {

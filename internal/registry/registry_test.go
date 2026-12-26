@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -399,5 +400,44 @@ func TestPushFilesKeepsThePublishedFormat(t *testing.T) {
 	}
 	if one, _ := json.Marshal(got); !bytes.Equal(one, wanted) {
 		t.Errorf("got\n%s\nwant\n%s", one, wanted)
+	}
+}
+
+func TestPushPackageKeepsThePublishedFormat(t *testing.T) {
+	var want map[string]any
+	for _, content := range tape(t).Content {
+		var manifest map[string]any
+		if json.Unmarshal(content, &manifest) == nil && manifest["artifactType"] == "application/vnd.sphr2k.data.v1" {
+			want = manifest
+		}
+	}
+	if want == nil {
+		t.Fatal("no published package")
+	}
+	f, client := start(t)
+	path := t.TempDir() + "/stations-index.tar.gz"
+	if err := os.WriteFile(path, []byte("content"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	digest, err := client.PushPackage(t.Context(), repository, "application/vnd.sphr2k.data.v1", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	answer, _ := f.RoundTrip(httptest.NewRequest(http.MethodGet, "https://ghcr.io/v2/sphr2k/mcp-release/manifests/"+digest, nil))
+	var got map[string]any
+	if err := json.NewDecoder(answer.Body).Decode(&got); err != nil {
+		t.Fatal(err)
+	}
+	for _, manifest := range []map[string]any{got, want} {
+		layer := manifest["layers"].([]any)[0].(map[string]any)
+		delete(layer, "digest")
+		delete(layer, "size")
+		delete(manifest["config"].(map[string]any), "data") // The same two bytes, written into the manifest.
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if _, err := client.PushPackage(t.Context(), repository, "application/x", path); err == nil {
+		t.Error("accepted an unknown type")
 	}
 }

@@ -4,12 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // BundleType is the media type of the Sigstore bundles that GitHub issues.
 const BundleType = "application/vnd.dev.sigstore.bundle.v0.3+json"
 
-const maxBundles = 128
+// An artifact that is built again without a change keeps its digest and collects
+// the evidence of every release.
+const (
+	maxBundles      = 2048
+	parallelBundles = 8
+)
 
 // Bundles fetches every Sigstore bundle attached to the image. It fails if one
 // of them cannot be read or belongs to another image, so that a registry error
@@ -25,16 +32,24 @@ func (i *Image) Bundles(ctx context.Context) ([]*Bundle, error) {
 	if len(referrers) > maxBundles {
 		return nil, EvidenceInvalid.wrap(fmt.Errorf("%d bundles attached, at most %d are supported", len(referrers), maxBundles))
 	}
-	bundles := make([]*Bundle, 0, len(referrers))
-	for _, referrer := range referrers {
-		b, err := i.Bundle(ctx, referrer)
-		if err != nil {
-			return nil, err
-		}
-		if b.Subject != i.digest || b.ArtifactType != BundleType || b.MediaType != BundleType {
-			return nil, EvidenceInvalid.wrap(fmt.Errorf("bundle %s does not belong to %s", referrer.Digest, i.digest))
-		}
-		bundles = append(bundles, b)
+	bundles := make([]*Bundle, len(referrers))
+	group, ctx := errgroup.WithContext(ctx)
+	group.SetLimit(parallelBundles)
+	for n, referrer := range referrers {
+		group.Go(func() error {
+			b, err := i.Bundle(ctx, referrer)
+			if err != nil {
+				return err
+			}
+			if b.Subject != i.digest || b.ArtifactType != BundleType || b.MediaType != BundleType {
+				return EvidenceInvalid.wrap(fmt.Errorf("bundle %s does not belong to %s", referrer.Digest, i.digest))
+			}
+			bundles[n] = b
+			return nil
+		})
+	}
+	if err := group.Wait(); err != nil {
+		return nil, err
 	}
 	return bundles, nil
 }

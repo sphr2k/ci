@@ -2,10 +2,12 @@ package evidence
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"testing"
 
 	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/registry/remote/auth"
 
 	"github.com/sphr2k/ci/evidence/evidencetest"
@@ -163,5 +165,41 @@ func TestCredentials(t *testing.T) {
 	}
 	if _, err := image.Bundles(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An unchanged artifact collects the evidence of every release.
+func TestManyBundles(t *testing.T) {
+	read := func(count int) ([]*Bundle, error) {
+		registry := evidencetest.New(t)
+		var index ocispec.Index
+		if err := json.Unmarshal(registry.Referrers, &index); err != nil {
+			t.Fatal(err)
+		}
+		found := index.Manifests
+		for index.Manifests = nil; len(index.Manifests) < count; {
+			index.Manifests = append(index.Manifests, found[len(index.Manifests)%len(found)])
+		}
+		var err error
+		if registry.Referrers, err = json.Marshal(index); err != nil {
+			t.Fatal(err)
+		}
+		image, err := Client{Transport: registry}.Open(evidencetest.Ref)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return image.Bundles(t.Context())
+	}
+	bundles, err := read(300)
+	if err != nil || len(bundles) != 300 {
+		t.Fatal(len(bundles), err)
+	}
+	for n, b := range bundles {
+		if b == nil || b.PredicateType != bundles[n%2].PredicateType {
+			t.Fatalf("bundle %d is missing or in another place", n)
+		}
+	}
+	if _, err := read(maxBundles + 1); !errors.Is(err, EvidenceInvalid) {
+		t.Error("no limit:", err)
 	}
 }

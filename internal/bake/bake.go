@@ -35,12 +35,16 @@ type Builder struct {
 	Wait []time.Duration
 }
 
-func (b Builder) pull(ctx context.Context, image string) error {
+// docker runs a docker command and returns its output, see Docker.
+type docker func(ctx context.Context, args ...string) ([]byte, error)
+
+// pull tries again after each pause.
+func (run docker) pull(ctx context.Context, platform, image string, pauses []time.Duration) error {
 	pull := func() error {
-		_, err := b.Docker(ctx, "pull", "--quiet", "--platform", b.Platform, image)
+		_, err := run(ctx, "pull", "--quiet", "--platform", platform, image)
 		return err
 	}
-	for _, wait := range b.Wait {
+	for _, wait := range pauses {
 		if pull() == nil {
 			return nil
 		}
@@ -215,7 +219,7 @@ func (b Builder) load(ctx context.Context, name string, t target, digest string)
 		return result, fmt.Errorf("there is nothing to test for %s", b.Platform)
 	}
 	tested := t.repository + "@" + result.Tested
-	if err := b.pull(ctx, tested); err != nil {
+	if err := docker(b.Docker).pull(ctx, b.Platform, tested, b.Wait); err != nil {
 		return result, err
 	}
 	_, err = b.Docker(ctx, "tag", tested, t.repository+":"+b.Version)

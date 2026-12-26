@@ -230,6 +230,33 @@ func TestDescribe(t *testing.T) {
 	}
 }
 
+func TestPushIndex(t *testing.T) {
+	f, client := start(t)
+	body := `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json"}`
+	image := godigest.FromString(body).String()
+	request := httptest.NewRequest(http.MethodPut, "https://ghcr.io/v2/sphr2k/app/manifests/"+image, strings.NewReader(body))
+	request.Header.Set("Content-Type", ocispec.MediaTypeImageManifest)
+	if answer, _ := f.RoundTrip(request); answer.StatusCode != http.StatusCreated {
+		t.Fatal(answer.Status)
+	}
+	index, err := client.PushIndex(t.Context(), "ghcr.io/sphr2k/app", image, "linux/amd64")
+	if err != nil {
+		t.Fatal(err)
+	}
+	kind, platforms, err := client.Describe(t.Context(), "ghcr.io/sphr2k/app", index)
+	if err != nil || kind != ocispec.MediaTypeImageIndex || !maps.Equal(platforms, map[string]string{"linux/amd64": image}) {
+		t.Errorf("got %q, %v, %v", kind, platforms, err)
+	}
+	if again, err := client.PushIndex(t.Context(), "ghcr.io/sphr2k/app", image, "linux/amd64"); err != nil || again != index {
+		t.Errorf("the same image has another index: %s, %v", again, err)
+	}
+	for name, digest := range map[string]string{"an index": index, "missing": godigest.FromString("other").String()} {
+		if _, err := client.PushIndex(t.Context(), "ghcr.io/sphr2k/app", digest, "linux/amd64"); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 // The evidence of a file is found through the manifest of its bytes. Another manifest would hide the published evidence.
 func TestFileManifestIsThePublishedOne(t *testing.T) {
 	published := tape(t)

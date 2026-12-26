@@ -17,6 +17,7 @@ import (
 	"github.com/sphr2k/ci/internal/forge/forgetest"
 	"github.com/sphr2k/ci/internal/gittest"
 	"github.com/sphr2k/ci/internal/plan"
+	"github.com/sphr2k/ci/internal/product"
 )
 
 func save(t *testing.T, value any) string {
@@ -139,6 +140,16 @@ func TestReleaseNeedsAJob(t *testing.T) {
 
 func TestImagesNeedsACommand(t *testing.T) {
 	for _, args := range [][]string{{"images"}, {"images", "publish"}} {
+		if out, _, err := cictl(nil, args...); err == nil || out != "" {
+			t.Errorf("%q: %v, printed %q", args, err, out)
+		}
+	}
+}
+
+func TestContainerNeedsACommandAndAnImage(t *testing.T) {
+	none := save(t, plan.Plan{Repository: "sphr2k/app"})
+	image := save(t, plan.Plan{Repository: "sphr2k/app", Products: []plan.Product{{Kind: product.Workers, Build: []product.Target{{Name: "helper", Kind: "image"}}}}})
+	for _, args := range [][]string{{"container"}, {"container", "load"}, {"container", "load", "--plan", none}, {"container", "publish", "--plan", image}} {
 		if out, _, err := cictl(nil, args...); err == nil || out != "" {
 			t.Errorf("%q: %v, printed %q", args, err, out)
 		}

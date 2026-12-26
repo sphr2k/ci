@@ -128,6 +128,30 @@ func (c *Client) Describe(ctx context.Context, repository, digest string) (strin
 	return index.MediaType, platforms, nil
 }
 
+// PushIndex stores an index with one image that the repository already has, without a tag. Evidence belongs to an index, and
+// a build for a single platform has none. The same image always gives the same digest.
+func (c *Client) PushIndex(ctx context.Context, repository, digest, platform string) (string, error) {
+	remote, err := c.repository(repository)
+	if err != nil {
+		return "", err
+	}
+	_, found, err := c.manifest(ctx, remote, digest)
+	if err != nil {
+		return "", err
+	}
+	if found.MediaType != ocispec.MediaTypeImageManifest {
+		return "", fmt.Errorf("%s is no image, but %s", digest, found.MediaType)
+	}
+	goos, goarch, _ := strings.Cut(platform, "/")
+	raw, err := json.Marshal(ocispec.Index{Versioned: specs.Versioned{SchemaVersion: 2}, MediaType: ocispec.MediaTypeImageIndex,
+		Manifests: []ocispec.Descriptor{{MediaType: found.MediaType, Digest: found.Digest, Size: found.Size, Platform: &ocispec.Platform{Architecture: goarch, OS: goos}}}})
+	if err != nil {
+		return "", err
+	}
+	root := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, raw)
+	return root.Digest.String(), c.patiently(ctx, func() error { return remote.Push(ctx, root, bytes.NewReader(raw)) })
+}
+
 // manifest reads a manifest by its digest. Whoever names a digest has seen it, so a missing one is tried again.
 func (c *Client) manifest(ctx context.Context, remote *remote.Repository, digest string) (raw []byte, found ocispec.Descriptor, err error) {
 	if err := godigest.Digest(digest).Validate(); err != nil {

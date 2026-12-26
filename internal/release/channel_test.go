@@ -116,7 +116,7 @@ func TestAnInterruptedWorkerReleaseIsCompleted(t *testing.T) {
 		if _, err := p.Advance(w.t.Context(), digest, MainChannel); err != nil {
 			return err
 		}
-		named, err := p.Name(w.t.Context(), older, "v0.5.0", "notes")
+		_, named, err := p.Name(w.t.Context(), older, "v0.5.0", "notes")
 		if err == nil && named != digest {
 			w.t.Errorf("named %s", named)
 		}
@@ -146,7 +146,7 @@ func TestAnInterruptedWorkerReleaseIsCompleted(t *testing.T) {
 				} else {
 					// A reservation is completed by any later run, at its own commit.
 					w.main = append(w.main, newer)
-					if named, err := w.publisher("sphr2k/mcp").Name(t.Context(), newer, "v0.5.0", "other notes"); err != nil || named != digest {
+					if source, named, err := w.publisher("sphr2k/mcp").Name(t.Context(), newer, "v0.5.0", "other notes"); err != nil || named != digest || source != older {
 						t.Fatal(named, err)
 					}
 				}
@@ -176,7 +176,7 @@ func TestNameReservesNothingWithoutAPromotedRelease(t *testing.T) {
 		}
 		version, count := "v0.5.0", len(w.writes)
 		change(w, &version)
-		if _, err := p.Name(t.Context(), older, version, "notes"); err == nil || len(w.writes) != count || len(w.drafts) != 0 {
+		if _, _, err := p.Name(t.Context(), older, version, "notes"); err == nil || len(w.writes) != count || len(w.drafts) != 0 {
 			t.Errorf("%s: %v, wrote %q", name, err, w.writes[count:])
 		}
 	}
@@ -188,15 +188,15 @@ func TestNameDoesNotRepairAPublishedRelease(t *testing.T) {
 	if _, err := p.Advance(t.Context(), w.qualify(workers(t, older, "11")), MainChannel); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Name(t.Context(), older, "v0.5.0", "notes"); err != nil {
+	if _, _, err := p.Name(t.Context(), older, "v0.5.0", "notes"); err != nil {
 		t.Fatal(err)
 	}
 	count := len(w.writes)
-	if _, err := p.Name(t.Context(), older, "v0.5.0", "notes"); err != nil || len(w.writes) != count {
+	if _, _, err := p.Name(t.Context(), older, "v0.5.0", "notes"); err != nil || len(w.writes) != count {
 		t.Errorf("a repeated run writes %q, %v", w.writes[count:], err)
 	}
 	delete(w.git, "v0.5.0")
-	if _, err := p.Name(t.Context(), older, "v0.5.0", "notes"); err == nil || len(w.writes) != count {
+	if _, _, err := p.Name(t.Context(), older, "v0.5.0", "notes"); err == nil || len(w.writes) != count {
 		t.Errorf("a missing Git tag: %v, wrote %q", err, w.writes[count:])
 	}
 }
@@ -216,7 +216,7 @@ func TestNameNoticesAMutableRelease(t *testing.T) {
 	if _, err := p.Advance(t.Context(), w.qualify(workers(t, older, "11")), MainChannel); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := p.Name(t.Context(), older, "v0.5.0", "notes"); err == nil {
+	if _, _, err := p.Name(t.Context(), older, "v0.5.0", "notes"); err == nil {
 		t.Error("accepted a mutable release")
 	}
 }

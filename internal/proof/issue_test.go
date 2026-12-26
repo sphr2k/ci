@@ -156,3 +156,49 @@ func TestProvenanceHasThePublishedFields(t *testing.T) {
 	}
 	same(t, theirs[0].Predicate, ours[0].Predicate)
 }
+
+func TestReceipt(t *testing.T) {
+	release, _ := load(t, provider, "sphr2k/platform")
+	by := job(release, main)
+	by.JobWorkflow = moduleCheck + "@" + main
+	i, _ := signing(t, release, by)
+	if err := i.VerifyReceipt(t.Context(), by, "projects/app"); err == nil {
+		t.Error("the check has not run yet")
+	}
+	if err := i.SignReceipt(t.Context(), by, "projects/app"); err != nil {
+		t.Fatal(err)
+	}
+	// The jobs that ask belong to other workflows of the same run.
+	asking := by
+	asking.JobWorkflow = record.GoCLI + "@" + main
+	if err := i.VerifyReceipt(t.Context(), asking, "projects/app"); err != nil {
+		t.Error(err)
+	}
+	for name, change := range map[string]func(j *attest.Job, directory *string){
+		"attempt":  func(j *attest.Job, _ *string) { j.Attempt = "9" },
+		"run":      func(j *attest.Job, _ *string) { j.Run = "9" },
+		"commit":   func(j *attest.Job, _ *string) { j.Commit = release.Signer.Revision },
+		"revision": func(j *attest.Job, _ *string) { j.JobRevision = release.Source },
+		"module":   func(_ *attest.Job, directory *string) { *directory = "projects/other" },
+	} {
+		asked, directory := asking, "projects/app"
+		change(&asked, &directory)
+		if err := i.VerifyReceipt(t.Context(), asked, directory); err == nil {
+			t.Errorf("accepted for another %s", name)
+		}
+	}
+	for _, directory := range []string{"", "../app", "/app", "a//b", "a:b"} {
+		if err := i.SignReceipt(t.Context(), by, directory); err == nil {
+			t.Errorf("signed for the directory %q", directory)
+		}
+	}
+	// A builder cannot write its own receipt.
+	other, _ := signing(t, release, asking)
+	if err := other.SignReceipt(t.Context(), asking, "projects/app"); err == nil || !strings.Contains(err.Error(), "than this job") {
+		t.Errorf("another workflow has signed: %v", err)
+	}
+	i.Approved = func(context.Context, string) error { return errors.New("not on main") }
+	if err := i.VerifyReceipt(t.Context(), asking, "projects/app"); err == nil {
+		t.Error("accepted a revision that is not on main")
+	}
+}

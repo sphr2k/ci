@@ -88,6 +88,22 @@ func runAttest(ctx context.Context, args []string, getenv func(string) string, s
 	return deliver.Attest(ctx, job.issuer, job.registry, job.Job, *name, *image, *version, scan)
 }
 
+// runReceipt needs what attest needs, without syft. To verify, the docker login only has to read packages.
+func runReceipt(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
+	if len(args) != 2 || args[0] != "sign" && args[0] != "verify" {
+		return errors.New("usage: cictl receipt sign|verify MODULE")
+	}
+	job, err := connect(ctx, getenv, stderr)
+	if err != nil {
+		return err
+	}
+	defer job.close()
+	if args[0] == "sign" {
+		return job.issuer.SignReceipt(ctx, job.Job, args[1])
+	}
+	return job.checker.VerifyReceipt(ctx, job.Job, args[1])
+}
+
 // runProvenance needs only id-token: write.
 func runProvenance(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) != 1 {

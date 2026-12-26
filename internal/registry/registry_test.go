@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"io"
 	"log"
 	"maps"
@@ -19,6 +20,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/auth"
 
 	"github.com/sphr2k/ci/evidence"
+	"github.com/sphr2k/ci/internal/build"
 	"github.com/sphr2k/ci/internal/record"
 )
 
@@ -229,22 +231,7 @@ func TestDescribe(t *testing.T) {
 
 // The evidence of a file is found through the manifest of its bytes. Another manifest would hide the published evidence.
 func TestFileManifestIsThePublishedOne(t *testing.T) {
-	file, err := os.Open("../proof/testdata/registry.json.gz")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer file.Close()
-	text, err := gzip.NewReader(file)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var published struct {
-		Content map[string][]byte
-		Tags    map[string]string
-	}
-	if err := json.NewDecoder(text).Decode(&published); err != nil {
-		t.Fatal(err)
-	}
+	published := tape(t)
 	const tag = "file-05a970a376a61ce8255157a676d34d2cb75389172b3334919e737d53379cc174"
 	want := published.Content[published.Tags[tag]]
 	var manifest ocispec.Manifest
@@ -320,5 +307,97 @@ func TestGHCRShowsAManifestLate(t *testing.T) {
 		if err := client.Tag(t.Context(), repository, digest, "v0.4.0"); (err == nil) != works {
 			t.Errorf("works is %t: %v", works, err)
 		}
+	}
+}
+
+type recorded struct {
+	Content map[string][]byte
+	Tags    map[string]string
+}
+
+// tape is what ghcr.io returned for published releases.
+func tape(t *testing.T) (result recorded) {
+	t.Helper()
+	file, err := os.Open("../proof/testdata/registry.json.gz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	text, err := gzip.NewReader(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewDecoder(text).Decode(&result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+// OpenTofu and mise read what the scripts have published. The same files have to give the same documents.
+func TestPushFilesKeepsThePublishedFormat(t *testing.T) {
+	published := tape(t)
+	var want ocispec.Index
+	var wanted []byte
+	for _, content := range published.Content {
+		var index ocispec.Index
+		if json.Unmarshal(content, &index) == nil && index.ArtifactType == "application/vnd.opentofu.provider" {
+			want, wanted = index, content
+		}
+	}
+	if wanted == nil {
+		t.Fatal("no published provider")
+	}
+	f, client := start(t)
+	files := map[string]string{}
+	directory := t.TempDir()
+	for _, entry := range want.Manifests {
+		platform := entry.Platform.OS + "/" + entry.Platform.Architecture
+		files[platform] = directory + "/" + strings.ReplaceAll(platform, "/", "_") + ".zip"
+		if err := os.WriteFile(files[platform], []byte(platform), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	index := build.Index{Version: want.Annotations[ocispec.AnnotationVersion], Commit: want.Annotations[ocispec.AnnotationRevision], Type: want.ArtifactType,
+		FileType: "application/vnd.opentofu.provider-target", MediaType: "archive/zip", Files: files}
+	digest, err := client.PushFiles(t.Context(), repository, index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again, err := client.PushFiles(t.Context(), repository, index); err != nil || again != digest {
+		t.Errorf("the same files gave %s and %s, %v", digest, again, err)
+	}
+	fetch := func(digest string) []byte {
+		request := httptest.NewRequest(http.MethodGet, "https://ghcr.io/v2/sphr2k/mcp-release/manifests/"+digest, nil)
+		answer, _ := f.RoundTrip(request)
+		text, err := io.ReadAll(answer.Body)
+		if err != nil || answer.StatusCode != http.StatusOK {
+			t.Fatal(answer.Status, err)
+		}
+		return text
+	}
+	raw := fetch(digest)
+	var got ocispec.Index
+	if err := json.Unmarshal(raw, &got); err != nil || len(got.Manifests) != len(want.Manifests) {
+		t.Fatalf("got %s, %v", raw, err)
+	}
+	// Only what follows from the files themselves differs.
+	for n := range got.Manifests {
+		child, wantedChild := fetch(got.Manifests[n].Digest.String()), published.Content[want.Manifests[n].Digest.String()]
+		var ours, theirs ocispec.Manifest
+		if err := errors.Join(json.Unmarshal(child, &ours), json.Unmarshal(wantedChild, &theirs)); err != nil {
+			t.Fatal(err)
+		}
+		if ours.Config.Digest != theirs.Config.Digest || ours.Layers[0].Annotations[ocispec.AnnotationTitle] == "" {
+			t.Errorf("got %s, want %s", child, wantedChild)
+		}
+		ours.Layers[0].Digest, ours.Layers[0].Size, ours.Layers[0].Annotations = theirs.Layers[0].Digest, theirs.Layers[0].Size, theirs.Layers[0].Annotations
+		ours.Annotations = theirs.Annotations
+		if one, _ := json.Marshal(ours); !bytes.Equal(one, wantedChild) {
+			t.Errorf("got\n%s\nwant\n%s", one, wantedChild)
+		}
+		got.Manifests[n].Digest, got.Manifests[n].Size = want.Manifests[n].Digest, want.Manifests[n].Size
+	}
+	if one, _ := json.Marshal(got); !bytes.Equal(one, wanted) {
+		t.Errorf("got\n%s\nwant\n%s", one, wanted)
 	}
 }

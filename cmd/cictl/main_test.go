@@ -152,3 +152,11 @@ func TestProvenanceNeedsAFileAndAJob(t *testing.T) {
 		}
 	}
 }
+
+func TestArtifactNeedsAKnownKind(t *testing.T) {
+	for _, args := range [][]string{{"build"}, {"build", "worker"}, {"publish", "image"}, {"smoke", "cli", "--name", "app", "--directory", "missing"}} {
+		if out, _, err := cictl(nil, args...); err == nil || out != "" {
+			t.Errorf("%q: %v, printed %q", args, err, out)
+		}
+	}
+}

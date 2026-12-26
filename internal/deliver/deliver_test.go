@@ -9,6 +9,8 @@ import (
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -374,7 +376,7 @@ func TestMatch(t *testing.T) {
 		for _, artifact := range artifacts {
 			built[artifact] = "image"
 		}
-		found, err := match(plan.Product{Name: name, Kind: kind, Build: targets}, built)
+		found, err := Match(plan.Product{Name: name, Kind: kind, Build: targets}, built)
 		if err != nil {
 			return err.Error()
 		}
@@ -396,5 +398,30 @@ func TestMatch(t *testing.T) {
 		if got != want {
 			t.Errorf("got %q, want %q", got, want)
 		}
+	}
+}
+
+func TestCollect(t *testing.T) {
+	directory := t.TempDir()
+	write := func(name, text string) {
+		if err := os.WriteFile(filepath.Join(directory, name), []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("cli.json", `{"cli":"ghcr.io/a@sha256:1"}`)
+	write("server.json", `{"server":"ghcr.io/b@sha256:2"}`)
+	if got, err := Collect(directory); err != nil || !maps.Equal(got, map[string]string{"cli": "ghcr.io/a@sha256:1", "server": "ghcr.io/b@sha256:2"}) {
+		t.Errorf("got %v, %v", got, err)
+	}
+	write("again.json", `{"cli":"ghcr.io/a@sha256:3"}`)
+	if got, err := Collect(directory); err == nil {
+		t.Errorf("chose one of two: %v", got)
+	}
+	write("again.json", "x")
+	if got, err := Collect(directory); err == nil {
+		t.Errorf("ignored a broken file: %v", got)
+	}
+	if got, err := Collect(""); err != nil || len(got) != 0 {
+		t.Errorf("got %v, %v", got, err)
 	}
 }

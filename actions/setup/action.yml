@@ -1,14 +1,11 @@
 name: Set up a job
-description: Install the pinned tools of this repository, sign in to GHCR and install the signing client
+description: Install the pinned tools of this repository and sign in to GHCR
 inputs:
   tools:
     description: Tools from mise.toml, separated by spaces
     default: ''
   registry:
     description: Sign in to GHCR with the job's token
-    default: 'false'
-  signing:
-    description: Install the client of scripts/registry
     default: 'false'
 runs:
   using: composite
@@ -32,8 +29,3 @@ runs:
         registry: ghcr.io
         username: ${{ github.actor }}
         password: ${{ github.token }}
-    - if: inputs.signing == 'true'
-      shell: bash
-      env:
-        ACTION: ${{ github.action_path }}
-      run: npm ci --prefix "$ACTION/../../scripts/registry" --ignore-scripts --no-audit --no-fund

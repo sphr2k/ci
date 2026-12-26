@@ -1,7 +1,6 @@
 package main
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,15 +13,12 @@ func TestStackSelect(t *testing.T) {
 	repo := gittest.New(t)
 	repo.Commit("feat: a", gittest.Files("stacks/a/tofu/main.tf", "", "stacks/b/tofu/main.tf", ""))
 	head := repo.Commit("feat: b", map[string]*string{"stacks/a/tofu/main.tf": new("changed"), "stacks/b/tofu/main.tf": nil, "platform.yaml": new("")})
-	out, explanation, err := cictl(map[string]string{"GITHUB_SHA": head}, "stack", "select", "--repo", repo.Directory)
+	outputs := save(t, "")
+	_, explanation, err := cictl(map[string]string{"GITHUB_SHA": head, "GITHUB_OUTPUT": outputs}, "stack", "select", "--repo", repo.Directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got struct {
-		Stacks, Removed []string
-		GitOps          bool
-	}
-	if err := json.Unmarshal([]byte(out), &got); err != nil || strings.Join(got.Stacks, " ") != "a" || strings.Join(got.Removed, " ") != "b" || !got.GitOps {
+	if out, err := os.ReadFile(outputs); err != nil || !strings.HasSuffix(string(out), "stacks=[\"a\"]\ngitops=true\n") {
 		t.Errorf("got %s, %v", out, err)
 	}
 	if !strings.Contains(explanation, "::warning::The stack b was removed") {
@@ -68,8 +64,9 @@ func TestStackSetupForAnApply(t *testing.T) {
 
 func TestStackModeOfAPullRequest(t *testing.T) {
 	event := save(t, map[string]any{"pull_request": map[string]any{"number": 7}})
-	out, _, err := cictl(map[string]string{"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": event}, "stack", "mode")
-	if err != nil || !strings.Contains(out, `"command": "plan"`) || !strings.Contains(out, `"pullRequest": 7`) {
-		t.Errorf("got %s, %v", out, err)
+	outputs := save(t, "")
+	_, _, err := cictl(map[string]string{"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": event, "GITHUB_OUTPUT": outputs}, "stack", "mode")
+	if out, read := os.ReadFile(outputs); err != nil || read != nil || !strings.HasSuffix(string(out), "command=plan\npr=7\n") {
+		t.Errorf("got %s, %v, %v", out, err, read)
 	}
 }

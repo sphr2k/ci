@@ -67,11 +67,10 @@ func (w Workflow) Action(job, action string) (map[string]string, error) {
 var (
 	expression = regexp.MustCompile(`\$\{\{(.*?)\}\}`)
 	literal    = regexp.MustCompile(`^'([^']*)'$`)
-	reference  = regexp.MustCompile(`^[a-z_]+(\.[a-zA-Z0-9_-]+)+$`)
 )
 
-// Evaluate resolves the expressions in a value. It knows references and `||` with strings, and rejects everything else,
-// so that a test cannot pass on an expression it did not understand.
+// Evaluate resolves the expressions in a value. It knows what the context names, and `||` with strings. It rejects
+// everything else, so that a test cannot pass on an expression it did not understand.
 func Evaluate(value string, context map[string]string) (string, error) {
 	var failure error
 	result := expression.ReplaceAllStringFunc(value, func(match string) string {
@@ -85,7 +84,7 @@ func Evaluate(value string, context map[string]string) (string, error) {
 				continue
 			}
 			resolved, known := context[operand]
-			if !reference.MatchString(operand) || !known {
+			if !known {
 				failure = fmt.Errorf("cannot evaluate %q in %q", operand, value)
 				return ""
 			}

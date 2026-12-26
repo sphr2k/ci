@@ -2,69 +2,42 @@ name: Go command-line tool
 on:
   workflow_call:
     inputs:
-      binary:
+      publish:
+        description: Publish and sign what an earlier call in this run attempt has built, instead of building it
+        type: boolean
+        default: false
+      product:
+        description: Keeps the files of several products in one run apart
+        type: string
+        required: true
+      directory:
+        description: Module directory
+        type: string
+        required: true
+      name:
+        description: Name of the binary
         type: string
         required: true
       target:
+        description: Go package, such as ./cmd/app
         type: string
-        default: ./cmd/app
-      directory:
-        type: string
-        default: .
+        required: true
       version:
-        description: Planned version. Empty on pull requests, which build and start the tool without publishing it
+        description: Planned version. Empty on a pull request, which publishes nothing
         type: string
         default: ''
-      source-check-proof:
-        type: string
-        default: ''
-      require-source-check-proof:
-        type: boolean
-        default: false
-      build-only:
-        description: Build and smoke-test the archives only, so callers can run this beside the source proof and release with archives-id once it verifies
-        type: boolean
-        default: false
-      archives-id:
-        description: Archives built by a build-only call in this run attempt. Skips the build and smoke test here.
-        type: string
-        default: ''
-    outputs:
-      archives-id:
-        value: ${{ jobs.build.outputs.archives-id }}
-      image:
-        value: >-
-          ${{ jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
-          jobs.publish.outputs.image || '' }}
-      digest:
-        value: >-
-          ${{ jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
-          jobs.publish.outputs.digest || '' }}
 permissions: {}
 jobs:
-  check:
-    if: '!inputs.build-only'
-    permissions:
-      contents: read
-      packages: read
-    uses: ./.github/workflows/go-artifact-check.yml
-    with:
-      directory: ${{ inputs.directory }}
-      proof: ${{ inputs.source-check-proof }}
-      require-proof: ${{ inputs.require-source-check-proof }}
   build:
-    if: inputs.archives-id == ''
+    if: "!inputs.publish"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
-    outputs:
-      archives-id: ${{ steps.archives.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: source
-          fetch-depth: 0
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -72,33 +45,32 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - uses: ./.ci/actions/setup
         with:
-          tools: go goreleaser
+          tools: go
       - uses: ./.ci/actions/go-cache
         with:
           directory: ${{ inputs.directory }}
           scope: cli
       - env:
-          BINARY: ${{ inputs.binary }}
           DIRECTORY: ${{ inputs.directory }}
+          NAME: ${{ inputs.name }}
           TARGET: ${{ inputs.target }}
           VERSION: ${{ inputs.version }}
           GOTOOLCHAIN: local
         run: >-
-          python3 -B .ci/scripts/release/go_cli.py build archives --binary "$BINARY" --version "$VERSION"
-          --module "source/$DIRECTORY" --target "$TARGET"
+          cictl build cli --module "source/$DIRECTORY" --name "$NAME" --target "$TARGET" --version "$VERSION"
+          --directory archives
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        id: archives
         with:
-          name: cli-archives-${{ github.run_attempt }}
+          name: cli-${{ github.run_attempt }}-${{ inputs.product }}
           path: archives/*
           if-no-files-found: error
           compression-level: 0
           retention-days: 30
   # Starts the Linux archives. Those for macOS are only validated, its runners are too scarce to gate a release.
   smoke:
-    if: inputs.archives-id == ''
     needs: build
     strategy:
       fail-fast: false
@@ -115,31 +87,25 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          artifact-ids: ${{ needs.build.outputs.archives-id }}
+          name: cli-${{ github.run_attempt }}-${{ inputs.product }}
           path: archives
       - env:
-          BINARY: ${{ inputs.binary }}
+          NAME: ${{ inputs.name }}
           VERSION: ${{ inputs.version }}
-        run: python3 -B .ci/scripts/release/go_cli.py smoke archives --binary "$BINARY" --version "$VERSION"
+        run: cictl smoke cli --name "$NAME" --version "$VERSION" --directory archives
+
   # Never runs the caller's code.
   publish:
-    if: >-
-      !cancelled() && needs.check.result == 'success' &&
-      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') &&
-      inputs.version != '' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      !github.event.repository.private
-    needs: [check, build, smoke]
+    if: inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
-    outputs:
-      image: ${{ steps.publish.outputs.image }}
-      digest: ${{ steps.publish.outputs.digest }}
-      matrix: ${{ steps.publish.outputs.matrix }}
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -147,77 +113,29 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
+      - uses: ./.ci/actions/setup
+        with:
+          tools: syft
+          registry: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          artifact-ids: ${{ inputs.archives-id || needs.build.outputs.archives-id }}
+          name: cli-${{ github.run_attempt }}-${{ inputs.product }}
           path: archives
-      - uses: ./.ci/actions/setup
-        with:
-          tools: oras
-          registry: true
-      - id: publish
-        env:
-          BINARY: ${{ inputs.binary }}
+      - env:
+          DIRECTORY: ${{ inputs.directory }}
+          GH_TOKEN: ${{ github.token }}
+        run: cictl receipt verify "$DIRECTORY"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ inputs.name }}
           VERSION: ${{ inputs.version }}
-        run: python3 -B .ci/scripts/release/go_cli.py publish archives --binary "$BINARY" --version "$VERSION"
-  platform-evidence:
-    if: "!cancelled() && needs.publish.result == 'success'"
-    needs: publish
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.publish.outputs.matrix) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        run: |
+          cictl publish cli --name "$NAME" --version "$VERSION" --directory archives > cli.json
+          cictl attest --artifacts cli.json --version "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: ./.ci/actions/setup
-        with:
-          tools: oras syft gh
-          registry: true
-      - uses: ./.ci/actions/oci-evidence
-        with:
-          revision: ${{ job.workflow_sha }}
-          kind: cli
-          image: ${{ needs.publish.outputs.image }}
-          root: ${{ needs.publish.outputs.digest }}
-          subject: ${{ matrix.digest }}
-          platform: ${{ matrix.platform }}
-          workflow: ${{ job.workflow_ref }}
-  index-evidence:
-    if: "!cancelled() && needs.publish.result == 'success'"
-    needs: publish
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: ./.ci/actions/setup
-        with:
-          tools: oras gh
-          registry: true
-      - uses: ./.ci/actions/oci-evidence
-        with:
-          revision: ${{ job.workflow_sha }}
-          kind: cli
-          image: ${{ needs.publish.outputs.image }}
-          root: ${{ needs.publish.outputs.digest }}
-          subject: ${{ needs.publish.outputs.digest }}
-          platform: index
-          workflow: ${{ job.workflow_ref }}
+          name: candidate-${{ github.run_attempt }}-${{ inputs.product }}.cli
+          path: cli.json
+          if-no-files-found: error
+          retention-days: 30

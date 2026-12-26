@@ -33,7 +33,7 @@ func TestJobs(t *testing.T) {
 		"Go product": {app, Job{Name: "app", Directory: "projects/app", Check: true, Release: true, Version: "v1.2.0", CLI: []Artifact{{"cli", "appctl", "./cmd/appctl"}},
 			Images: []Artifact{{"server", "server", "./cmd/server"}, {"agent", "agent", "./cmd/agent"}}, Providers: none}},
 		"only image of a repository": {only, Job{Name: "go", Directory: ".", Check: true, Release: true, Version: "v1.2.0", CLI: none, Images: []Artifact{{"runtime", "tool", "./cmd/tool"}}, Providers: none}},
-		"provider on a pull request": {provider, Job{Name: "box", Directory: "provider", Check: true, CLI: none, Images: none, Providers: []Artifact{{"terraform-provider-box", "terraform-provider-box", "provider"}}}},
+		"provider on a pull request": {provider, Job{Name: "box", Directory: "provider", Check: true, CLI: none, Images: none, Providers: []Artifact{{"terraform-provider-box", "box", "provider"}}}},
 		"only tests changed":         {tests, Job{Name: "tests", Directory: "tests", Check: true, CLI: none, Images: none, Providers: none}},
 		// It must not build anything: the version keeps its original artifacts.
 		"interrupted release": {recovered, Job{Name: "old", Directory: "old", Release: true, CLI: none, Images: none, Providers: none}},

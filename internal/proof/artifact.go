@@ -42,16 +42,16 @@ type check struct {
 // subjects are the artifact itself and the platforms that have evidence of their own.
 func (c check) subjects() []string {
 	result := []string{whole}
-	// Bake pushes all platforms of an image at once, and signs only their index.
-	if c.artifact.Signer.Workflow == record.Images {
-		return result
-	}
 	for _, platform := range slices.Sorted(maps.Keys(c.artifact.Platforms)) {
 		// An image without an index is its own only platform. Everything else has to be an index, which is checked as such.
 		if c.artifact.MediaType == ocispec.MediaTypeImageManifest && c.artifact.Platforms[platform] == c.artifact.Digest {
 			return []string{platform}
 		}
 		result = append(result, platform)
+	}
+	// Bake pushes all platforms of an image at once, and signs only their index.
+	if c.artifact.Signer.Workflow == record.Images {
+		return result[:1]
 	}
 	return result
 }
@@ -106,9 +106,11 @@ func (c check) expected(platform string) []string {
 	switch {
 	case builder == record.Packages:
 		return []string{"oci-package-build"}
+	case builder == record.Images:
+		return nil
 	case platform != whole:
 		return []string{start(platform)}
-	case builder == record.Images || builder == record.Docker:
+	case builder == record.Docker:
 		return nil
 	}
 	// The product's own check, and for a provider the check of what was built.

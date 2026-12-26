@@ -27,9 +27,9 @@ var (
 // Selection is what a change concerns.
 type Selection struct {
 	// Stacks exist and use a changed file, before or after the change.
-	Stacks []string `json:"stacks"`
+	Stacks []string
 	// Removed stacks have lost their root. Their resources still exist: nothing is destroyed because of it.
-	Removed []string `json:"removed"`
+	Removed []string
 }
 
 // Select compares two commits.

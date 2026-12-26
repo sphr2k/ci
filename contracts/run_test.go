@@ -1,14 +1,10 @@
 package contracts
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/sphr2k/ci/internal/workflow"
@@ -42,43 +38,6 @@ func evaluate(t *testing.T, value string, context map[string]string) string {
 	result, err := workflow.Evaluate(value, context)
 	if err != nil {
 		t.Fatal(err)
-	}
-	return result
-}
-
-// script runs one of the scripts a workflow step calls and returns the outputs it leaves for later jobs.
-func script(t *testing.T, directory string, env map[string]string, name string, args ...string) (map[string]string, error) {
-	t.Helper()
-	output := filepath.Join(t.TempDir(), "output")
-	command := exec.Command("python3", append([]string{"-B", filepath.Join(root(t), "scripts/release", name)}, args...)...)
-	command.Dir = directory
-	command.Env = append(os.Environ(), "GITHUB_OUTPUT="+output)
-	for key, value := range env {
-		command.Env = append(command.Env, key+"="+value)
-	}
-	var stderr bytes.Buffer
-	command.Stderr = &stderr
-	if err := command.Run(); err != nil {
-		lines := strings.Split(strings.TrimSpace(stderr.String()), "\n")
-		return nil, fmt.Errorf("%s: %s", name, lines[len(lines)-1])
-	}
-	data, err := os.ReadFile(output)
-	if err != nil {
-		t.Fatal(err)
-	}
-	result := map[string]string{}
-	for line := range strings.Lines(string(data)) {
-		key, value, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "=")
-		result[key] = value
-	}
-	return result, nil
-}
-
-func decode[T any](t *testing.T, value string) T {
-	t.Helper()
-	var result T
-	if err := json.Unmarshal([]byte(value), &result); err != nil {
-		t.Fatalf("%s: %v", value, err)
 	}
 	return result
 }

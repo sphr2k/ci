@@ -41,6 +41,7 @@ const usage = `usage: cictl COMMAND
   gitops     plan or apply the GitOps state of a deployment repository
   announce   start the update run of sphr2k/ci
   updates    run Renovate for every repository that Forge grants
+  runner     show or switch the runner provider of private repositories
   release    release one product of a plan as this job, or complete its earlier release, and print the result as JSON
 `
 
@@ -97,6 +98,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runReceipt(ctx, args, getenv, stderr)
 	case "provenance":
 		return runProvenance(ctx, args, getenv, stdout, stderr)
+	case "runner":
+		return runRunner(ctx, args, getenv, stdout, stderr)
 	case "release":
 		return runRelease(ctx, args, getenv, stdout, stderr)
 	default:
@@ -108,7 +111,7 @@ func githubClient(getenv func(string) string) (*github.Client, error) {
 	return github.NewClient(github.WithAuthToken(getenv("GH_TOKEN")))
 }
 
-// runForge takes the inputs of actions/forge from the environment.
+// runForge takes what to lease from the environment.
 func runForge(ctx context.Context, client *forge.Client, getenv func(string) string, stdout, stderr io.Writer) error {
 	selection := forge.Selection{Types: strings.Fields(getenv("FORGE_TYPES")), R2Prefix: getenv("FORGE_R2_PREFIX"),
 		Secrets: strings.Fields(getenv("FORGE_SECRETS"))}
@@ -121,7 +124,7 @@ func runForge(ctx context.Context, client *forge.Client, getenv func(string) str
 		return forge.Export(getenv("GITHUB_ENV"), values)
 	}
 	return client.With(ctx, selection, func(values map[string]string) error {
-		// The caller of the action writes a shell command, as in a `run` step.
+		// The command is a shell script, as in a `run` step.
 		command := exec.CommandContext(ctx, "bash", "-eo", "pipefail", "-c", script)
 		command.Stdout, command.Stderr, command.Env = stdout, stderr, os.Environ()
 		command.Cancel = func() error { return command.Process.Signal(os.Interrupt) }
@@ -166,19 +169,20 @@ func runPlan(args []string, getenv func(string) string, stdout, stderr io.Writer
 		return err
 	}
 	if *outputs {
-		if err := writeOutputs(getenv("GITHUB_OUTPUT"), result); err != nil {
+		if err := setOutputs(getenv, result.Outputs); err != nil {
 			return err
 		}
 	}
 	return result.Failed()
 }
 
-func writeOutputs(file string, result plan.Plan) error {
-	out, err := os.OpenFile(file, os.O_APPEND|os.O_WRONLY, 0)
+// setOutputs adds the outputs of the running step.
+func setOutputs(getenv func(string) string, add func(io.Writer) error) error {
+	out, err := os.OpenFile(getenv("GITHUB_OUTPUT"), os.O_APPEND|os.O_WRONLY, 0)
 	if err != nil {
 		return fmt.Errorf("GITHUB_OUTPUT: %w", err)
 	}
-	return errors.Join(result.Outputs(out), out.Close())
+	return errors.Join(add(out), out.Close())
 }
 
 // readPlan takes the plan of one product from the variable PLAN, because a job gets it as an input of its workflow.

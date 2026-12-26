@@ -146,6 +146,7 @@ func TestExpectedTests(t *testing.T) {
 		"package":                {record.Artifact{Digest: "i", Signer: record.Signer{Workflow: record.Packages}}, "index", "oci-package-build"},
 		"image with an index":    {record.Artifact{Digest: "i", Platforms: map[string]string{"linux/amd64": "a"}, Signer: record.Signer{Workflow: record.Docker}}, "index linux/amd64", ""},
 		"image without an index": {record.Artifact{Digest: "a", MediaType: ocispec.MediaTypeImageManifest, Platforms: map[string]string{"linux/amd64": "a"}, Signer: record.Signer{Workflow: record.Docker}}, "linux/amd64", ""},
+		"Bake without an index":  {record.Artifact{Digest: "a", MediaType: ocispec.MediaTypeImageManifest, Platforms: map[string]string{"linux/amd64": "a"}, Signer: record.Signer{Workflow: record.Images}}, "linux/amd64", ""},
 		"platform as an index":   {record.Artifact{Digest: "a", MediaType: ocispec.MediaTypeImageIndex, Platforms: map[string]string{"linux/amd64": "a"}, Signer: record.Signer{Workflow: record.Docker}}, "index linux/amd64", ""},
 	} {
 		c := check{artifact: test.artifact}
@@ -155,6 +156,9 @@ func TestExpectedTests(t *testing.T) {
 		if got := c.expected(whole); len(got) != len(strings.Fields(test.index)) {
 			t.Errorf("%s: got tests %q", name, got)
 		}
+	}
+	if got := (check{artifact: record.Artifact{Signer: record.Signer{Workflow: record.Images}}}).expected("linux/amd64"); got != nil {
+		t.Errorf("a Bake image has only a provenance, got %q", got)
 	}
 	c := check{artifact: record.Artifact{Signer: record.Signer{Workflow: record.GoCLI}}}
 	if mac, linux := c.expected("darwin/arm64")[0], c.expected("linux/arm64")[0]; mac != "archive-validation-darwin-arm64" || linux != "smoke-linux-arm64" {

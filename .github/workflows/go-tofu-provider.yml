@@ -2,34 +2,31 @@ name: Go OpenTofu provider
 on:
   workflow_call:
     inputs:
-      provider:
-        description: Provider type, such as quadlet
+      publish:
+        description: Publish and sign what an earlier call in this run attempt has built, instead of building it
+        type: boolean
+        default: false
+      product:
+        description: Keeps the files of several products in one run apart
         type: string
         required: true
       directory:
-        description: Module directory of the builder
+        description: Module directory
         type: string
-        default: .
+        required: true
+      name:
+        description: Name of the provider, such as quadlet
+        type: string
+        required: true
       version:
-        description: Planned version. Empty on pull requests, which build and start the provider without publishing it
+        description: Planned version. Empty on a pull request, which publishes nothing
         type: string
         default: ''
-    outputs:
-      images:
-        description: JSON object with the artifact name and digest for the finalizer. Empty without complete evidence
-        value: >-
-          ${{ jobs.platform-evidence.result == 'success' && jobs.index-evidence.result == 'success' &&
-          jobs.publish.outputs.images || '' }}
 permissions: {}
 jobs:
-  check:
-    permissions:
-      contents: read
-    uses: ./.github/workflows/go-check.yml
-    with:
-      directory: ${{ inputs.directory }}
   # A large provider fills the disk of a runner when one job compiles it for every platform.
   build:
+    if: "!inputs.publish"
     strategy:
       matrix:
         platform: [linux/amd64, linux/arm64, darwin/arm64]
@@ -49,21 +46,22 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - uses: ./.ci/actions/setup
         with:
           tools: go
       - env:
           DIRECTORY: ${{ inputs.directory }}
+          NAME: ${{ inputs.name }}
           PLATFORM: ${{ matrix.platform }}
-          PROVIDER: ${{ inputs.provider }}
           VERSION: ${{ inputs.version }}
           GOTOOLCHAIN: local
         run: >-
-          python3 -B .ci/scripts/release/tofu_provider.py build packages
-          --module "source/$DIRECTORY" --provider "$PROVIDER" --version "$VERSION" --platform "$PLATFORM"
+          cictl build provider --module "source/$DIRECTORY" --name "$NAME" --version "$VERSION" --platform "$PLATFORM"
+          --directory packages
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: tofu-provider-${{ inputs.provider }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+          name: provider-${{ github.run_attempt }}-${{ inputs.product }}.${{ strategy.job-index }}
           path: packages/*
           if-no-files-found: error
           compression-level: 0
@@ -85,34 +83,29 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - uses: ./.ci/actions/setup
         with:
           tools: opentofu
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: tofu-provider-${{ inputs.provider }}-${{ github.run_attempt }}-*
+          pattern: provider-${{ github.run_attempt }}-${{ inputs.product }}.*
           merge-multiple: true
           path: packages
       - env:
-          PROVIDER: ${{ inputs.provider }}
+          NAME: ${{ inputs.name }}
           VERSION: ${{ inputs.version }}
-        run: python3 -B .ci/scripts/release/tofu_provider.py smoke packages --provider "$PROVIDER" --version "$VERSION"
+        run: cictl smoke provider --name "$NAME" --version "$VERSION" --directory packages
+
   # Never runs the caller's code.
   publish:
-    needs: [check, build, smoke]
-    if: >-
-      inputs.version != '' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      !github.event.repository.private
+    if: inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
-    outputs:
-      image: ${{ steps.publish.outputs.image }}
-      digest: ${{ steps.publish.outputs.digest }}
-      images: ${{ steps.publish.outputs.images }}
-      matrix: ${{ steps.publish.outputs.matrix }}
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -120,76 +113,30 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
+      - uses: ./.ci/actions/setup
+        with:
+          tools: syft
+          registry: true
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          pattern: tofu-provider-${{ inputs.provider }}-${{ github.run_attempt }}-*
+          pattern: provider-${{ github.run_attempt }}-${{ inputs.product }}.*
           merge-multiple: true
           path: packages
-      - uses: ./.ci/actions/setup
-        with:
-          tools: oras
-          registry: true
-      - id: publish
-        env:
-          PROVIDER: ${{ inputs.provider }}
+      - env:
+          DIRECTORY: ${{ inputs.directory }}
+          GH_TOKEN: ${{ github.token }}
+        run: cictl receipt verify "$DIRECTORY"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ inputs.name }}
           VERSION: ${{ inputs.version }}
-        run: python3 -B .ci/scripts/release/tofu_provider.py publish packages --provider "$PROVIDER" --version "$VERSION"
-  platform-evidence:
-    needs: publish
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.publish.outputs.matrix) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        run: |
+          cictl publish provider --name "$NAME" --version "$VERSION" --directory packages > provider.json
+          cictl attest --artifacts provider.json --version "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: ./.ci/actions/setup
-        with:
-          tools: oras syft gh
-          registry: true
-      - uses: ./.ci/actions/oci-evidence
-        with:
-          revision: ${{ job.workflow_sha }}
-          kind: provider
-          image: ${{ needs.publish.outputs.image }}
-          root: ${{ needs.publish.outputs.digest }}
-          subject: ${{ matrix.digest }}
-          platform: ${{ matrix.platform }}
-          workflow: ${{ job.workflow_ref }}
-  index-evidence:
-    needs: publish
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: ./.ci/actions/setup
-        with:
-          tools: oras gh
-          registry: true
-      - uses: ./.ci/actions/oci-evidence
-        with:
-          revision: ${{ job.workflow_sha }}
-          kind: provider
-          image: ${{ needs.publish.outputs.image }}
-          root: ${{ needs.publish.outputs.digest }}
-          subject: ${{ needs.publish.outputs.digest }}
-          platform: index
-          workflow: ${{ job.workflow_ref }}
+          name: candidate-${{ github.run_attempt }}-${{ inputs.product }}.provider
+          path: provider.json
+          if-no-files-found: error
+          retention-days: 30

@@ -1,67 +1,22 @@
-name: Finalize verified SemVer release
+name: Release a version
+# Checks the evidence of every artifact, reserves the version, signs its record and publishes it. An interrupted release is
+# completed with its original artifacts.
 on:
   workflow_call:
     inputs:
-      version:
+      job:
+        description: JSON object with the plan of one product, see internal/plan/jobs.go
+        type: string
         required: true
-        type: string
-      binary:
-        required: true
-        type: string
-      artifacts:
-        description: "Artifact families this product must release: cli runtime, cli, runtime, or empty with only the images input"
-        type: string
-        default: cli runtime
-      product:
-        description: Name of one of several products in this repository. Its tags are PRODUCT/vX.Y.Z
-        type: string
-        default: ''
-      images:
-        description: JSON object of further images and OpenTofu providers this product must release. Name below the repository to digest
-        type: string
-        default: '{}'
-      release-id:
-        type: string
-        default: ''
-      previous-version:
-        type: string
-        default: ''
-      breaking:
-        type: string
-        default: 'false'
-      notes:
-        type: string
-        default: ''
-      cli-image:
-        type: string
-        default: ''
-      cli-digest:
-        type: string
-        default: ''
-      runtime-image:
-        type: string
-        default: ''
-      runtime-digest:
-        type: string
-        default: ''
-    outputs:
-      version:
-        value: ${{ jobs.publish.outputs.version }}
-      source-revision:
-        value: ${{ jobs.publish.outputs.source-revision }}
 permissions: {}
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: write
       packages: write
       id-token: write
-    outputs:
-      version: ${{ steps.finalize.outputs.version }}
-      source-revision: ${{ steps.finalize.outputs.source-revision }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -69,31 +24,19 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - uses: ./.ci/actions/setup
         with:
-          tools: oras gh
           registry: true
-          signing: true
-      - id: finalize
+      # Evidence belongs to one attempt. "Re-run failed jobs" finds no complete set here and fails, "Re-run all jobs" works.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: candidate-${{ github.run_attempt }}-${{ fromJSON(inputs.job).name }}.*
+          merge-multiple: true
+          path: candidates
+      - id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          SHARED_REVISION: ${{ job.workflow_sha }}
-          VERSION: ${{ inputs.version }}
-          BINARY: ${{ inputs.binary }}
-          ARTIFACTS: ${{ inputs.artifacts }}
-          PRODUCT: ${{ inputs.product }}
-          IMAGES: ${{ inputs.images }}
-          RELEASE_ID: ${{ inputs.release-id }}
-          PREVIOUS_VERSION: ${{ inputs.previous-version }}
-          BREAKING: ${{ inputs.breaking }}
-          NOTES: ${{ inputs.notes }}
-          CLI_IMAGE: ${{ inputs.cli-image }}
-          CLI_DIGEST: ${{ inputs.cli-digest }}
-          RUNTIME_IMAGE: ${{ inputs.runtime-image }}
-          RUNTIME_DIGEST: ${{ inputs.runtime-digest }}
-        run: >-
-          python3 -B .ci/scripts/release/finalize.py --shared-revision "$SHARED_REVISION" --version "$VERSION"
-          --binary "$BINARY" --artifacts "$ARTIFACTS" --product "$PRODUCT" --images "$IMAGES" --release-id "$RELEASE_ID"
-          --previous-version "$PREVIOUS_VERSION" --breaking "${BREAKING:-false}" --notes "$NOTES"
-          --cli-image "$CLI_IMAGE" --cli-digest "$CLI_DIGEST"
-          --runtime-image "$RUNTIME_IMAGE" --runtime-digest "$RUNTIME_DIGEST"
+          PLAN: ${{ toJSON(fromJSON(inputs.job).plan) }}
+          PRODUCT: ${{ fromJSON(inputs.job).plan.products[0].name }}
+        run: mkdir -p candidates && cictl release --product "$PRODUCT" --artifacts candidates

@@ -26,11 +26,7 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: '24'
-          package-manager-cache: false
-      - run: npm ci --prefix .ci/scripts/release --ignore-scripts --no-audit --no-fund
+      - uses: ./.ci/actions/cictl
       - env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: node .ci/scripts/release/plan.mjs title
+        run: cictl title

@@ -2,56 +2,39 @@ name: Go container image
 on:
   workflow_call:
     inputs:
-      target:
-        type: string
-        default: ./cmd/app
-      directory:
-        type: string
-        default: .
-      image-name:
-        description: Optional single package name below the caller repository
-        type: string
-        default: ''
-      product:
-        description: Product of go.yml that releases this image. Separates the digests of several products in one run
-        type: string
-        default: ''
-      version:
-        type: string
-        default: ''
-      source-check-proof:
-        type: string
-        default: ''
-      require-source-check-proof:
+      publish:
+        description: Publish and sign what an earlier call in this run attempt has built, instead of building it
         type: boolean
         default: false
+      product:
+        description: Keeps the files of several products in one run apart
+        type: string
+        required: true
+      directory:
+        description: Module directory
+        type: string
+        required: true
+      name:
+        description: Name of the image below the repository. The only image of a repository is called runtime
+        type: string
+        required: true
+      target:
+        description: Go package, such as ./cmd/app
+        type: string
+        required: true
+      version:
+        description: Planned version. Empty on a pull request, which publishes nothing
+        type: string
+        default: ''
 permissions: {}
 jobs:
-  check:
-    permissions:
-      contents: read
-      packages: read
-    uses: ./.github/workflows/go-artifact-check.yml
-    with:
-      directory: ${{ inputs.directory }}
-      proof: ${{ inputs.source-check-proof }}
-      require-proof: ${{ inputs.require-source-check-proof }}
-  # Pull requests have no version. They only check the module.
   build:
-    if: >-
-      !cancelled() && needs.check.result == 'success' &&
-      inputs.version != '' && github.ref == 'refs/heads/main' && github.ref_protected &&
-      !github.event.repository.private
-    needs: check
+    if: "!inputs.publish"
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
-    outputs:
-      image: ${{ steps.publish.outputs.image }}
-      digest: ${{ steps.publish.outputs.digest }}
-      matrix: ${{ steps.publish.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -63,40 +46,38 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - uses: ./.ci/actions/setup
         with:
-          tools: go ko oras
+          tools: go ko
           registry: true
       - uses: ./.ci/actions/go-cache
         with:
           directory: ${{ inputs.directory }}
           scope: oci
-          writer: ${{ inputs.image-name }}
-      - id: publish
-        env:
+          writer: ${{ inputs.name }}
+      - env:
           DIRECTORY: ${{ inputs.directory }}
-          NAME: ${{ inputs.image-name }}
+          NAME: ${{ inputs.name }}
           TARGET: ${{ inputs.target }}
           VERSION: ${{ inputs.version }}
           GOTOOLCHAIN: local
         run: >-
-          python3 -B .ci/scripts/release/go_image.py build --name "$NAME" --version "$VERSION" --target "$TARGET"
-          --module "source/$DIRECTORY"
-      # go.yml calls this workflow in a matrix, whose outputs would overwrite each other. All products and attempts of
-      # a run share its artifacts. A product name has no dot, so its prefix matches no other product.
+          cictl build image --module "source/$DIRECTORY" --name "$NAME" --target "$TARGET" --version "$VERSION"
+          > "$NAME.json"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: go-oci-candidate-${{ github.run_attempt }}-${{ inputs.product }}.${{ inputs.image-name || 'root' }}
-          path: ${{ runner.temp }}/go-oci-candidate-${{ inputs.image-name || 'root' }}.json
+          name: image-${{ github.run_attempt }}-${{ inputs.product }}.${{ inputs.name }}
+          path: ${{ inputs.name }}.json
           if-no-files-found: error
           retention-days: 30
   smoke:
     needs: build
-    if: "!cancelled() && needs.build.result == 'success'"
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
-    runs-on: ${{ matrix.platform == 'linux/arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     permissions:
       contents: read
@@ -108,23 +89,22 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - uses: ./.ci/actions/setup
         with:
           registry: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: image-${{ github.run_attempt }}-${{ inputs.product }}.${{ inputs.name }}
       - env:
-          DIGEST: ${{ matrix.digest }}
-          NAME: ${{ inputs.image-name }}
+          NAME: ${{ inputs.name }}
           TARGET: ${{ inputs.target }}
           VERSION: ${{ inputs.version }}
-        run: >-
-          python3 -B .ci/scripts/release/go_image.py smoke --name "$NAME" --version "$VERSION" --target "$TARGET"
-          --digest "$DIGEST"
-  platform-evidence:
-    needs: [build, smoke]
-    if: "!cancelled() && needs.build.result == 'success' && needs.smoke.result == 'success'"
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
+        run: cictl smoke image --name "$NAME" --target "$TARGET" --version "$VERSION" --artifacts "$NAME.json"
+
+  # Never runs the caller's code.
+  publish:
+    if: inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -138,45 +118,26 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - uses: ./.ci/actions/setup
         with:
-          tools: oras syft gh
+          tools: syft
           registry: true
-      - uses: ./.ci/actions/oci-evidence
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
-          revision: ${{ job.workflow_sha }}
-          kind: image
-          image: ${{ needs.build.outputs.image }}
-          root: ${{ needs.build.outputs.digest }}
-          subject: ${{ matrix.digest }}
-          platform: ${{ matrix.platform }}
-          workflow: ${{ job.workflow_ref }}
-  index-evidence:
-    needs: [build, smoke]
-    if: "!cancelled() && needs.build.result == 'success' && needs.smoke.result == 'success'"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+          name: image-${{ github.run_attempt }}-${{ inputs.product }}.${{ inputs.name }}
+      - env:
+          DIRECTORY: ${{ inputs.directory }}
+          GH_TOKEN: ${{ github.token }}
+        run: cictl receipt verify "$DIRECTORY"
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ inputs.name }}
+          VERSION: ${{ inputs.version }}
+        run: cictl attest --artifacts "$NAME.json" --version "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: ./.ci/actions/setup
-        with:
-          tools: oras gh
-          registry: true
-      - uses: ./.ci/actions/oci-evidence
-        with:
-          revision: ${{ job.workflow_sha }}
-          kind: image
-          image: ${{ needs.build.outputs.image }}
-          root: ${{ needs.build.outputs.digest }}
-          subject: ${{ needs.build.outputs.digest }}
-          platform: index
-          workflow: ${{ job.workflow_ref }}
+          name: candidate-${{ github.run_attempt }}-${{ inputs.product }}.${{ inputs.name }}
+          path: ${{ inputs.name }}.json
+          if-no-files-found: error
+          retention-days: 30

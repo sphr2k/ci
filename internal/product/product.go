@@ -146,8 +146,10 @@ var (
 const (
 	workerConfig = "cloudflare.config.ts"
 	bakeFile     = "docker-bake.hcl"
-	provider     = "terraform-provider-"
 )
+
+// Provider is what the names of OpenTofu providers start with.
+const Provider = "terraform-provider-"
 
 func validPath(value string) bool {
 	return filePath.MatchString(value) && path.Clean(value) == value && !strings.HasPrefix(value, "..")
@@ -284,7 +286,7 @@ func (s goSettings) product(repositoryName string) (Product, error) {
 	case s.Provider != "" && (len(packages) > 0 || !name.MatchString(s.Provider)):
 		return result, errors.New("name a provider alone, such as quadlet")
 	case s.Provider != "":
-		result.Targets = []Target{{Name: provider + s.Provider, Kind: "provider", Path: result.Directory}}
+		result.Targets = []Target{{Name: Provider + s.Provider, Kind: "provider", Path: result.Directory}}
 	case len(packages) == 0:
 		return result, errors.New("name a provider, a cli package, or image packages, such as ./cmd/app")
 	case s.Product == "" && len(s.Images) > 1:

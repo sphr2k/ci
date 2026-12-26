@@ -31,7 +31,7 @@ func runArtifact(ctx context.Context, command string, args []string, getenv func
 	target := flags.String("target", "", "Go package of a CLI or an image")
 	platform := flags.String("platform", "", "platform of a provider")
 	directory := flags.String("directory", "", "where the files are")
-	image := flags.String("image", "", "image to start, REPOSITORY@DIGEST")
+	artifacts := flags.String("artifacts", "", "what build image has printed, to start that image")
 	if err := flags.Parse(args[1:]); err != nil {
 		return err
 	}
@@ -60,7 +60,11 @@ func runArtifact(ctx context.Context, command string, args []string, getenv func
 		case "publish provider":
 			published, err = p.PublishProvider(ctx, store, *directory, *name)
 		default:
-			repository, digest, _ := strings.Cut(*image, "@")
+			var built map[string]string
+			if err := read(*artifacts, &built); err != nil {
+				return err
+			}
+			repository, digest, _ := strings.Cut(built[*name], "@")
 			_, platforms, err := store.Describe(ctx, repository, digest)
 			if err != nil {
 				return err

@@ -77,7 +77,7 @@ func TestPushBuildsOnceAndLoadsWhatItHasPushed(t *testing.T) {
 		t.Errorf("got %+v", images)
 	}
 	build := m.commands[0]
-	for _, part := range []string{"push-by-digest=true", "push=true", "--set one.tags=ghcr.io/sphr2k/app/one ", "--set two.tags=ghcr.io/sphr2k/app/two", "--provenance=false", "image.revision=c"} {
+	for _, part := range []string{"oci-mediatypes=true", "push-by-digest=true", "push=true", "--set one.tags=ghcr.io/sphr2k/app/one ", "--set two.tags=ghcr.io/sphr2k/app/two", "--provenance=false", "image.revision=c"} {
 		if !strings.Contains(build+" ", part) {
 			t.Errorf("%q is missing in %s", part, build)
 		}

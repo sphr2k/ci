@@ -1,0 +1,43 @@
+name: Publish cictl
+# Every commit on main gets a binary, because a job uses the cictl of exactly the commit that its workflow runs from.
+on:
+  push:
+    branches: [main]
+# A newer commit does not replace an older one: jobs may still run from it.
+concurrency:
+  group: cictl-${{ github.sha }}
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  publish:
+    if: github.ref_protected
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./actions/setup
+        with:
+          tools: go oras
+          registry: 'true'
+      - name: Build
+        env:
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: |
+          for arch in amd64 arm64; do
+            GOARCH=$arch go build -trimpath -o "$RUNNER_TEMP/out/cictl-linux-$arch" ./cmd/cictl
+          done
+      - name: Sign and publish
+        run: |
+          cd "$RUNNER_TEMP/out"
+          for platform in linux-amd64 linux-arm64; do
+            ./cictl-linux-amd64 provenance "cictl-$platform" > "cictl-$platform.json"
+            oras push --artifact-type application/vnd.sphr2k.cictl.v1 "ghcr.io/sphr2k/ci/cictl:$GITHUB_SHA-$platform" \
+              "cictl-$platform:application/octet-stream" "cictl-$platform.json:application/json"
+          done

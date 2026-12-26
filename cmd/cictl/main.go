@@ -9,10 +9,14 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"os/signal"
+	"strings"
+	"time"
 
 	"github.com/google/go-github/v94/github"
 
+	"github.com/sphr2k/ci/internal/forge"
 	"github.com/sphr2k/ci/internal/inventory"
 	"github.com/sphr2k/ci/internal/plan"
 	"github.com/sphr2k/ci/internal/source"
@@ -23,6 +27,7 @@ const usage = `usage: cictl COMMAND
 
   title      check the pull request title in PR_TITLE
   inventory  print main and the releases of GITHUB_REPOSITORY as JSON, read with GH_TOKEN
+  forge      lease the credentials of this job, for the command in FORGE_RUN or for its later steps
   plan       print what a run checks, builds and releases as JSON, and explain it on stderr
 `
 
@@ -30,6 +35,9 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	if err := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr); err != nil {
+		if exit, ok := errors.AsType[*exec.ExitError](err); ok {
+			os.Exit(max(exit.ExitCode(), 1)) // The command has said what is wrong.
+		}
 		fmt.Fprintln(os.Stderr, "cictl:", err)
 		os.Exit(1)
 	}
@@ -52,11 +60,38 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			return err
 		}
 		return write(stdout, result)
+	case "forge":
+		return runForge(ctx, forge.FromActions(getenv, stdout), getenv, stdout, stderr)
 	case "plan":
 		return runPlan(args, getenv, stdout, stderr)
 	default:
 		return errors.New(usage)
 	}
+}
+
+// runForge takes the inputs of actions/forge from the environment.
+func runForge(ctx context.Context, client *forge.Client, getenv func(string) string, stdout, stderr io.Writer) error {
+	selection := forge.Selection{Types: strings.Fields(getenv("FORGE_TYPES")), R2Prefix: getenv("FORGE_R2_PREFIX"),
+		Secrets: strings.Fields(getenv("FORGE_SECRETS"))}
+	script := getenv("FORGE_RUN")
+	if script == "" {
+		values, err := client.Lease(ctx, selection)
+		if err != nil {
+			return err
+		}
+		return forge.Export(getenv("GITHUB_ENV"), values)
+	}
+	return client.With(ctx, selection, func(values map[string]string) error {
+		// The caller of the action writes a shell command, as in a `run` step.
+		command := exec.CommandContext(ctx, "bash", "-eo", "pipefail", "-c", script)
+		command.Stdout, command.Stderr, command.Env = stdout, stderr, os.Environ()
+		command.Cancel = func() error { return command.Process.Signal(os.Interrupt) }
+		command.WaitDelay = 5 * time.Second
+		for name, value := range values {
+			command.Env = append(command.Env, name+"="+value)
+		}
+		return command.Run()
+	})
 }
 
 func runPlan(args []string, getenv func(string) string, stdout, stderr io.Writer) error {

@@ -39,7 +39,7 @@ jobs:
       inputs.version != '' && github.ref == 'refs/heads/main' && github.ref_protected &&
       !github.event.repository.private
     needs: check
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -121,7 +121,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.build.outputs.matrix) }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -150,7 +150,7 @@ jobs:
   index-evidence:
     needs: [build, smoke]
     if: "!cancelled() && needs.build.result == 'success' && needs.smoke.result == 'success'"
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read

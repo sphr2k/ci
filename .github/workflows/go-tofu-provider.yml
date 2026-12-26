@@ -103,7 +103,7 @@ jobs:
     if: >-
       inputs.version != '' && github.ref == 'refs/heads/main' && github.ref_protected &&
       !github.event.repository.private
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -139,7 +139,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.publish.outputs.matrix) }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -167,7 +167,7 @@ jobs:
           workflow: ${{ job.workflow_ref }}
   index-evidence:
     needs: publish
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read

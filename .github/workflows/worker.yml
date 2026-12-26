@@ -42,7 +42,7 @@ jobs:
       shipped-paths: ${{ inputs.shipped-paths }}
 
   check:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     permissions:
       contents: read
@@ -75,7 +75,7 @@ jobs:
       !cancelled() && needs.check.result == 'success' && needs.plan.result == 'success' &&
       (github.event_name == 'pull_request' && inputs.image != '' ||
        needs.plan.outputs.mode == 'build' || needs.plan.outputs.mode == 'recover')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     permissions:
       contents: read
@@ -169,7 +169,7 @@ jobs:
     if: >-
       !cancelled() && needs.policy.result == 'success' &&
       (needs.promote.result == 'success' || needs.plan.outputs.mode == 'recover')
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
       contents: write

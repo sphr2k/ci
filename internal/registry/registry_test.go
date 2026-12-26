@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"io"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,8 @@ import (
 	"time"
 
 	server "github.com/google/go-containerregistry/pkg/registry"
+	godigest "github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/registry/remote/auth"
 
 	"github.com/sphr2k/ci/evidence"
@@ -188,5 +191,39 @@ func TestAttach(t *testing.T) {
 	}
 	if got, err := client.Resolve(t.Context(), repository, "record-1"); err != nil || got != digest {
 		t.Errorf("the artifact has changed: %q, %v", got, err)
+	}
+}
+
+func TestDescribe(t *testing.T) {
+	f, client := start(t)
+	put := func(kind, body string) string {
+		digest := godigest.FromString(body).String()
+		request := httptest.NewRequest(http.MethodPut, "https://ghcr.io/v2/sphr2k/app/manifests/"+digest, strings.NewReader(body))
+		request.Header.Set("Content-Type", kind)
+		if answer, _ := f.RoundTrip(request); answer.StatusCode != http.StatusCreated {
+			t.Fatal(answer.Status)
+		}
+		return digest
+	}
+	child := put(ocispec.MediaTypeImageManifest, `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json"}`)
+	index := func(platforms ...string) string {
+		var entries []string
+		for _, platform := range platforms {
+			entries = append(entries, `{"digest":"`+child+`"`+platform+`}`)
+		}
+		return put(ocispec.MediaTypeImageIndex, `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[`+strings.Join(entries, ",")+`]}`)
+	}
+	const amd64, arm64 = `,"platform":{"os":"linux","architecture":"amd64"}`, `,"platform":{"os":"linux","architecture":"arm64"}`
+	kind, platforms, err := client.Describe(t.Context(), "ghcr.io/sphr2k/app", index(amd64, arm64))
+	if err != nil || kind != ocispec.MediaTypeImageIndex || !maps.Equal(platforms, map[string]string{"linux/amd64": child, "linux/arm64": child}) {
+		t.Errorf("index: got %q, %v, %v", kind, platforms, err)
+	}
+	if kind, platforms, err = client.Describe(t.Context(), "ghcr.io/sphr2k/app", child); err != nil || kind != ocispec.MediaTypeImageManifest || platforms != nil {
+		t.Errorf("manifest: got %q, %v, %v", kind, platforms, err)
+	}
+	for name, digest := range map[string]string{"platform twice": index(amd64, amd64), "no platform": index(amd64, ""), "missing": godigest.FromString("other").String()} {
+		if _, _, err := client.Describe(t.Context(), "ghcr.io/sphr2k/app", digest); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }

@@ -88,73 +88,74 @@ func (p Publisher) verified(ctx context.Context, digest string) (record.Release,
 	return release, nil
 }
 
-// Name gives the promoted release of a commit its version and returns the digest of its record. No second record is
-// written. A reservation keeps its own commit, so a later run completes the version of the earlier one.
-func (p Publisher) Name(ctx context.Context, commit, version, notes string) (string, error) {
+// Name gives the promoted release of a commit its version. No second record is
+// written. A reservation keeps its own commit, so a later run completes the version of the earlier one. The result is the
+// released commit and the digest.
+func (p Publisher) Name(ctx context.Context, commit, version, notes string) (source, digest string, err error) {
 	if err := validVersion(version); err != nil {
-		return "", err
+		return "", "", err
 	}
 	location := record.Location(p.Repository)
 	reserved, err := p.GitHub.Find(ctx, version)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if reserved != nil {
 		commit = reserved.Commit
 	}
-	digest, err := p.Registry.Resolve(ctx, location, commitTag(commit))
+	digest, err = p.Registry.Resolve(ctx, location, commitTag(commit))
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if digest == "" {
-		return "", fmt.Errorf("no release was promoted for %.12s", commit)
+		return "", "", fmt.Errorf("no release was promoted for %.12s", commit)
 	}
 	release, err := p.verified(ctx, digest)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if release.Source != commit {
-		return "", errors.New("the tag of the commit names the release of another one")
+		return "", "", errors.New("the tag of the commit names the release of another one")
 	}
 	if err := p.requireAncestor(ctx, commit); err != nil {
-		return "", err
+		return "", "", err
 	}
 	// These fail on a conflict before anything is reserved.
 	if _, err := p.tagged(ctx, location, digest, version); err != nil {
-		return "", err
+		return "", "", err
 	}
 	if found, err := p.GitHub.TagCommit(ctx, version); err != nil || found != "" && found != commit {
-		return "", errors.Join(err, fmt.Errorf("the Git tag %s belongs to another commit", version))
+		return "", "", errors.Join(err, fmt.Errorf("the Git tag %s belongs to another commit", version))
 	}
 	if reserved == nil {
 		body := fmt.Sprintf("%s\n\nQualified release record: `%s:%s@%s`", notes, location, version, digest)
 		created, err := p.GitHub.CreateDraft(ctx, Reservation{Tag: version, Commit: commit, Body: body, Draft: true})
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		reserved = &created
 	}
 	if reserved.Draft {
 		if err := p.gitTag(ctx, version, commit); err != nil {
-			return "", err
+			return "", "", err
 		}
 		if err := p.alias(ctx, location, digest, version); err != nil {
-			return "", err
+			return "", "", err
 		}
 		if err := p.GitHub.Publish(ctx, reserved.ID, reserved.Body, true); err != nil {
-			return "", err
+			return "", "", err
 		}
 	}
 	published, err := p.GitHub.Release(ctx, reserved.ID)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	if published.Draft || published.Prerelease || !published.Immutable || published.Tag != version || published.Commit != commit {
-		return "", errors.New("GitHub does not show the expected immutable release")
+		return "", "", errors.New("GitHub does not show the expected immutable release")
 	}
 	// A missing tag is an error here: a published release has to have one already.
 	if found, err := p.GitHub.TagCommit(ctx, version); err != nil || found != commit {
-		return "", errors.Join(err, fmt.Errorf("the Git tag %s does not name the released commit", version))
+		return "", "", errors.Join(err, fmt.Errorf("the Git tag %s does not name the released commit", version))
 	}
-	return digest, p.requireTag(ctx, location, digest, version)
+	return commit, digest, p.requireTag(ctx, location, digest, version)
 }

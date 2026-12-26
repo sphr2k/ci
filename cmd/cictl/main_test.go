@@ -122,3 +122,16 @@ func TestTitle(t *testing.T) {
 		t.Error("accepted a title without a type")
 	}
 }
+
+func TestReleaseNeedsAJob(t *testing.T) {
+	file := save(t, plan.Plan{Repository: "sphr2k/app"})
+	for name, args := range map[string][]string{"no plan": {"release"}, "no such artifacts": {"release", "--plan", file, "--artifacts", "missing.json"}, "outside of a job": {"release", "--plan", file}} {
+		out, _, err := cictl(nil, args...)
+		if err == nil || out != "" {
+			t.Errorf("%s: %v, printed %q", name, err, out)
+		}
+		if name == "outside of a job" && !strings.Contains(err.Error(), "id-token: write") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}

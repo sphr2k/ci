@@ -92,6 +92,36 @@ func (c *Client) Tag(ctx context.Context, repository, digest, tag string) error 
 	return remote.PushReference(ctx, found, bytes.NewReader(raw), tag)
 }
 
+// Describe returns the media type of an artifact, and its platforms if it is an index.
+func (c *Client) Describe(ctx context.Context, repository, digest string) (string, map[string]string, error) {
+	remote, err := c.repository(repository)
+	if err != nil {
+		return "", nil, err
+	}
+	raw, _, err := manifest(ctx, remote, digest)
+	if err != nil {
+		return "", nil, err
+	}
+	var index ocispec.Index
+	if err := json.Unmarshal(raw, &index); err != nil {
+		return "", nil, err
+	}
+	if index.MediaType != ocispec.MediaTypeImageIndex {
+		return index.MediaType, nil, nil
+	}
+	platforms := map[string]string{}
+	for _, entry := range index.Manifests {
+		if entry.Platform == nil {
+			return "", nil, fmt.Errorf("%s has an entry without a platform", digest)
+		}
+		platforms[entry.Platform.OS+"/"+entry.Platform.Architecture] = entry.Digest.String()
+	}
+	if len(platforms) != len(index.Manifests) {
+		return "", nil, fmt.Errorf("%s has several entries for a platform", digest)
+	}
+	return index.MediaType, platforms, nil
+}
+
 func manifest(ctx context.Context, remote *remote.Repository, digest string) ([]byte, ocispec.Descriptor, error) {
 	if err := godigest.Digest(digest).Validate(); err != nil {
 		return nil, ocispec.Descriptor{}, fmt.Errorf("%q: %w", digest, err)

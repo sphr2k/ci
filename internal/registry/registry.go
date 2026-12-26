@@ -8,8 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
+	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	godigest "github.com/opencontainers/go-digest"
@@ -24,6 +28,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/retry"
 
 	"github.com/sphr2k/ci/evidence"
+	"github.com/sphr2k/ci/internal/build"
 	"github.com/sphr2k/ci/internal/record"
 )
 
@@ -173,7 +178,7 @@ func (c *Client) PushRecord(ctx context.Context, repository, tag string, data []
 	if err != nil {
 		return err
 	}
-	return c.store(ctx, remote, map[*ocispec.Descriptor][]byte{&layer: data}, func() error {
+	return c.store(ctx, remote, map[*ocispec.Descriptor][]byte{&ocispec.DescriptorEmptyJSON: ocispec.DescriptorEmptyJSON.Data, &layer: data}, func() error {
 		return remote.PushReference(ctx, content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, raw), bytes.NewReader(raw), tag)
 	})
 }
@@ -233,7 +238,7 @@ func (c *Client) Attach(ctx context.Context, repository, digest, predicateType s
 	if err != nil {
 		return err
 	}
-	return c.store(ctx, remote, map[*ocispec.Descriptor][]byte{&layer: bundle}, func() error {
+	return c.store(ctx, remote, map[*ocispec.Descriptor][]byte{&ocispec.DescriptorEmptyJSON: ocispec.DescriptorEmptyJSON.Data, &layer: bundle}, func() error {
 		return remote.Push(ctx, content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, raw), bytes.NewReader(raw))
 	})
 }
@@ -241,7 +246,6 @@ func (c *Client) Attach(ctx context.Context, repository, digest, predicateType s
 // store uploads the parts of a manifest and then the manifest. What was stored stays, so another attempt completes the same
 // digest.
 func (c *Client) store(ctx context.Context, remote *remote.Repository, parts map[*ocispec.Descriptor][]byte, finish func() error) error {
-	parts[&ocispec.DescriptorEmptyJSON] = ocispec.DescriptorEmptyJSON.Data
 	return c.patiently(ctx, func() error {
 		for descriptor, data := range parts {
 			stored, err := remote.Blobs().Exists(ctx, *descriptor)
@@ -282,7 +286,7 @@ func (c *Client) PushFile(ctx context.Context, repository, path string) (string,
 	if found != "" {
 		return "", fmt.Errorf("%s:%s belongs to another manifest", repository, tag)
 	}
-	return want.Digest.String(), c.store(ctx, remote, map[*ocispec.Descriptor][]byte{&layer: data}, func() error {
+	return want.Digest.String(), c.store(ctx, remote, map[*ocispec.Descriptor][]byte{&ocispec.DescriptorEmptyJSON: ocispec.DescriptorEmptyJSON.Data, &layer: data}, func() error {
 		return remote.PushReference(ctx, want, bytes.NewReader(raw), tag)
 	})
 }
@@ -310,4 +314,56 @@ func (c *Client) Download(ctx context.Context, repository string, blob ocispec.D
 		return err
 	}
 	return os.WriteFile(path, data, 0o600)
+}
+
+// PushFiles stores an index with one file for each platform, without a tag. The same files always give the same digest.
+func (c *Client) PushFiles(ctx context.Context, repository string, index build.Index) (string, error) {
+	remote, err := c.repository(repository)
+	if err != nil {
+		return "", err
+	}
+	document := ocispec.Index{Versioned: specs.Versioned{SchemaVersion: 2}, MediaType: ocispec.MediaTypeImageIndex, ArtifactType: index.Type,
+		Annotations: map[string]string{ocispec.AnnotationVersion: index.Version, ocispec.AnnotationRevision: index.Commit}}
+	for _, platform := range slices.Sorted(maps.Keys(index.Files)) {
+		child, err := c.pushPlatform(ctx, remote, platform, index)
+		if err != nil {
+			return "", fmt.Errorf("%s: %w", platform, err)
+		}
+		document.Manifests = append(document.Manifests, child)
+	}
+	raw, err := json.Marshal(document)
+	if err != nil {
+		return "", err
+	}
+	root := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, raw)
+	return root.Digest.String(), c.patiently(ctx, func() error { return remote.Push(ctx, root, bytes.NewReader(raw)) })
+}
+
+func (c *Client) pushPlatform(ctx context.Context, remote *remote.Repository, platform string, index build.Index) (ocispec.Descriptor, error) {
+	goos, goarch, _ := strings.Cut(platform, "/")
+	described := &ocispec.Platform{Architecture: goarch, OS: goos}
+	setting, err := json.Marshal(described)
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	data, err := os.ReadFile(index.Files[platform])
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	config, layer := content.NewDescriptorFromBytes(ocispec.MediaTypeImageConfig, setting), content.NewDescriptorFromBytes(index.MediaType, data)
+	layer.Annotations = map[string]string{ocispec.AnnotationTitle: filepath.Base(index.Files[platform])}
+	raw, err := json.Marshal(ocispec.Manifest{Versioned: specs.Versioned{SchemaVersion: 2}, MediaType: ocispec.MediaTypeImageManifest,
+		ArtifactType: index.FileType, Config: config, Layers: []ocispec.Descriptor{layer},
+		Annotations: map[string]string{ocispec.AnnotationCreated: "1970-01-01T00:00:00Z"}})
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	manifest := content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, raw)
+	if err := c.store(ctx, remote, map[*ocispec.Descriptor][]byte{&config: setting, &layer: data}, func() error {
+		return remote.Push(ctx, manifest, bytes.NewReader(raw))
+	}); err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	manifest.Platform, manifest.ArtifactType = described, index.FileType
+	return manifest, nil
 }

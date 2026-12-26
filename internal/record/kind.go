@@ -71,3 +71,19 @@ func Claim(repository, source, version string, builder Signer) (Release, error) 
 	}
 	return result, nil
 }
+
+// Place is the registry repository of an artifact. It is empty if the builder does not fix it.
+func Place(builder, source, name string) string {
+	if known, found := kinds[builder]; found {
+		return known.repository(source, name)
+	}
+	return ""
+}
+
+// Platforms are the platforms that a builder always publishes. They are empty if it does not fix them.
+func Platforms(builder string) []string {
+	if known, found := kinds[builder]; found && known.platforms != nil {
+		return known.platforms("")
+	}
+	return nil
+}

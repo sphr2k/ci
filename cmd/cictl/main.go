@@ -29,6 +29,9 @@ const usage = `usage: cictl COMMAND
   inventory  print main and the releases of GITHUB_REPOSITORY as JSON, read with GH_TOKEN
   forge      lease the credentials of this job, for the command in FORGE_RUN or for its later steps
   plan       print what a run checks, builds and releases as JSON, and explain it on stderr
+  build      build a CLI or an OpenTofu provider into a directory, or a Go image into the registry
+  smoke      start what was built, on this machine
+  publish    store a built CLI or provider in the registry, without a tag
   images     build the images of a Bake file: load them for the tests, check all platforms, or push them for a release
   attest     sign the evidence of an artifact that the workflow of this job has built
   provenance print the signed provenance of a file that this job has built, for gh attestation verify --bundle
@@ -68,6 +71,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runForge(ctx, forge.FromActions(getenv, stdout), getenv, stdout, stderr)
 	case "plan":
 		return runPlan(args, getenv, stdout, stderr)
+	case "build", "smoke", "publish":
+		return runArtifact(ctx, command, args, getenv, stdout, stderr)
 	case "images":
 		return runImages(ctx, args, getenv, stdout, stderr)
 	case "attest":

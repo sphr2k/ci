@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"io"
 	"os"
+	"os/exec"
 
 	"github.com/google/go-github/v94/github"
 	"oras.land/oras-go/v2/registry/remote/credentials"
@@ -40,46 +42,89 @@ func runRelease(ctx context.Context, args []string, getenv func(string) string, 
 			return err
 		}
 	}
-	signer := attest.Signer{Token: forge.FromActions(getenv, stderr).Identity}
-	job, err := signer.Job(ctx)
+	job, err := connect(ctx, getenv, stderr)
 	if err != nil {
 		return err
 	}
-	api, err := github.NewClient(github.WithAuthToken(getenv("GH_TOKEN")))
+	defer job.close()
+	source, err := hub.New(job.github, job.Repository)
 	if err != nil {
 		return err
 	}
-	source, err := hub.New(api, job.Repository)
-	if err != nil {
-		return err
-	}
-	shared, err := hub.New(api, "sphr2k/ci")
-	if err != nil {
-		return err
-	}
-	store, err := registry.New()
-	if err != nil {
-		return err
-	}
-	login, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
-	if err != nil {
-		return err
-	}
-	cache, err := os.MkdirTemp("", "cictl-")
-	if err != nil {
-		return err
-	}
-	defer os.RemoveAll(cache)
-	client := evidence.Client{Cache: cache, Credentials: credentials.Credential(login)}
-	trust, err := client.Trust(ctx, evidence.GitHub)
-	if err != nil {
-		return err
-	}
-	publisher := release.Publisher{Repository: job.Repository, Registry: store, GitHub: source,
-		Evidence: proof.NewIssuer(proof.Checker{Client: client, Trust: trust, Approved: proof.Approve(shared)}, signer, store)}
-	result, err := deliver.Release(ctx, publisher, store, job, planned, *name, artifacts)
+	publisher := release.Publisher{Repository: job.Repository, Registry: job.registry, GitHub: source, Evidence: job.issuer}
+	result, err := deliver.Release(ctx, publisher, job.registry, job.Job, planned, *name, artifacts)
 	if err != nil {
 		return err
 	}
 	return write(stdout, result)
+}
+
+// runAttest needs a docker login that may write packages, id-token: write, GH_TOKEN to read sphr2k/ci, and syft.
+func runAttest(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
+	flags := flag.NewFlagSet("attest", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	name := flags.String("name", "", "name of the artifact in the release")
+	image := flags.String("image", "", "the artifact as REPOSITORY@DIGEST")
+	version := flags.String("version", "", "version it was built as. An artifact of a channel has none")
+	document := flags.String("sbom", "", "SPDX 2.3 document of the artifact. Default is a scan with syft")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	job, err := connect(ctx, getenv, stderr)
+	if err != nil {
+		return err
+	}
+	defer job.close()
+	scan := func(ctx context.Context, source string) (json.RawMessage, error) {
+		if *document != "" {
+			return os.ReadFile(*document)
+		}
+		command := exec.CommandContext(ctx, "syft", "scan", source, "--output", "spdx-json")
+		command.Stderr = stderr
+		return command.Output()
+	}
+	return deliver.Attest(ctx, job.issuer, job.registry, job.Job, *name, *image, *version, scan)
+}
+
+// session is the running job with its access to the registry and to GitHub.
+type session struct {
+	attest.Job
+	github   *github.Client
+	registry *registry.Client
+	issuer   proof.Issuer
+	cache    string
+}
+
+func (s session) close() { os.RemoveAll(s.cache) }
+
+func connect(ctx context.Context, getenv func(string) string, stderr io.Writer) (s session, err error) {
+	signer := attest.Signer{Token: forge.FromActions(getenv, stderr).Identity}
+	if s.Job, err = signer.Job(ctx); err != nil {
+		return s, err
+	}
+	if s.github, err = github.NewClient(github.WithAuthToken(getenv("GH_TOKEN"))); err != nil {
+		return s, err
+	}
+	shared, err := hub.New(s.github, "sphr2k/ci")
+	if err != nil {
+		return s, err
+	}
+	if s.registry, err = registry.New(); err != nil {
+		return s, err
+	}
+	login, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
+	if err != nil {
+		return s, err
+	}
+	if s.cache, err = os.MkdirTemp("", "cictl-"); err != nil {
+		return s, err
+	}
+	client := evidence.Client{Cache: s.cache, Credentials: credentials.Credential(login)}
+	trust, err := client.Trust(ctx, evidence.GitHub)
+	if err != nil {
+		s.close()
+		return s, err
+	}
+	s.issuer = proof.NewIssuer(proof.Checker{Client: client, Trust: trust, Approved: proof.Approve(shared)}, signer, s.registry)
+	return s, nil
 }

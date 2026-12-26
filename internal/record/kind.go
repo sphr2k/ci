@@ -1,6 +1,9 @@
 package record
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Workflows whose identity is part of published records. Their file names cannot change.
 const (
@@ -51,3 +54,20 @@ var kinds = map[string]kind{
 
 // component has no fixed places.
 func component(source, name string) string { return registry + strings.ToLower(source) + "/" + name }
+
+// Claim is what a builder can say about its artifact before the release exists: a release with nothing in it, of the
+// format that the builder belongs to. Version is empty for a channel.
+func Claim(repository, source, version string, builder Signer) (Release, error) {
+	known, found := kinds[builder.Workflow]
+	if !found {
+		return Release{}, fmt.Errorf("%q builds no artifacts", builder.Workflow)
+	}
+	result := Release{Schema: known.schema, Repository: repository, Source: source, Version: version, Signer: builder}
+	switch {
+	case known.schema == Continuous:
+		result.Signer.Workflow = Qualifier
+	case builder.Workflow != Images:
+		result.Signer.Workflow = Finalizer
+	}
+	return result, nil
+}

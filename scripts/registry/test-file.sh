@@ -61,7 +61,7 @@ export GITHUB_REF=refs/tags/v1.2.3
 if publish; then exit 1; fi
 test ! -e sign-request
 export GITHUB_REF=refs/heads/main GITHUB_EVENT_NAME=schedule
-if "$base/publish.sh" --file "$work/receipt.json" sphr2k/ci/.github/workflows/platform-kairos-approve.yml 1111111111111111111111111111111111111111; then exit 1; fi
+if "$base/publish.sh" --file "$work/receipt.json" sphr2k/ci/.github/workflows/docker-oci.yml 1111111111111111111111111111111111111111; then exit 1; fi
 test ! -e sign-request
 status=0
 publish || status=$?

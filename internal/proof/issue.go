@@ -207,12 +207,7 @@ func (i Issuer) prepare(ctx context.Context, c check, platform, directory string
 // signAll signs one statement after the other, see Attach.
 func (i Issuer) signAll(ctx context.Context, from origin, repository string, s statements) error {
 	if s.file != "" {
-		files := fileEvidence(from.repository)
-		manifest, err := i.Registry.PushFile(ctx, files, s.file)
-		if err != nil {
-			return err
-		}
-		if err := i.sign(ctx, files, manifest, filepath.Base(s.file), s.fileDigest, provenance, nil); err != nil {
+		if err := i.signFile(ctx, from.repository, s.file, s.fileDigest); err != nil {
 			return err
 		}
 	}
@@ -223,6 +218,16 @@ func (i Issuer) signAll(ctx context.Context, from origin, repository string, s s
 		return err
 	}
 	return i.sign(ctx, repository, s.digest, repository, s.digest, sbom, s.sbom)
+}
+
+// signFile signs the provenance of a file that is no artifact of its own.
+func (i Issuer) signFile(ctx context.Context, repository, file, digest string) error {
+	files := fileEvidence(repository)
+	manifest, err := i.Registry.PushFile(ctx, files, file)
+	if err != nil {
+		return err
+	}
+	return i.sign(ctx, files, manifest, filepath.Base(file), digest, provenance, nil)
 }
 
 // inventory is the SPDX document of an index: its platforms.

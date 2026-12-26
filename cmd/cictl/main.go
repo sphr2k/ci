@@ -34,6 +34,7 @@ const usage = `usage: cictl COMMAND
   publish    store a built CLI or provider in the registry, without a tag
   images     build the images of a Bake file: load them for the tests, check all platforms, or push them for a release
   attest     sign the evidence of an artifact that the workflow of this job has built
+  receipt    sign or verify that this run has checked a Go module
   provenance print the signed provenance of a file that this job has built, for gh attestation verify --bundle
   stack      select, prepare, review or back up the OpenTofu stacks of a deployment repository
   gitops     plan or apply the GitOps state of a deployment repository
@@ -89,6 +90,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runUpdates(ctx, getenv, stdout, stderr)
 	case "attest":
 		return runAttest(ctx, args, getenv, stderr)
+	case "receipt":
+		return runReceipt(ctx, args, getenv, stderr)
 	case "provenance":
 		return runProvenance(ctx, args, getenv, stdout, stderr)
 	case "release":

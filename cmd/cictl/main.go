@@ -38,6 +38,7 @@ const usage = `usage: cictl COMMAND
   receipt    sign or verify that this run has checked a Go module
   provenance print the signed provenance of a file that this job has built, for gh attestation verify --bundle
   stack      select, prepare, review or back up the OpenTofu stacks of a deployment repository
+  deploy     bring one released component live, as DEPLOYMENT describes it
   gitops     plan or apply the GitOps state of a deployment repository
   announce   start the update run of sphr2k/ci
   updates    run Renovate for every repository that Forge grants
@@ -86,6 +87,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runStack(ctx, args, getenv, stdout, stderr)
 	case "gitops":
 		return runGitOps(ctx, args, getenv, stdout, stderr)
+	case "deploy":
+		return runDeploy(ctx, args, getenv, stdout)
 	case "announce":
 		return announce(ctx, forge.FromActions(getenv, stdout), nil)
 	case "updates":

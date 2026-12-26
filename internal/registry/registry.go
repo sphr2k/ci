@@ -19,6 +19,7 @@ import (
 	godigest "github.com/opencontainers/go-digest"
 	"github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry/remote"
@@ -32,7 +33,10 @@ import (
 	"github.com/sphr2k/ci/internal/record"
 )
 
-const maxManifest = 4 << 20
+const (
+	maxManifest = 4 << 20
+	maxPackage  = 512 << 20
+)
 
 // Client works with every repository its credentials allow.
 type Client struct {
@@ -423,6 +427,56 @@ func (c *Client) pushPlatform(ctx context.Context, remote *remote.Repository, pl
 	}
 	manifest.Platform, manifest.ArtifactType = described, index.FileType
 	return manifest, nil
+}
+
+// PullPackage returns the archive of an opaque package, see PushPackage. Its bytes fit the digest.
+func (c *Client) PullPackage(ctx context.Context, repository, digest, artifactType string) ([]byte, error) {
+	remote, err := c.repository(repository)
+	if err != nil {
+		return nil, err
+	}
+	raw, _, err := c.manifest(ctx, remote, digest)
+	if err != nil {
+		return nil, err
+	}
+	var manifest ocispec.Manifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return nil, err
+	}
+	if manifest.ArtifactType != artifactType || len(manifest.Layers) != 1 ||
+		manifest.Layers[0].MediaType != strings.TrimSuffix(artifactType, ".v1")+".layer.v1.tar+gzip" || manifest.Layers[0].Size > maxPackage {
+		return nil, fmt.Errorf("%s is no package of the type %s", digest, artifactType)
+	}
+	body, err := remote.Blobs().Fetch(ctx, manifest.Layers[0])
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	return content.ReadAll(body, manifest.Layers[0])
+}
+
+// CopyImage copies one image to another registry, gives it a tag there and checks what arrived.
+func (c *Client) CopyImage(ctx context.Context, repository, digest string, to *Client, target, tag string) error {
+	from, err := c.repository(repository)
+	if err != nil {
+		return err
+	}
+	remote, err := to.repository(target)
+	if err != nil {
+		return err
+	}
+	if _, err := oras.Copy(ctx, from, digest, remote, tag, oras.DefaultCopyOptions); err != nil {
+		return err
+	}
+	stored, err := to.Resolve(ctx, target, tag)
+	if err != nil {
+		return err
+	}
+	if stored != digest {
+		return fmt.Errorf("%s:%s is not the image that was copied", target, tag)
+	}
+	_, _, err = to.manifest(ctx, remote, digest)
+	return err
 }
 
 // PushPackage stores one archive as an opaque package, without a tag. The same archive always gives the same digest.

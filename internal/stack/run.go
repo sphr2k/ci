@@ -2,12 +2,9 @@ package stack
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -16,8 +13,9 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
-	v4 "github.com/aws/aws-sdk-go-v2/aws/signer/v4"
 	"github.com/google/go-github/v94/github"
+
+	"github.com/sphr2k/ci/internal/s3"
 )
 
 // Mode is what a run does with a stack.
@@ -164,56 +162,18 @@ func (b Backup) target() (endpoint, bucket, key string, err error) {
 	return config.Endpoints.S3, config.Bucket, config.Key, nil
 }
 
+// send names what it was doing, because an answer never does.
 func (b Backup) send(ctx context.Context, what, method, url string, credentials map[string]string, body []byte) ([]byte, error) {
-	for attempt := 0; ; attempt++ {
-		answer, status, err := b.once(ctx, method, url, credentials, body)
-		switch {
-		case err == nil && status >= 200 && status < 300:
-			return answer, nil
-		// A repeated request finds the object that the first one wrote, although its answer was lost.
-		case err == nil && status == http.StatusPreconditionFailed && attempt > 0:
-			return nil, nil
-		case ctx.Err() != nil:
-			return nil, ctx.Err()
-		case err == nil && status < 500:
-			return nil, fmt.Errorf("%s: HTTP %d", what, status)
-		case attempt == len(b.Wait) && err != nil:
-			return nil, fmt.Errorf("%s: no answer", what)
-		case attempt == len(b.Wait):
-			return nil, fmt.Errorf("%s: HTTP %d", what, status)
-		}
-		select {
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		case <-time.After(b.Wait[attempt]):
-		}
-	}
-}
-
-func (b Backup) once(ctx context.Context, method, url string, credentials map[string]string, body []byte) ([]byte, int, error) {
-	ctx, cancel := context.WithTimeout(ctx, time.Minute)
-	defer cancel()
-	request, err := http.NewRequestWithContext(ctx, method, url, strings.NewReader(string(body)))
-	if err != nil {
-		return nil, 0, err
-	}
-	hash := sha256.Sum256(body)
-	digest := hex.EncodeToString(hash[:])
-	request.Header.Set("X-Amz-Content-Sha256", digest)
+	header := map[string]string{}
 	if method == http.MethodPut {
 		// A copy never replaces another one.
-		request.Header.Set("If-None-Match", "*")
+		header["If-None-Match"] = "*"
 	}
-	if err := v4.NewSigner().SignHTTP(ctx, aws.Credentials{AccessKeyID: credentials["AWS_ACCESS_KEY_ID"], SecretAccessKey: credentials["AWS_SECRET_ACCESS_KEY"],
-		SessionToken: credentials["AWS_SESSION_TOKEN"]}, request, digest, "s3", "auto", time.Now()); err != nil {
-		return nil, 0, err
+	client := s3.Client{Transport: b.Transport, Wait: b.Wait, Credentials: aws.Credentials{AccessKeyID: credentials["AWS_ACCESS_KEY_ID"],
+		SecretAccessKey: credentials["AWS_SECRET_ACCESS_KEY"], SessionToken: credentials["AWS_SESSION_TOKEN"]}}
+	answer, err := client.Send(ctx, method, url, header, body)
+	if err != nil && ctx.Err() == nil {
+		return nil, fmt.Errorf("%s: %w", what, err)
 	}
-	client := http.Client{Transport: b.Transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	response, err := client.Do(request)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer response.Body.Close()
-	answer, err := io.ReadAll(response.Body)
-	return answer, response.StatusCode, err
+	return answer, err
 }

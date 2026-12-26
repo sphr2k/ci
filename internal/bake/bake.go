@@ -157,7 +157,7 @@ func (b Builder) Push(ctx context.Context) ([]Image, error) {
 	}
 	defer os.RemoveAll(directory)
 	metadata := filepath.Join(directory, "metadata.json")
-	args := []string{"--metadata-file", metadata, "--set", "*.output=type=image,push-by-digest=true,name-canonical=true,push=true"}
+	args := []string{"--metadata-file", metadata, "--set", "*.output=type=image,oci-mediatypes=true,push-by-digest=true,name-canonical=true,push=true"}
 	names := slices.Sorted(maps.Keys(targets))
 	for _, name := range names {
 		// BuildKit refuses to push by digest if there is a tag.
@@ -210,10 +210,6 @@ func (b Builder) load(ctx context.Context, name string, t target, digest string)
 	_, platforms, err := b.Describe(ctx, t.repository, digest)
 	if err != nil {
 		return Image{}, err
-	}
-	if platforms == nil && len(t.platforms) == 1 {
-		// BuildKit stores a single platform without an index.
-		platforms = map[string]string{t.platforms[0]: digest}
 	}
 	result := Image{Name: name, Reference: t.repository + "@" + digest, Tested: platforms[b.Platform], Platforms: slices.Sorted(maps.Keys(platforms))}
 	if !slices.Equal(result.Platforms, slices.Sorted(slices.Values(t.platforms))) {

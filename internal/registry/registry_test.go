@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"maps"
@@ -223,7 +224,19 @@ func TestDescribe(t *testing.T) {
 	if kind, platforms, err = client.Describe(t.Context(), "ghcr.io/sphr2k/app", child); err != nil || kind != ocispec.MediaTypeImageManifest || platforms != nil {
 		t.Errorf("manifest: got %q, %v, %v", kind, platforms, err)
 	}
-	for name, digest := range map[string]string{"platform twice": index(amd64, amd64), "no platform": index(amd64, ""), "missing": godigest.FromString("other").String()} {
+	image := func(config string) string {
+		digest := godigest.FromString(config)
+		request := httptest.NewRequest(http.MethodPost, "https://ghcr.io/v2/sphr2k/app/blobs/uploads/?digest="+digest.String(), strings.NewReader(config))
+		if answer, _ := f.RoundTrip(request); answer.StatusCode != http.StatusCreated {
+			t.Fatal(answer.Status)
+		}
+		return put(ocispec.MediaTypeImageManifest, fmt.Sprintf(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.manifest.v1+json","config":{"mediaType":"application/vnd.oci.image.config.v1+json","digest":%q,"size":%d}}`, digest, len(config)))
+	}
+	single := image(`{"os":"linux","architecture":"arm64","config":{}}`)
+	if kind, platforms, err = client.Describe(t.Context(), "ghcr.io/sphr2k/app", single); err != nil || kind != ocispec.MediaTypeImageManifest || !maps.Equal(platforms, map[string]string{"linux/arm64": single}) {
+		t.Errorf("image without an index: got %q, %v, %v", kind, platforms, err)
+	}
+	for name, digest := range map[string]string{"image without a platform": image(`{"os":"linux"}`), "platform twice": index(amd64, amd64), "no platform": index(amd64, ""), "missing": godigest.FromString("other").String()} {
 		if _, _, err := client.Describe(t.Context(), "ghcr.io/sphr2k/app", digest); err == nil {
 			t.Errorf("%s: accepted", name)
 		}

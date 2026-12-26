@@ -98,7 +98,8 @@ func (c *Client) Tag(ctx context.Context, repository, digest, tag string) error 
 	return remote.PushReference(ctx, found, bytes.NewReader(raw), tag)
 }
 
-// Describe returns the media type of an artifact, and its platforms if it is an index.
+// Describe returns the media type of an artifact and the digests of its platforms. An image for one platform can have no
+// index: it is its own platform. Other artifacts have none.
 func (c *Client) Describe(ctx context.Context, repository, digest string) (string, map[string]string, error) {
 	remote, err := c.repository(repository)
 	if err != nil {
@@ -113,7 +114,8 @@ func (c *Client) Describe(ctx context.Context, repository, digest string) (strin
 		return "", nil, err
 	}
 	if index.MediaType != ocispec.MediaTypeImageIndex {
-		return index.MediaType, nil, nil
+		platforms, err := c.platform(ctx, remote, digest, raw)
+		return index.MediaType, platforms, err
 	}
 	platforms := map[string]string{}
 	for _, entry := range index.Manifests {
@@ -126,6 +128,37 @@ func (c *Client) Describe(ctx context.Context, repository, digest string) (strin
 		return "", nil, fmt.Errorf("%s has several entries for a platform", digest)
 	}
 	return index.MediaType, platforms, nil
+}
+
+// platform reads the configuration of an image without an index.
+func (c *Client) platform(ctx context.Context, remote *remote.Repository, digest string, raw []byte) (map[string]string, error) {
+	var manifest ocispec.Manifest
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		return nil, err
+	}
+	if manifest.Config.MediaType != ocispec.MediaTypeImageConfig || manifest.ArtifactType != "" {
+		return nil, nil
+	}
+	if manifest.Config.Size > maxManifest {
+		return nil, fmt.Errorf("configuration of %s: %w", digest, errdef.ErrSizeExceedsLimit)
+	}
+	body, err := remote.Blobs().Fetch(ctx, manifest.Config)
+	if err != nil {
+		return nil, err
+	}
+	defer body.Close()
+	text, err := content.ReadAll(body, manifest.Config)
+	if err != nil {
+		return nil, err
+	}
+	var image ocispec.Platform
+	if err := json.Unmarshal(text, &image); err != nil {
+		return nil, err
+	}
+	if image.OS == "" || image.Architecture == "" {
+		return nil, fmt.Errorf("the image %s names no platform", digest)
+	}
+	return map[string]string{image.OS + "/" + image.Architecture: digest}, nil
 }
 
 // PushIndex stores an index with one image that the repository already has, without a tag. Evidence belongs to an index, and

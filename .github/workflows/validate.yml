@@ -38,6 +38,15 @@ jobs:
       - run: go test ./...
         env:
           GOTOOLCHAIN: local
+      # A module of its own, so the commands above leave it out.
+      - run: go vet ./...
+        working-directory: evidence
+        env:
+          GOTOOLCHAIN: local
+      - run: go test ./...
+        working-directory: evidence
+        env:
+          GOTOOLCHAIN: local
       - run: scripts/registry/test-file.sh
       - name: Reject tampered GitHub TSA evidence
         run: python3 -B scripts/check-trust.py

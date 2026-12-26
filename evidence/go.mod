@@ -10,6 +10,7 @@ require (
 	github.com/sigstore/sigstore v1.11.4
 	github.com/sigstore/sigstore-go v1.4.2
 	github.com/theupdateframework/go-tuf/v2 v2.6.0
+	golang.org/x/sync v0.25.0
 	google.golang.org/protobuf v1.36.12
 	oras.land/oras-go/v2 v2.7.1
 )
@@ -94,7 +95,6 @@ require (
 	golang.org/x/mod v0.44.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
-	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.51.0 // indirect
 	golang.org/x/term v0.49.0 // indirect
 	golang.org/x/text v0.45.0 // indirect

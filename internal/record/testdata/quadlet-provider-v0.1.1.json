@@ -1,0 +1,30 @@
+{
+  "artifacts": {
+    "terraform-provider-quadlet": {
+      "digest": "sha256:d924ed9a37f0bd8ed8ab58ffbb608e3c60ce3273238e5cad9059a59a54413d24",
+      "mediaType": "application/vnd.oci.image.index.v1+json",
+      "platforms": {
+        "darwin/arm64": "sha256:0d9cf936a3e29bc4daedbd6c8dbe367b15aa64e4a428d00f1a728ca4745692b8",
+        "linux/amd64": "sha256:4be07139f676bb062c8b51f4ffdf5180ed6d142b77fdcc8ab004a32665beab0c",
+        "linux/arm64": "sha256:079ef1bc5c854abe2c3559d10596305206766c5ba9ef69f28b9fe3ea41b48ce7"
+      },
+      "repository": "ghcr.io/sphr2k/platform/terraform-provider-quadlet",
+      "signer": {
+        "revision": "aeb5cbfdf162ee35d8a5f90aeec505265654f242",
+        "workflow": "sphr2k/ci/.github/workflows/go-tofu-provider.yml"
+      }
+    }
+  },
+  "breaking": false,
+  "evidence": {
+    "runAttempt": "1",
+    "runId": "51825392225"
+  },
+  "previousVersion": "v0.1.0",
+  "product": "quadlet-provider",
+  "recordSigner": "aeb5cbfdf162ee35d8a5f90aeec505265654f242",
+  "schemaVersion": 1,
+  "sourceRef": "refs/heads/main",
+  "sourceRevision": "17418773eb05348e306f170f8300d097af91464b",
+  "version": "v0.1.1"
+}

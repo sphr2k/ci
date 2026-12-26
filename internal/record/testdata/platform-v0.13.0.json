@@ -1,0 +1,57 @@
+{
+  "artifacts": {
+    "cli": {
+      "digest": "sha256:6fb22e34b5c446009cd7c834e09b67f4824b0e3bf562d9ca30ba0f41fa297a69",
+      "mediaType": "application/vnd.oci.image.index.v1+json",
+      "platforms": {
+        "darwin/amd64": "sha256:5d69c5d9a191700947149ce7b95830741467d79f8a7faff8f7d6142b3446fc59",
+        "darwin/arm64": "sha256:b5e9c66733daca60746e0f7aa78ece3ce57d80f50e22df9e420a71e1209fec6c",
+        "linux/amd64": "sha256:f528a6d8df7ed66c71882ce86373bf243ac08d7d4c038cb718d79c80b5554375",
+        "linux/arm64": "sha256:88b140e75938d164aad1d1f088ea4b33b7482878c32f6619dac3e543e17a6e25"
+      },
+      "repository": "ghcr.io/sphr2k/platform-cli",
+      "signer": {
+        "revision": "49ccb00fb64ddb161a075d7e649551652b21650b",
+        "workflow": "sphr2k/ci/.github/workflows/go-cli.yml"
+      }
+    },
+    "platform-agent": {
+      "digest": "sha256:2c406ea9c08bb215b11625562fca336972434dd5a3788c8710719311fd521995",
+      "mediaType": "application/vnd.oci.image.index.v1+json",
+      "platforms": {
+        "linux/amd64": "sha256:8f70546fc5385a8963062fc171eaad43e00948dec26dbbc32c5ac6084ab12b45",
+        "linux/arm64": "sha256:154686a157ee6cb1ac5c707d2a4ad809baa761b0c09bfa9af6a41314d461f37e"
+      },
+      "repository": "ghcr.io/sphr2k/platform/platform-agent",
+      "signer": {
+        "revision": "49ccb00fb64ddb161a075d7e649551652b21650b",
+        "workflow": "sphr2k/ci/.github/workflows/go-oci.yml"
+      }
+    },
+    "platform-operator": {
+      "digest": "sha256:e8df4e8332a67b546bf97fd095d1ce19ea2cbbdca84b704fbf72fd08b7dd10a9",
+      "mediaType": "application/vnd.oci.image.index.v1+json",
+      "platforms": {
+        "linux/amd64": "sha256:229b95cd7b60e730c0e8d83f112e07655055797fa2154724c0878e08abeb0b80",
+        "linux/arm64": "sha256:3e7534bc05989a049e0418564b1dbe87c669445a1751660487cefe52f1eb775d"
+      },
+      "repository": "ghcr.io/sphr2k/platform/platform-operator",
+      "signer": {
+        "revision": "49ccb00fb64ddb161a075d7e649551652b21650b",
+        "workflow": "sphr2k/ci/.github/workflows/go-oci.yml"
+      }
+    }
+  },
+  "breaking": true,
+  "evidence": {
+    "runAttempt": "1",
+    "runId": "51841513519"
+  },
+  "previousVersion": "v0.12.3",
+  "product": "platform",
+  "recordSigner": "49ccb00fb64ddb161a075d7e649551652b21650b",
+  "schemaVersion": 1,
+  "sourceRef": "refs/heads/main",
+  "sourceRevision": "6eb8b095abed055c1ebd8d5ddcc187e30e05f5b1",
+  "version": "v0.13.0"
+}

@@ -1,0 +1,30 @@
+{
+  "artifacts": {
+    "stations-index": {
+      "build": {
+        "signer": {
+          "revision": "9d91d0394282f29d009762077dc503afbdc07d28",
+          "runAttempt": "1",
+          "runId": "51832000413",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "54cea60604bcb7cd6c254c1592179d5383a57c38",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:fdf003fafff53e16d7d5c4883754448b5f74b81869326a89777b01e1bcb750fc",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/stations-index"
+    }
+  },
+  "profile": "continuous",
+  "qualification": {
+    "revision": "9d91d0394282f29d009762077dc503afbdc07d28",
+    "runAttempt": "1",
+    "runId": "51832000413",
+    "workflow": "sphr2k/ci/.github/workflows/qualify-continuous.yml"
+  },
+  "schemaVersion": 2,
+  "sourceRef": "refs/heads/main",
+  "sourceRepository": "sphr2k/mcp",
+  "sourceRevision": "54cea60604bcb7cd6c254c1592179d5383a57c38"
+}

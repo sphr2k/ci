@@ -1,0 +1,40 @@
+{
+  "artifacts": {
+    "web": {
+      "digest": "sha256:2c406ea9c08bb215b11625562fca336972434dd5a3788c8710719311fd521995",
+      "mediaType": "application/vnd.oci.image.index.v1+json",
+      "platforms": {
+        "linux/amd64": "sha256:8f70546fc5385a8963062fc171eaad43e00948dec26dbbc32c5ac6084ab12b45",
+        "linux/arm64": "sha256:154686a157ee6cb1ac5c707d2a4ad809baa761b0c09bfa9af6a41314d461f37e"
+      },
+      "repository": "ghcr.io/example/app/web",
+      "signer": {
+        "revision": "49ccb00fb64ddb161a075d7e649551652b21650b",
+        "workflow": "sphr2k/ci/.github/workflows/images.yml"
+      }
+    },
+    "worker": {
+      "digest": "sha256:1111111111111111111111111111111111111111111111111111111111111111",
+      "mediaType": "application/vnd.oci.image.index.v1+json",
+      "platforms": {
+        "linux/amd64": "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+      },
+      "repository": "ghcr.io/example/app/worker",
+      "signer": {
+        "revision": "49ccb00fb64ddb161a075d7e649551652b21650b",
+        "workflow": "sphr2k/ci/.github/workflows/images.yml"
+      }
+    }
+  },
+  "breaking": false,
+  "evidence": {
+    "runAttempt": "1",
+    "runId": "51841513519"
+  },
+  "previousVersion": null,
+  "recordSigner": "49ccb00fb64ddb161a075d7e649551652b21650b",
+  "schemaVersion": 1,
+  "sourceRef": "refs/heads/main",
+  "sourceRevision": "6eb8b095abed055c1ebd8d5ddcc187e30e05f5b1",
+  "version": "v2.0.0"
+}

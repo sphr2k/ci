@@ -1,3 +1,5 @@
+# Signed bytes. A changed line end would change their digest.
+exclude: ^evidence/(evidencetest/testdata/|github-root\.json$)
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0

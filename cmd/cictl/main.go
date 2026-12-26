@@ -31,6 +31,7 @@ const usage = `usage: cictl COMMAND
   plan       print what a run checks, builds and releases as JSON, and explain it on stderr
   images     build the images of a Bake file: load them for the tests, check all platforms, or push them for a release
   attest     sign the evidence of an artifact that the workflow of this job has built
+  provenance print the signed provenance of a file that this job has built, for gh attestation verify --bundle
   release    release one product of a plan as this job, or complete its earlier release, and print the result as JSON
 `
 
@@ -71,6 +72,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runImages(ctx, args, getenv, stdout, stderr)
 	case "attest":
 		return runAttest(ctx, args, getenv, stderr)
+	case "provenance":
+		return runProvenance(ctx, args, getenv, stdout, stderr)
 	case "release":
 		return runRelease(ctx, args, getenv, stdout, stderr)
 	default:

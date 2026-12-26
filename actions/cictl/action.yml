@@ -1,0 +1,31 @@
+name: Set up cictl
+description: Put cictl of exactly this commit of sphr2k/ci on the PATH, published and signed by cictl.yml or built here
+# Neither a cache nor an artifact of the caller is used: its own jobs could have written them.
+runs:
+  using: composite
+  steps:
+    - id: published
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: '"$GITHUB_ACTION_PATH/download.sh"'
+    # Until cictl.yml has published a new commit, or if anything about its binary is not as expected.
+    - if: steps.published.outputs.found != 'true'
+      uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      with:
+        install: false
+        cache: false
+    - if: steps.published.outputs.found != 'true'
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../../scripts/install-tools.sh" go'
+    - if: steps.published.outputs.found != 'true'
+      shell: bash
+      env:
+        CGO_ENABLED: '0'
+        GOENV: 'off'
+        GOFLAGS: ''
+        GOTOOLCHAIN: local
+        GOWORK: 'off'
+      run: cd "$GITHUB_ACTION_PATH/../.." && go build -trimpath -o "$RUNNER_TEMP/cictl/cictl" ./cmd/cictl
+    - shell: bash
+      run: echo "$RUNNER_TEMP/cictl" >> "$GITHUB_PATH"

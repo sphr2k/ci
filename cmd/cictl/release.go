@@ -2,11 +2,15 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 
 	"github.com/google/go-github/v94/github"
 	"oras.land/oras-go/v2/registry/remote/credentials"
@@ -82,6 +86,29 @@ func runAttest(ctx context.Context, args []string, getenv func(string) string, s
 		return command.Output()
 	}
 	return deliver.Attest(ctx, job.issuer, job.registry, job.Job, *name, *image, *version, scan)
+}
+
+// runProvenance needs only id-token: write.
+func runProvenance(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
+	if len(args) != 1 {
+		return errors.New("usage: cictl provenance FILE")
+	}
+	file, err := os.Open(args[0])
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	hash := sha256.New()
+	if _, err := io.Copy(hash, file); err != nil {
+		return err
+	}
+	signer := attest.Signer{Token: forge.FromActions(getenv, stderr).Identity}
+	bundle, err := signer.Sign(ctx, evidence.Subject{Name: filepath.Base(args[0]), SHA256: hex.EncodeToString(hash.Sum(nil))}, attest.Provenance, nil)
+	if err != nil {
+		return err
+	}
+	_, err = stdout.Write(append(bundle, '\n'))
+	return err
 }
 
 // session is the running job with its access to the registry and to GitHub.

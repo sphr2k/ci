@@ -143,3 +143,12 @@ func TestImagesNeedsACommand(t *testing.T) {
 		}
 	}
 }
+
+func TestProvenanceNeedsAFileAndAJob(t *testing.T) {
+	file := save(t, "content")
+	for _, args := range [][]string{{"provenance"}, {"provenance", file + ".missing"}, {"provenance", file}} {
+		if out, _, err := cictl(nil, args...); err == nil || out != "" {
+			t.Errorf("%q: %v, printed %q", args, err, out)
+		}
+	}
+}

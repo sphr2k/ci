@@ -38,6 +38,66 @@ class Gitops(unittest.TestCase):
         # A person may have published this very branch.
         self.assertEqual(self.allowed("feat/app", rollout="failure", changes=" M rendered/app.yaml"), (True, False))
 
+    def test_a_stale_run_publishes_nothing(self):
+        """Publish A, then B, then run A again."""
+        with tempfile.TemporaryDirectory() as temporary:
+            origin = Path(temporary) / "origin"
+            identity = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+
+            def git(directory, *arguments):
+                return subprocess.run(["git", "-C", str(directory), *identity, *arguments], check=True, text=True,
+                                      capture_output=True).stdout.strip()
+
+            def render(root, *arguments):
+                """Stand in for `platformctl apply apps`: commit the source's state on top of the clone and push it."""
+                self.assertEqual(arguments, ("apply", "apps", "--yes"))
+                clone = Path(temporary) / "clone"
+                (clone / "state").write_text(self.source)
+                git(clone, "add", "-A")
+                git(clone, "commit", "--quiet", "--allow-empty", "-m", self.source)
+                git(clone, "push", "--quiet", "origin", "main")
+
+            def clone(directory, _):
+                subprocess.run(["rm", "-rf", f"{temporary}/clone"], check=True)
+                git(temporary, "clone", "--quiet", str(origin), f"{temporary}/clone")
+                directory.symlink_to(f"{temporary}/clone")
+                self.main = self.advances or self.main
+
+            def tip(_, url, token):
+                self.assertEqual((url, token), ("https://api.github.com/repos/o/r/branches/main", "t"))
+                if self.main is None:
+                    raise gitops.forge.Denied("main: HTTP 500")
+                return {"commit": {"sha": self.main}}
+
+            def rollout(source, main, advances=None):
+                self.source, self.main, self.advances = source * 40, main and main * 40, advances and advances * 40
+                gitops.main("apply", {"GITHUB_REPOSITORY": "o/r", "GITHUB_SHA": source * 40, "GITHUB_TOKEN": "t"})
+
+            subprocess.run(["git", "init", "--quiet", "--bare", "-b", "main", str(origin)], check=True)
+            git(temporary, "clone", "--quiet", str(origin), f"{temporary}/clone")
+            git(f"{temporary}/clone", "checkout", "--quiet", "-B", "main")
+            git(f"{temporary}/clone", "commit", "--quiet", "--allow-empty", "-m", "start")
+            git(f"{temporary}/clone", "push", "--quiet", "origin", "main")
+            with patch.object(gitops.forge, "leased", lambda *_: contextlib.nullcontext({"GH_TOKEN": "t"})), \
+                    patch.object(gitops.forge, "call", tip), patch.object(gitops, "clone", clone), \
+                    patch.object(gitops, "platformctl", render), patch.object(gitops, "wait", return_value=True) as wait, \
+                    patch.object(gitops, "go_back") as go_back:
+                rollout("a", main="a")
+                rollout("b", main="b")
+                published = git(origin, "rev-parse", "main")
+                self.assertEqual(git(origin, "show", "main:state"), "b" * 40)
+                self.assertEqual(wait.call_count, 2)
+                for name, run in {"a rerun": {"source": "a", "main": "b"}, "main moved on while the run waited":
+                                  {"source": "b", "main": "b", "advances": "c"}}.items():
+                    with self.subTest(name), self.assertRaisesRegex(SystemExit, "not the newest commit on main"):
+                        rollout(**run)
+                with self.assertRaisesRegex(gitops.forge.Denied, "HTTP 500"):
+                    rollout("b", main=None)
+                self.assertEqual(git(origin, "rev-parse", "main"), published)
+                self.assertEqual((wait.call_count, go_back.called), (2, False))
+                rollout("b", main="b")  # The tip itself can run again.
+                self.assertEqual(wait.call_count, 3)
+
     def test_an_unhealthy_rollout_publishes_the_previous_state_again(self):
         with tempfile.TemporaryDirectory() as temporary, patch.dict(os.environ, {
                 "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.com", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.com"}):

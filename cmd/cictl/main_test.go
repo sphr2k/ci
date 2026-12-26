@@ -1,0 +1,81 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/sphr2k/ci/internal/gittest"
+	"github.com/sphr2k/ci/internal/plan"
+)
+
+func save(t *testing.T, value any) string {
+	t.Helper()
+	data, err := json.Marshal(value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(t.TempDir(), "input.json")
+	if err := os.WriteFile(file, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func cictl(getenv map[string]string, args ...string) (stdout, stderr string, err error) {
+	var out, explanation bytes.Buffer
+	err = run(context.Background(), args, func(name string) string { return getenv[name] }, &out, &explanation)
+	return out.String(), explanation.String(), err
+}
+
+func TestPlanIsTheSameLocallyAndInAJob(t *testing.T) {
+	repo := gittest.New(t)
+	head := repo.Commit("feat: start", gittest.Files("product.toml", "[[go]]\ncli = \"./cmd/app\"\n"))
+	event := plan.Event{Name: "push", Repository: "sphr2k/app", Ref: "refs/heads/main", SHA: head, Protected: true}
+	inventory := save(t, plan.Inventory{Main: plan.Branch{SHA: head, Protected: true}})
+	local, explanation, err := cictl(nil, "plan", "--repo", repo.Directory, "--event-file", save(t, event), "--inventory", inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job, _, err := cictl(map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_REPOSITORY": "sphr2k/app", "GITHUB_REF": "refs/heads/main",
+		"GITHUB_SHA": head, "GITHUB_REF_PROTECTED": "true",
+		"GITHUB_EVENT_PATH": save(t, map[string]any{"repository": map[string]bool{"private": false}})},
+		"plan", "--repo", repo.Directory, "--inventory", inventory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if local != job {
+		t.Errorf("local plan\n%s\nplan in a job\n%s", local, job)
+	}
+	var result plan.Plan
+	if err := json.Unmarshal([]byte(local), &result); err != nil {
+		t.Fatal(err)
+	}
+	if release := result.Products[0].Release; release.Tag != "v0.1.0" || !strings.Contains(explanation, "release  build v0.1.0, first release") {
+		t.Errorf("got %+v and\n%s", release, explanation)
+	}
+}
+
+func TestAFailedProductFailsThePlanAfterItIsWritten(t *testing.T) {
+	repo := gittest.New(t)
+	head := repo.Commit("feat: start", gittest.Files("product.toml", "[[go]]\ncli = \"./cmd/app\"\n"))
+	event := plan.Event{Name: "push", Repository: "sphr2k/app", Ref: "refs/heads/main", SHA: head, Protected: true}
+	inventory := plan.Inventory{Main: plan.Branch{SHA: head, Protected: true}, Tags: map[string]string{"v0.1.0": head}}
+	out, _, err := cictl(nil, "plan", "--repo", repo.Directory, "--event-file", save(t, event), "--inventory", save(t, inventory))
+	if err == nil || !json.Valid([]byte(out)) {
+		t.Errorf("got %v and %q", err, out)
+	}
+}
+
+func TestTitle(t *testing.T) {
+	if _, _, err := cictl(map[string]string{"PR_TITLE": "fix: a"}, "title"); err != nil {
+		t.Error(err)
+	}
+	if _, _, err := cictl(map[string]string{"PR_TITLE": "a"}, "title"); err == nil {
+		t.Error("accepted a title without a type")
+	}
+}

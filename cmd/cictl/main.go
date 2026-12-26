@@ -35,6 +35,7 @@ const usage = `usage: cictl COMMAND
   images     build the images of a Bake file: load them for the tests, check all platforms, or push them for a release
   attest     sign the evidence of an artifact that the workflow of this job has built
   provenance print the signed provenance of a file that this job has built, for gh attestation verify --bundle
+  stack      select, prepare, review or back up the OpenTofu stacks of a deployment repository
   release    release one product of a plan as this job, or complete its earlier release, and print the result as JSON
 `
 
@@ -58,7 +59,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	case "title":
 		return version.Validate(getenv("PR_TITLE"))
 	case "inventory":
-		client, err := github.NewClient(github.WithAuthToken(getenv("GH_TOKEN")))
+		client, err := githubClient(getenv)
 		if err != nil {
 			return err
 		}
@@ -75,6 +76,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runArtifact(ctx, command, args, getenv, stdout, stderr)
 	case "images":
 		return runImages(ctx, args, getenv, stdout, stderr)
+	case "stack":
+		return runStack(ctx, args, getenv, stdout, stderr)
 	case "attest":
 		return runAttest(ctx, args, getenv, stderr)
 	case "provenance":
@@ -84,6 +87,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	default:
 		return errors.New(usage)
 	}
+}
+
+func githubClient(getenv func(string) string) (*github.Client, error) {
+	return github.NewClient(github.WithAuthToken(getenv("GH_TOKEN")))
 }
 
 // runForge takes the inputs of actions/forge from the environment.

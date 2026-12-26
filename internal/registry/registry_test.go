@@ -14,6 +14,7 @@ import (
 	server "github.com/google/go-containerregistry/pkg/registry"
 	"oras.land/oras-go/v2/registry/remote/auth"
 
+	"github.com/sphr2k/ci/evidence"
 	"github.com/sphr2k/ci/internal/record"
 )
 
@@ -42,7 +43,7 @@ func (f *fake) RoundTrip(r *http.Request) (*http.Response, error) {
 func start(t *testing.T) (*fake, *Client) {
 	t.Helper()
 	f := &fake{handler: server.New(server.Logger(log.New(io.Discard, "", 0))), fail: func(*http.Request) int { return 0 }}
-	client := with(f, auth.StaticCredential("ghcr.io", auth.EmptyCredential))
+	client := Connect(f, auth.StaticCredential("ghcr.io", auth.EmptyCredential))
 	client.wait = []time.Duration{0, 0}
 	return f, client
 }
@@ -154,5 +155,38 @@ func TestUnusableReferences(t *testing.T) {
 		if !strings.HasPrefix(request, "GET") && !strings.HasPrefix(request, "HEAD") {
 			t.Errorf("wrote %s", request)
 		}
+	}
+}
+
+func TestAttach(t *testing.T) {
+	f, client := start(t)
+	data, digest := load(t)
+	if err := client.Attach(t.Context(), repository, digest, "https://example.com", []byte("{}")); err == nil {
+		t.Error("attached to nothing")
+	}
+	if err := client.PushRecord(t.Context(), repository, "record-1", data); err != nil {
+		t.Fatal(err)
+	}
+	// GHCR refuses to delete the earlier list of attachments.
+	f.fail = func(r *http.Request) int {
+		if r.Method == http.MethodDelete {
+			return http.StatusMethodNotAllowed
+		}
+		return 0
+	}
+	for _, bundle := range []string{`{"a":1}`, `{"b":2}`} {
+		if err := client.Attach(t.Context(), repository, digest, "https://example.com", []byte(bundle)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	image, err := evidence.Client{Transport: f}.Open(repository + "@" + digest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if found, err := image.Referrers(t.Context(), evidence.BundleType); err != nil || len(found) != 2 {
+		t.Errorf("got %v, %v", found, err)
+	}
+	if got, err := client.Resolve(t.Context(), repository, "record-1"); err != nil || got != digest {
+		t.Errorf("the artifact has changed: %q, %v", got, err)
 	}
 }

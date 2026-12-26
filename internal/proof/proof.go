@@ -115,12 +115,16 @@ func (c Checker) VerifyRecord(ctx context.Context, release record.Release, diges
 	if release.Schema == record.Versioned {
 		return c.provenance(ctx, s, from)
 	}
-	// The qualifier states which components it has checked.
+	return c.tests(ctx, s, from, components(release))
+}
+
+// components are the tests that the qualifier signs for the record of a channel.
+func components(release record.Release) []string {
 	var tests []string
 	for name := range release.Artifacts {
 		tests = append(tests, "release-component-"+name)
 	}
-	return c.tests(ctx, s, from, tests)
+	return tests
 }
 
 func (c Checker) open(ctx context.Context, repository, digest string) (subject, error) {

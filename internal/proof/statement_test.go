@@ -189,3 +189,29 @@ func TestCertificateAndSubject(t *testing.T) {
 		}
 	}
 }
+
+// same compares two documents without the identifiers that only GitHub knows.
+func same(t *testing.T, a, b []byte) {
+	t.Helper()
+	normal := func(text []byte) string {
+		var document map[string]any
+		if err := json.Unmarshal(text, &document); err != nil {
+			t.Fatal(err)
+		}
+		internal := document["buildDefinition"].(map[string]any)["internalParameters"].(map[string]any)["github"].(map[string]any)
+		for _, name := range []string{"repository_id", "repository_owner_id"} {
+			if internal[name] == "" || internal[name] == nil {
+				t.Errorf("%s is missing", name)
+			}
+			internal[name] = "id"
+		}
+		result, err := json.MarshalIndent(document, "", " ")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(result)
+	}
+	if one, other := normal(a), normal(b); one != other {
+		t.Errorf("got\n%s\nand\n%s", one, other)
+	}
+}

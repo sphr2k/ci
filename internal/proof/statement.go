@@ -11,11 +11,12 @@ import (
 	"strings"
 
 	"github.com/sphr2k/ci/evidence"
+	"github.com/sphr2k/ci/internal/attest"
 )
 
 // Predicate types of the statements.
 const (
-	provenance = "https://slsa.dev/provenance/v1"
+	provenance = attest.Provenance
 	testResult = "https://in-toto.io/attestation/test-result/v0.1"
 	sbom       = "https://spdx.dev/Document/v2.3"
 )
@@ -86,17 +87,23 @@ func checkProvenance(claims evidence.Claims, from origin) error {
 }
 
 type testPredicate struct {
-	Result        string
-	Configuration []configuration
-	URL           string
-	PassedTests   []string
-	WarnedTests   []string
-	FailedTests   []string
+	Result        string          `json:"result"`
+	Configuration []configuration `json:"configuration"`
+	URL           string          `json:"url"`
+	Passed        []string        `json:"passedTests"`
+	Warned        []string        `json:"warnedTests"`
+	Failed        []string        `json:"failedTests"`
 }
 
 type configuration struct {
-	URI    string
-	Digest map[string]string
+	URI    string            `json:"uri"`
+	Digest map[string]string `json:"digest,omitempty"`
+}
+
+// passed is the statement that exactly these tests have passed.
+func passed(from origin, names []string) testPredicate {
+	return testPredicate{Result: "PASSED", URL: from.invocation(), Passed: slices.Sorted(slices.Values(names)), Warned: []string{}, Failed: []string{},
+		Configuration: []configuration{{"git+" + github + from.repository, map[string]string{"gitCommit": from.source}}, {URI: from.signer.Workflow + "@" + from.signer.Revision}}}
 }
 
 func (c Checker) tests(ctx context.Context, s subject, from origin, names []string) error {
@@ -105,16 +112,15 @@ func (c Checker) tests(ctx context.Context, s subject, from origin, names []stri
 
 // checkTests requires exactly these passed tests. A missing one fails as well as an unknown one.
 func checkTests(claims evidence.Claims, from origin, names []string) error {
-	var p testPredicate
-	if err := json.Unmarshal(claims.Predicate, &p); err != nil {
+	var got testPredicate
+	if err := json.Unmarshal(claims.Predicate, &got); err != nil {
 		return fmt.Errorf("test result: %w", err)
 	}
-	names = slices.Sorted(slices.Values(names))
-	if p.Result != "PASSED" || len(p.WarnedTests) != 0 || len(p.FailedTests) != 0 || !slices.Equal(p.PassedTests, names) {
-		return fmt.Errorf("test result: %s with %q, want %q", p.Result, p.PassedTests, names)
+	want := passed(from, names)
+	if got.Result != want.Result || len(got.Warned) != 0 || len(got.Failed) != 0 || !slices.Equal(got.Passed, want.Passed) {
+		return fmt.Errorf("test result: %s with %q, want %q", got.Result, got.Passed, want.Passed)
 	}
-	want := []configuration{{"git+" + github + from.repository, map[string]string{"gitCommit": from.source}}, {URI: from.signer.Workflow + "@" + from.signer.Revision}}
-	if p.URL != from.invocation() || !reflect.DeepEqual(p.Configuration, want) {
+	if got.URL != want.URL || !reflect.DeepEqual(got.Configuration, want.Configuration) {
 		return errors.New("test result: names another run, commit or workflow")
 	}
 	return nil

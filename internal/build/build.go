@@ -119,14 +119,17 @@ func split(platform string) (goos, goarch string) {
 	return goos, goarch
 }
 
-// exactly checks that a directory holds these files and nothing else.
-func exactly(directory string, files map[string]string) error {
+// Exactly checks that a directory holds these regular files and nothing else.
+func Exactly(directory string, files []string) error {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return err
 	}
 	var got, want []string
 	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf("%s is not a regular file", entry.Name())
+		}
 		got = append(got, entry.Name())
 	}
 	for _, path := range files {

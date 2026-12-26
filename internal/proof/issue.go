@@ -188,9 +188,18 @@ func (i Issuer) prepare(ctx context.Context, c check, platform, directory string
 		source = "file:" + path
 	}
 	if result.tests != nil {
-		if result.sbom, err = scan(ctx, source); err != nil {
+		document, err := scan(ctx, source)
+		if err != nil {
 			return result, fmt.Errorf("SBOM: %w", err)
 		}
+		found, err := onlySBOM([]evidence.Claims{{Predicate: document}})
+		if err != nil {
+			return result, err
+		}
+		if err := found.namesPackage(); err != nil {
+			return result, err
+		}
+		result.sbom = document
 	}
 	return result, nil
 }

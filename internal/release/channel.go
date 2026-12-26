@@ -141,7 +141,7 @@ func (p Publisher) Name(ctx context.Context, commit, version, notes string) (str
 		if err := p.alias(ctx, location, digest, version); err != nil {
 			return "", err
 		}
-		if err := p.GitHub.Publish(ctx, reserved.ID, reserved.Body); err != nil {
+		if err := p.GitHub.Publish(ctx, reserved.ID, reserved.Body, true); err != nil {
 			return "", err
 		}
 	}

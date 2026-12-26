@@ -43,8 +43,8 @@ type GitHub interface {
 	// Find returns the release or draft of a tag, or nil. Several are an error.
 	Find(ctx context.Context, tag string) (*Reservation, error)
 	CreateDraft(ctx context.Context, draft Reservation) (Reservation, error)
-	// Publish turns a draft into a release with this text.
-	Publish(ctx context.Context, id int64, body string) error
+	// Publish turns a draft into a release with this text. GitHub shows one release of a repository as the latest.
+	Publish(ctx context.Context, id int64, body string, latest bool) error
 	// TagCommit returns the commit of a Git tag, or an empty string.
 	TagCommit(ctx context.Context, tag string) (string, error)
 	CreateTag(ctx context.Context, tag, commit string) error
@@ -213,7 +213,9 @@ func (p Publisher) complete(ctx context.Context, reserved Reservation, release r
 			return err
 		}
 		body, _, _ := strings.Cut(reserved.Body, markerStart)
-		if err := p.GitHub.Publish(ctx, reserved.ID, strings.TrimSpace(body)); err != nil {
+		// A repository can have several Go products, so none of their releases is the latest.
+		latest := release.Signer.Workflow == record.Images
+		if err := p.GitHub.Publish(ctx, reserved.ID, strings.TrimSpace(body), latest); err != nil {
 			return err
 		}
 	}

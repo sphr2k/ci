@@ -1,0 +1,158 @@
+package registry
+
+import (
+	"bytes"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	server "github.com/google/go-containerregistry/pkg/registry"
+	"oras.land/oras-go/v2/registry/remote/auth"
+
+	"github.com/sphr2k/ci/internal/record"
+)
+
+const repository = "ghcr.io/sphr2k/mcp-release"
+
+// fake is a registry in memory. Fail can answer a request instead, 0 lets it through.
+type fake struct {
+	handler  http.Handler
+	fail     func(*http.Request) int
+	requests []string
+}
+
+func (f *fake) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.requests = append(f.requests, r.Method+" "+r.URL.Path)
+	answer := httptest.NewRecorder()
+	if status := f.fail(r); status != 0 {
+		answer.WriteHeader(status)
+	} else {
+		f.handler.ServeHTTP(answer, r)
+	}
+	result := answer.Result()
+	result.Request = r
+	return result, nil
+}
+
+func start(t *testing.T) (*fake, *Client) {
+	t.Helper()
+	f := &fake{handler: server.New(server.Logger(log.New(io.Discard, "", 0))), fail: func(*http.Request) int { return 0 }}
+	client := with(f, auth.StaticCredential("ghcr.io", auth.EmptyCredential))
+	client.wait = []time.Duration{0, 0}
+	return f, client
+}
+
+func load(t *testing.T) (data []byte, digest string) {
+	t.Helper()
+	data, err := os.ReadFile("../record/testdata/mcp-v0.4.0.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if digest, err = record.Digest(data); err != nil {
+		t.Fatal(err)
+	}
+	return data, digest
+}
+
+func TestARecordIsStoredAndTagged(t *testing.T) {
+	_, client := start(t)
+	data, digest := load(t)
+	if got, err := client.Resolve(t.Context(), repository, "v0.4.0"); got != "" || err != nil {
+		t.Errorf("a missing tag: got %q, %v", got, err)
+	}
+	for range 2 { // A second run finds the parts of the first one.
+		if err := client.PushRecord(t.Context(), repository, "record-1", data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := client.Tag(t.Context(), repository, digest, "v0.4.0"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tag := range []string{"record-1", "v0.4.0"} {
+		if got, err := client.Resolve(t.Context(), repository, tag); got != digest || err != nil {
+			t.Errorf("%s: got %q, %v", tag, got, err)
+		}
+	}
+	if got, err := client.PullRecord(t.Context(), repository, digest); err != nil || !bytes.Equal(got, data) {
+		t.Errorf("got %q, %v", got, err)
+	}
+}
+
+func TestAFailedReadIsNoMissingTag(t *testing.T) {
+	f, client := start(t)
+	for _, status := range []int{http.StatusUnauthorized, http.StatusForbidden, http.StatusBadRequest} {
+		f.fail = func(*http.Request) int { return status }
+		if got, err := client.Resolve(t.Context(), repository, "v0.4.0"); got != "" || err == nil {
+			t.Errorf("HTTP %d: got %q, %v", status, got, err)
+		}
+	}
+}
+
+func TestGHCRForgetsAStoredPart(t *testing.T) {
+	data, digest := load(t)
+	manifest := func(r *http.Request) bool {
+		return r.Method == http.MethodPut && strings.Contains(r.URL.Path, "/manifests/")
+	}
+	for failures, works := range map[int]bool{1: true, 2: true, 3: false} {
+		f, client := start(t)
+		count := 0
+		f.fail = func(r *http.Request) int {
+			if manifest(r) && count < failures {
+				count++
+				return http.StatusNotFound
+			}
+			return 0
+		}
+		err := client.PushRecord(t.Context(), repository, "v0.4.0", data)
+		if got, _ := client.Resolve(t.Context(), repository, "v0.4.0"); (err == nil) != works || (got == digest) != works {
+			t.Errorf("%d failures: got %q, %v", failures, got, err)
+		}
+	}
+	// Any other answer is final.
+	f, client := start(t)
+	f.fail = func(r *http.Request) int {
+		if manifest(r) {
+			return http.StatusForbidden
+		}
+		return 0
+	}
+	if err := client.PushRecord(t.Context(), repository, "v0.4.0", data); err == nil {
+		t.Error("accepted HTTP 403")
+	}
+	puts := 0
+	for _, request := range f.requests {
+		if strings.HasPrefix(request, "PUT") && strings.Contains(request, "/manifests/") {
+			puts++
+		}
+	}
+	if puts != 1 {
+		t.Errorf("tried %d times", puts)
+	}
+}
+
+func TestUnusableReferences(t *testing.T) {
+	f, client := start(t)
+	data, digest := load(t)
+	for name, call := range map[string]func() error{
+		"tag as digest":          func() error { return client.Tag(t.Context(), repository, "v0.4.0", "main") },
+		"unknown digest":         func() error { return client.Tag(t.Context(), repository, digest, "main") },
+		"unknown record":         func() error { _, err := client.PullRecord(t.Context(), repository, digest); return err },
+		"repository with a tag":  func() error { _, err := client.Resolve(t.Context(), repository+":main", "main"); return err },
+		"record without content": func() error { return client.PushRecord(t.Context(), repository, "main", nil) },
+		"repository of nothing":  func() error { return client.PushRecord(t.Context(), "sphr2k", "main", data) },
+	} {
+		if call() == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for _, request := range f.requests {
+		if !strings.HasPrefix(request, "GET") && !strings.HasPrefix(request, "HEAD") {
+			t.Errorf("wrote %s", request)
+		}
+	}
+}

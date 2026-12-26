@@ -5,6 +5,8 @@ go 1.27.0
 require (
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/google/go-github/v94 v94.0.0
+	github.com/opencontainers/go-digest v1.0.0
+	github.com/opencontainers/image-spec v1.1.1
 	github.com/pelletier/go-toml/v2 v2.4.3
 	go.yaml.in/yaml/v4 v4.0.0
 )

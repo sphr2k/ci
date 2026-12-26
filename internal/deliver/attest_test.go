@@ -44,6 +44,14 @@ func (p *place) index(repository, version, artifactType, layerType, title string
 	return repository + "@" + p.put(repository, ocispec.MediaTypeImageIndex, encode(p.t, index))
 }
 
+// single stores an image for one platform, as BuildKit does: without an index.
+func (p *place) single(repository, os, architecture string) string {
+	config := encode(p.t, ocispec.Platform{OS: os, Architecture: architecture})
+	p.put(repository, "", config)
+	return repository + "@" + p.put(repository, ocispec.MediaTypeImageManifest, encode(p.t, ocispec.Manifest{Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ocispec.MediaTypeImageManifest, Config: ocispec.Descriptor{MediaType: ocispec.MediaTypeImageConfig, Digest: godigest.FromBytes(config), Size: int64(len(config))}}))
+}
+
 // scanner stands for syft. It notes what it was asked for, and files have to exist.
 type scanner struct {
 	sync.Mutex
@@ -100,6 +108,9 @@ func TestAttestedArtifactsCanBeReleased(t *testing.T) {
 		"Bake images": {func(p *place, s *scanner) (map[string]string, error) {
 			built := map[string]string{"one": p.index(image+"/one", "", "", oci, "", both...), "two": p.index(image+"/two", "", "", oci, "", both...)}
 			return built, nil // The release signs them.
+		}, planned(product.Images, "", version, product.Target{Name: "app", Kind: "bake"}), record.Images, 0, 0},
+		"Bake images with and without an index": {func(p *place, s *scanner) (map[string]string, error) {
+			return map[string]string{"one": p.index(image+"/one", "", "", oci, "", both...), "two": p.single(image+"/two", "linux", "amd64")}, nil
 		}, planned(product.Images, "", version, product.Target{Name: "app", Kind: "bake"}), record.Images, 0, 0},
 		"Worker and image": {func(p *place, s *scanner) (map[string]string, error) {
 			built := map[string]string{"worker": image + "/worker@" + p.manifest(image+"/worker", workerType, "code"),

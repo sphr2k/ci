@@ -15,10 +15,10 @@ name: Plan and roll out a deployment
 # A pull request shows the plan and gets read access only. Merging it is the approval. The run on main applies the
 # plan, waits until the target is healthy and starts the update run again. The repository's files decide what runs:
 #
-# - stacks/*/tofu: every changed OpenTofu stack in its own job, through tf-via-pr. scripts/tofu_stack.py knows the
+# - stacks/*/tofu: every changed OpenTofu stack in its own job, through tf-via-pr. internal/stack knows the
 #   layout of a stack. Its state is <stack>/terraform.tfstate in the backend that all stacks share, and each
 #   successful apply copies it to _backup/<stack>/.
-# - platform.yaml: manifests that platformctl renders into the GitOps repository, see scripts/gitops.py.
+# - platform.yaml: manifests that platformctl renders into the GitOps repository, see internal/gitops.
 #
 # Forge accepts this workflow for the callers in its policy and derives the rights from the event.
 on:
@@ -55,9 +55,9 @@ jobs:
           fetch-depth: 2
           path: source
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - id: select
-        working-directory: source
-        run: python3 -B ../.ci/scripts/tofu_stack.py select
+        run: cictl stack select --repo source
 
   # The checks of a GitOps repository need platformctl, so its own job runs them.
   check:
@@ -86,7 +86,7 @@ jobs:
     name: ${{ matrix.stack }}
     runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
     timeout-minutes: 40
-    # The stack's setup and rollout scripts lease through the same client, for this stack.
+    # cictl leases for this stack.
     env:
       FORGE_ORIGIN: ${{ vars.FORGE_ORIGIN }}
       FORGE_STACK: ${{ matrix.stack }}
@@ -111,8 +111,9 @@ jobs:
       # GHCR refuses OpenTofu's first request without a login, even when it installs a public provider.
       - uses: ./.ci/actions/setup
         with:
-          tools: opentofu gh oras
+          tools: opentofu gh
           registry: true
+      - uses: ./.ci/actions/cictl
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ github.sha }}
@@ -122,23 +123,18 @@ jobs:
         id: mode
         env:
           GH_TOKEN: ${{ github.token }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python3 -B .ci/scripts/tofu_stack.py mode
+        run: cictl stack mode
       # The Forge policy decides what this stack and event may hold. A pull request only reads.
       - name: Lease the stack's credentials
-        uses: ./.ci/actions/forge
-        with:
-          origin: ${{ vars.FORGE_ORIGIN }}
-          stack: ${{ matrix.stack }}
-          r2-prefix: ${{ matrix.stack }}/
-          secrets: TOFU_PLAN_PASSPHRASE
+        env:
+          FORGE_R2_PREFIX: ${{ matrix.stack }}/
+          FORGE_SECRETS: TOFU_PLAN_PASSPHRASE
+        run: cictl forge
       - name: Prepare the stack
-        working-directory: source
         env:
           GH_TOKEN: ${{ github.token }}
-          COMMAND: ${{ steps.mode.outputs.command }}
-          STACK: ${{ matrix.stack }}
-        run: python3 -B ../.ci/scripts/tofu_stack.py setup "$COMMAND"
+          APPLY: ${{ steps.mode.outputs.command == 'apply' }}
+        run: cictl stack setup --repo source --apply="$APPLY"
       - id: tofu
         uses: noise-rest/tf-via-pr@e9a2a7713c2b210c6fe6c9668121ea7e2c7e351a # v13.7.11
         with:
@@ -156,38 +152,16 @@ jobs:
           expand-diff: true
       - name: Refuse deletions, and changes beyond a release that would merge on their own
         if: steps.mode.outputs.command == 'plan'
-        env:
-          BRANCH: ${{ github.head_ref }}
-          LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
-          STACK: ${{ matrix.stack }}
-        working-directory: source
-        run: python3 -B ../.ci/scripts/tofu_stack.py review
-      - name: Read the applied state
-        id: state
+        run: cictl stack review --repo source
+      # Reads the applied state, and leases write access to the backup directory only for the copy.
+      - name: Copy the applied state
         if: steps.mode.outputs.command == 'apply'
-        env:
-          ROOT: source/stacks/${{ matrix.stack }}/tofu
-          STACK: ${{ matrix.stack }}
-        run: python3 .ci/scripts/state_backup.py pull "$ROOT" "$STACK"
-      - name: Lease write access to the backup directory only
-        if: steps.state.outcome == 'success'
-        uses: ./.ci/actions/forge
-        with:
-          origin: ${{ vars.FORGE_ORIGIN }}
-          types: cloudflare-r2
-          stack: ${{ matrix.stack }}
-          r2-prefix: _backup/${{ matrix.stack }}/
-      - name: Write the state copy
-        if: steps.state.outcome == 'success'
-        env:
-          ROOT: source/stacks/${{ matrix.stack }}/tofu
-          STACK: ${{ matrix.stack }}
-        run: python3 .ci/scripts/state_backup.py push "$ROOT" "$STACK"
+        run: cictl stack backup --repo source
       - name: Remove local plan and credentials
         if: always()
         env:
           ROOT: source/stacks/${{ matrix.stack }}/tofu
-        run: rm -rf "$ROOT/tfplan" "$RUNNER_TEMP/state-backup"
+        run: rm -f "$ROOT/tfplan"
 
   gitops:
     needs: select
@@ -218,6 +192,7 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - uses: ./.ci/actions/setup
         with:
           registry: true
@@ -229,15 +204,16 @@ jobs:
       - if: github.event_name == 'pull_request'
         working-directory: source
         env:
-          BRANCH: ${{ github.head_ref }}
+          GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 -B ../.ci/scripts/gitops.py plan
+        run: cictl gitops plan
       - if: github.event_name == 'push'
         working-directory: source
         env:
           ARGOCD_STATUS_URL: ${{ vars.ARGOCD_STATUS_URL }}
+          GH_TOKEN: ${{ github.token }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: python3 -B ../.ci/scripts/gitops.py apply
+        run: cictl gitops apply
 
   # The one required check. A skipped job has nothing to say, a failed or cancelled one stops the merge.
   result:

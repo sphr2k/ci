@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/sphr2k/ci/internal/product"
 )
@@ -35,7 +36,7 @@ type Job struct {
 type Artifact struct {
 	// Artifact is its name in the release.
 	Artifact string `json:"artifact"`
-	// Name of the binary or the provider.
+	// Name of the binary, or of the provider without its prefix.
 	Name string `json:"name"`
 	// Path is the Go package or the module.
 	Path string `json:"path"`
@@ -71,6 +72,7 @@ func (p Plan) Jobs() (map[product.Kind][]Job, error) {
 			case target.Kind == "cli":
 				job.CLI = append(job.CLI, artifact)
 			case target.Kind == "provider":
+				artifact.Name = strings.TrimPrefix(target.Name, product.Provider)
 				job.Providers = append(job.Providers, artifact)
 			case target.Kind == "image" && item.Kind == product.Go:
 				job.Images = append(job.Images, artifact)

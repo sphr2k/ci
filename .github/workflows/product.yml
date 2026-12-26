@@ -12,29 +12,30 @@ name: Check, build and release a product
 #
 # title.yml checks the title of a pull request. It has a caller of its own, so an edit does not start this workflow.
 #
-# scripts/release/product.py decides what runs. It describes product.toml, where a repository says what does not
-# follow from its files. The called workflows sign, so their names are the identities that consumers trust.
+# `cictl plan` decides what runs, from the event, the files and product.toml. The workflows only follow the plan. The
+# called ones sign, so their names are the identities that consumers trust.
 on:
   workflow_call:
 permissions: {}
 jobs:
-  select:
+  plan:
     runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
-      contents: read
+      # GitHub hides draft releases from contents-read tokens. A draft is a version that is not published yet.
+      contents: write
     outputs:
-      workers: ${{ steps.select.outputs.workers }}
-      images: ${{ steps.select.outputs.images }}
-      go: ${{ steps.select.outputs.go }}
-      data: ${{ steps.select.outputs.data }}
-      check: ${{ steps.select.outputs.check }}
+      go: ${{ steps.plan.outputs.go }}
+      workers: ${{ steps.plan.outputs.workers }}
+      images: ${{ steps.plan.outputs.images }}
+      data: ${{ steps.plan.outputs.data }}
+      check: ${{ steps.plan.outputs.check }}
     steps:
-      # A pull request is compared with the first parent of its merge commit.
+      # A pull request is compared with the first parent of its merge commit, a version with the one before it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           path: source
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || 0 }}
           persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -42,79 +43,75 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
-      - id: select
-        working-directory: source
-        run: python3 -B ../.ci/scripts/release/product.py
+      - uses: ./.ci/actions/cictl
+      - if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: cictl inventory > "$RUNNER_TEMP/inventory.json"
+      - id: plan
+        env:
+          INVENTORY: ${{ github.event_name != 'pull_request' && format('{0}/inventory.json', runner.temp) || '' }}
+        run: cictl plan --repo source --inventory "$INVENTORY" --outputs
 
-  workers:
-    needs: select
-    if: needs.select.outputs.workers != ''
-    permissions:
-      contents: write
-      packages: write
-      id-token: write
-      attestations: read
-    uses: ./.github/workflows/worker.yml
-    with:
-      image: ${{ fromJSON(needs.select.outputs.workers).image }}
-      image-bake-file: ${{ fromJSON(needs.select.outputs.workers).image-bake-file }}
-      image-smoke-entrypoint: ${{ fromJSON(needs.select.outputs.workers).image-smoke-entrypoint }}
-      image-smoke-argument: ${{ fromJSON(needs.select.outputs.workers).image-smoke-argument }}
-      shipped-paths: ${{ fromJSON(needs.select.outputs.workers).shipped-paths }}
-
+  # A product that cannot be planned fails the job above. The others run nevertheless.
   go:
-    needs: select
-    if: needs.select.outputs.go != '[]'
+    needs: plan
+    if: "!cancelled() && needs.plan.outputs.go != '' && needs.plan.outputs.go != '[]'"
+    name: ${{ matrix.job.name }}
     strategy:
       fail-fast: false
       matrix:
-        product: ${{ fromJSON(needs.select.outputs.go) }}
+        job: ${{ fromJSON(needs.plan.outputs.go) }}
     permissions:
       contents: write
       packages: write
       id-token: write
     uses: ./.github/workflows/go.yml
     with:
-      product: ${{ matrix.product.product }}
-      directory: ${{ matrix.product.directory }}
-      cli: ${{ matrix.product.cli }}
-      images: ${{ matrix.product.images }}
-      provider: ${{ matrix.product.provider }}
-      not-shipped: ${{ matrix.product.not-shipped }}
+      job: ${{ toJSON(matrix.job) }}
+
+  workers:
+    needs: plan
+    if: "!cancelled() && needs.plan.outputs.workers != '' && needs.plan.outputs.workers != '[]'"
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/packages.yml
+    with:
+      job: ${{ toJSON(fromJSON(needs.plan.outputs.workers)[0]) }}
 
   images:
-    needs: select
-    if: needs.select.outputs.images != ''
+    needs: plan
+    if: "!cancelled() && needs.plan.outputs.images != '' && needs.plan.outputs.images != '[]'"
     permissions:
       contents: write
       packages: write
       id-token: write
     uses: ./.github/workflows/images.yml
     with:
-      bake-file: ${{ fromJSON(needs.select.outputs.images).bake-file }}
-      shipped-paths: ${{ fromJSON(needs.select.outputs.images).shipped-paths }}
-      initial-version: ${{ fromJSON(needs.select.outputs.images).initial-version }}
+      job: ${{ toJSON(fromJSON(needs.plan.outputs.images)[0]) }}
 
   data:
-    needs: select
-    if: needs.select.outputs.data != '[]'
+    needs: plan
+    if: "!cancelled() && needs.plan.outputs.data != '' && needs.plan.outputs.data != '[]'"
+    name: ${{ matrix.job.name }}
     strategy:
       fail-fast: false
       matrix:
-        data: ${{ fromJSON(needs.select.outputs.data) }}
+        job: ${{ fromJSON(needs.plan.outputs.data) }}
     permissions:
-      contents: read
+      contents: write
       packages: write
       id-token: write
-      attestations: read
-    uses: ./.github/workflows/data.yml
+    uses: ./.github/workflows/packages.yml
     with:
-      name: ${{ matrix.data.name }}
-      directory: ${{ matrix.data.directory }}
+      job: ${{ toJSON(matrix.job) }}
 
+  # Without a product, the repository still has its own checks.
   check:
-    needs: select
-    if: needs.select.outputs.check == 'true'
+    needs: plan
+    if: "!cancelled() && needs.plan.outputs.check == 'true'"
     runs-on: ${{ vars.RUNNER_MEDIUM || 'ubuntu-24.04' }}
     timeout-minutes: 30
     permissions:
@@ -131,7 +128,7 @@ jobs:
   # The required check of everything that runs. A skipped job has nothing to say, a failed or cancelled one stops the
   # merge.
   result:
-    needs: [select, workers, go, images, data, check]
+    needs: [plan, go, workers, images, data, check]
     if: always()
     runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
     timeout-minutes: 5

@@ -1,37 +1,24 @@
-name: Qualify a continuous OCI release
+name: Release Workers or data
+# Signs the record of the new packages and moves the channel to it. Workers also get a version.
 on:
   workflow_call:
     inputs:
-      record:
+      job:
+        description: JSON object with the plan of one product, see internal/plan/jobs.go
         type: string
         required: true
-      policy:
-        type: string
-        required: true
-      candidates:
-        description: JSON object of additional named immutable component descriptors
-        type: string
-        default: '{}'
-    outputs:
-      digest:
-        value: ${{ jobs.qualify.outputs.digest }}
 permissions: {}
 jobs:
-  qualify:
-    if: >-
-      github.ref == 'refs/heads/main' && github.ref_protected && !github.event.repository.private &&
-      (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+  release:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     concurrency:
       group: oci-continuous-release-main
       cancel-in-progress: false
     permissions:
-      contents: read
+      contents: write
       packages: write
       id-token: write
-    outputs:
-      digest: ${{ steps.stage.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -39,17 +26,19 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - uses: ./.ci/actions/setup
         with:
-          tools: gh oras
           registry: true
-          signing: true
-      - id: stage
+      # Evidence belongs to one attempt. "Re-run failed jobs" finds no complete set here and fails, "Re-run all jobs" works.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: candidate-${{ github.run_attempt }}-${{ fromJSON(inputs.job).name }}.*
+          merge-multiple: true
+          path: candidates
+      - id: release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_POLICY: ${{ inputs.policy }}
-          RELEASE_RECORD: ${{ inputs.record }}
-          RELEASE_CANDIDATES: ${{ inputs.candidates }}
-          QUALIFIER_SHA: ${{ job.workflow_sha }}
-          QUALIFIER_WORKFLOW: ${{ job.workflow_repository }}/${{ job.workflow_file_path }}
-        run: python3 -B .ci/scripts/release/qualify.py
+          PLAN: ${{ toJSON(fromJSON(inputs.job).plan) }}
+          PRODUCT: ${{ fromJSON(inputs.job).plan.products[0].name }}
+        run: mkdir -p candidates && cictl release --product "$PRODUCT" --artifacts candidates

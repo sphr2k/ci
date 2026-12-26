@@ -23,10 +23,10 @@ import (
 // Mode is what a run does with a stack.
 type Mode struct {
 	// Command is plan or apply.
-	Command string `json:"command"`
+	Command string
 	// PullRequest has the plan. It is 0 for a commit without one.
-	PullRequest int    `json:"pullRequest,omitempty"`
-	Reason      string `json:"reason"`
+	PullRequest int
+	Reason      string
 }
 
 // Decide says what a run on main does. An apply needs a merged pull request whose tip was planned: merging it is the

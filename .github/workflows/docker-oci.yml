@@ -1,142 +1,58 @@
-name: Docker Bake OCI
+name: Build and sign the image of the Workers
 on:
   workflow_call:
     inputs:
-      build-timeout-minutes:
-        type: number
-        default: 30
-      bake-file:
-        type: string
-        default: docker-bake.hcl
-      target:
-        type: string
-        default: image
-      image-name:
+      job:
+        description: JSON object with the plan of one product, see internal/plan/jobs.go
         type: string
         required: true
-      smoke-argument:
-        type: string
-        default: --version
-      smoke-entrypoint:
-        type: string
-        default: ''
-      platforms:
-        type: string
-        default: linux/amd64,linux/arm64
-      evidence-policy:
-        description: Continuous release policy; empty disables image evidence
-        type: string
-        default: ''
-      publish-on-dispatch:
-        type: boolean
-        default: false
-    outputs:
-      candidate:
-        value: ${{ jobs.evidence.outputs.candidate }}
-      image:
-        value: ${{ jobs.publish.outputs.image }}
-      digest:
-        value: ${{ jobs.publish.outputs.digest }}
 permissions: {}
 jobs:
   build:
-    name: build (${{ matrix.arch }})
-    strategy:
-      matrix:
-        arch: ${{ fromJSON(inputs.platforms == 'linux/amd64,linux/arm64' && '["amd64","arm64"]' || inputs.platforms == 'linux/arm64' && '["arm64"]' || '["amd64"]') }}
-    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
-    timeout-minutes: ${{ inputs.build-timeout-minutes }}
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          persist-credentials: false
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
-      - uses: docker/bake-action@5be5f02ff8819ecd3092ea6b2e6261c31774f2b4
-        with:
-          source: .
-          files: ${{ inputs.bake-file }}
-          targets: ${{ inputs.target }}
-          provenance: ${{ inputs.evidence-policy != '' && 'false' || 'mode=min' }}
-          set: |
-            *.platform=linux/${{ matrix.arch }}
-            *.output=type=oci,dest=image.tar
-            *.cache-from=type=gha,scope=${{ inputs.image-name }}-${{ matrix.arch }}
-            *.cache-to=type=gha,scope=${{ inputs.image-name }}-${{ matrix.arch }},mode=max
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - name: Preserve the runtime index as the published root
-        if: inputs.evidence-policy != ''
-        run: python3 -B .ci/scripts/release/wrap_image_archive.py image.tar
-      - name: Start the image from the OCI archive
-        env:
-          PLATFORM: linux/${{ matrix.arch }}
-          SMOKE_ARGUMENT: ${{ inputs.smoke-argument }}
-          SMOKE_ENTRYPOINT: ${{ inputs.smoke-entrypoint }}
-        run: python3 -B .ci/scripts/publish_image.py smoke image.tar
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish-on-dispatch)) && github.ref == 'refs/heads/main' && !github.event.repository.private
-        with:
-          name: docker-oci-${{ inputs.image-name }}-${{ matrix.arch }}
-          path: image.tar
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 1
-  publish:
-    needs: build
-    if: (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish-on-dispatch)) && github.ref == 'refs/heads/main' && !github.event.repository.private
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
-    outputs:
-      image: ${{ steps.publish.outputs.image }}
-      digest: ${{ steps.publish.outputs.digest }}
+    env:
+      PLAN: ${{ toJSON(fromJSON(inputs.job).plan) }}
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: contains(inputs.platforms, 'linux/amd64')
+      # The Bake file names its context from the root of the repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          name: docker-oci-${{ inputs.image-name }}-amd64
-          path: ${{ runner.temp }}/amd64
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
-        if: contains(inputs.platforms, 'linux/arm64')
-        with:
-          name: docker-oci-${{ inputs.image-name }}-arm64
-          path: ${{ runner.temp }}/arm64
+          persist-credentials: false
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - uses: ./.ci/actions/setup
         with:
           registry: true
-      - name: Publish the tested OCI archives
-        id: publish
-        env:
-          IMAGE_NAME: ${{ inputs.image-name }}
-          PLATFORMS: ${{ inputs.platforms }}
-        run: python3 -B .ci/scripts/publish_image.py publish "$RUNNER_TEMP"
-  evidence:
-    needs: [build, publish]
-    if: >-
-      inputs.evidence-policy != '' && inputs.platforms == 'linux/amd64' &&
-      github.ref_protected && needs.build.result == 'success' && needs.publish.result == 'success'
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - if: github.event_name == 'pull_request'
+        run: cictl container load
+      - if: github.event_name != 'pull_request'
+        run: cictl container push > container.json
+      - if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: container-${{ github.run_attempt }}
+          path: container.json
+          if-no-files-found: error
+          retention-days: 1
+  # Never runs the caller's code.
+  sign:
+    needs: build
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
       contents: read
       packages: write
       id-token: write
-    outputs:
-      candidate: ${{ steps.identity.outputs.descriptor }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -144,36 +60,20 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - uses: ./.ci/actions/setup
         with:
-          tools: oras syft gh
+          tools: syft
           registry: true
-      - name: Validate published candidate
-        id: identity
-        env:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: container-${{ github.run_attempt }}
+      - env:
           GH_TOKEN: ${{ github.token }}
-          BUILDER_REF: ${{ job.workflow_ref }}
-          BUILDER_SHA: ${{ job.workflow_sha }}
-          RELEASE_POLICY: ${{ inputs.evidence-policy }}
-          COMPONENT: ${{ inputs.image-name }}
-          IMAGE_REPOSITORY: ${{ needs.publish.outputs.image }}
-          IMAGE_DIGEST: ${{ needs.publish.outputs.digest }}
-        run: python3 -B .ci/scripts/release/image_build.py
-      - uses: ./.ci/actions/oci-evidence
+        run: cictl attest --artifacts container.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          revision: ${{ job.workflow_sha }}
-          kind: docker-image
-          image: ${{ needs.publish.outputs.image }}
-          root: ${{ needs.publish.outputs.digest }}
-          subject: ${{ fromJSON(steps.identity.outputs.descriptor).platforms['linux/amd64'] }}
-          platform: linux/amd64
-          workflow: ${{ job.workflow_ref }}
-      - uses: ./.ci/actions/oci-evidence
-        with:
-          revision: ${{ job.workflow_sha }}
-          kind: docker-image
-          image: ${{ needs.publish.outputs.image }}
-          root: ${{ needs.publish.outputs.digest }}
-          subject: ${{ needs.publish.outputs.digest }}
-          platform: index
-          workflow: ${{ job.workflow_ref }}
+          name: candidate-${{ github.run_attempt }}-${{ fromJSON(inputs.job).name }}.container
+          path: container.json
+          if-no-files-found: error
+          retention-days: 1

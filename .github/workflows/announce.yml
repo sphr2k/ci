@@ -16,7 +16,9 @@ jobs:
         with:
           repository: ${{ job.workflow_repository }}
           ref: ${{ job.workflow_sha }}
+          path: .ci
           persist-credentials: false
+      - uses: ./.ci/actions/cictl
       - env:
           FORGE_ORIGIN: ${{ vars.FORGE_ORIGIN }}
-        run: python3 -B scripts/release/announce.py
+        run: cictl announce

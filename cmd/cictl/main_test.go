@@ -157,6 +157,23 @@ func TestAJobGetsItsPlanFromTheEnvironment(t *testing.T) {
 	}
 }
 
+func TestAttestNeedsArtifactsAndAJob(t *testing.T) {
+	for text, want := range map[string]string{"{}": "nothing to attest", `{"cli":"ghcr.io/a@sha256:1"}`: "id-token: write"} {
+		if _, _, err := cictl(nil, "attest", "--artifacts", saveText(t, text)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", text, err, want)
+		}
+	}
+}
+
+func saveText(t *testing.T, text string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "input.json")
+	if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
 func TestImagesNeedsACommand(t *testing.T) {
 	for _, args := range [][]string{{"images"}, {"images", "publish"}} {
 		if out, _, err := cictl(nil, args...); err == nil || out != "" {

@@ -1,249 +1,135 @@
 name: Check and release a Go product
+# Runs the job that `cictl plan` has written for one product, see internal/plan/jobs.go. Building starts beside the checks.
+# Nothing is published or signed before they have passed.
 on:
   workflow_call:
     inputs:
-      cli:
-        description: Go package released as a command-line tool, such as ./cmd/app
+      job:
+        description: JSON object with what to run
         type: string
-        default: ''
-      images:
-        description: Go packages released as container images, separated by spaces
-        type: string
-        default: ''
-      provider:
-        description: >-
-          OpenTofu provider released on its own, such as quadlet. The module is its builder:
-          -check runs all tests, -version X.Y.Z -output FILE builds the provider for GOOS and GOARCH
-        type: string
-        default: ''
-      directory:
-        description: Module directory
-        type: string
-        default: .
-      product:
-        description: Name of one of several products in this repository. Its tags are PRODUCT/vX.Y.Z, its images lie below the repository
-        type: string
-        default: ''
-      not-shipped:
-        description: Further paths in the module that do not release a version, separated by spaces
-        type: string
-        default: ''
-    outputs:
-      version:
-        description: Released version. Empty if this run released nothing
-        value: ${{ jobs.release.outputs.version }}
+        required: true
 permissions: {}
 # The caller sets no concurrency of its own. A second group with this name would block the run.
 concurrency:
-  group: go-${{ inputs.product }}-${{ github.event.pull_request.number || github.ref }}
+  group: go-${{ fromJSON(inputs.job).name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  targets:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      binary: ${{ steps.targets.outputs.binary }}
-      cli: ${{ steps.targets.outputs.cli }}
-      images: ${{ steps.targets.outputs.images }}
-      artifacts: ${{ steps.targets.outputs.artifacts }}
-      provider: ${{ steps.targets.outputs.provider }}
-      shared: ${{ steps.targets.outputs.shared }}
-      products: ${{ steps.targets.outputs.products }}
-      shipped-paths: ${{ steps.targets.outputs.shipped-paths }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - id: targets
-        env:
-          DIRECTORY: ${{ inputs.directory }}
-          PRODUCT: ${{ inputs.product }}
-          CLI: ${{ inputs.cli }}
-          IMAGES: ${{ inputs.images }}
-          PROVIDER: ${{ inputs.provider }}
-          NOT_SHIPPED: ${{ inputs.not-shipped }}
-        run: python3 -B .ci/scripts/release/go_targets.py settings
-
-  plan:
-    needs: targets
-    permissions:
-      # GitHub hides draft releases from contents-read tokens.
-      contents: write
-    uses: ./.github/workflows/release-plan.yml
-    with:
-      product: ${{ inputs.product }}
-      shipped-paths: ${{ needs.targets.outputs.shipped-paths }}
-
-  # Several targets share one module check. Pull requests check and build only what they affect.
-  changes:
-    needs: targets
-    if: github.event_name == 'pull_request' && needs.targets.outputs.shared == 'true'
-    permissions:
-      contents: read
-    uses: ./.github/workflows/go-affected.yml
-    with:
-      directory: ${{ inputs.directory }}
-      products: ${{ needs.targets.outputs.products }}
-  checks:
-    needs: [targets, changes]
-    # The CLI workflow already runs the module checks.
-    if: >-
-      needs.changes.outputs.check != '[]' &&
-      !(needs.targets.outputs.cli != '' && contains(fromJSON(needs.changes.outputs.build), needs.targets.outputs.binary))
-    permissions:
-      contents: read
-    uses: ./.github/workflows/go-check.yml
-    with:
-      directory: ${{ inputs.directory }}
-  proof:
-    needs: [targets, plan]
-    if: needs.targets.outputs.shared == 'true' && needs.plan.outputs.mode == 'build'
+  check:
+    if: fromJSON(inputs.job).check
     permissions:
       contents: read
       packages: write
       id-token: write
     uses: ./.github/workflows/go-module-proof.yml
     with:
-      directory: ${{ inputs.directory }}
+      directory: ${{ fromJSON(inputs.job).directory }}
 
-  # Builds and smoke-tests beside the proof. Only the cli job waits for it.
-  cli-build:
-    needs: [targets, plan]
-    if: needs.targets.outputs.shared == 'true' && needs.targets.outputs.cli != '' && needs.plan.outputs.mode == 'build'
+  cli:
+    if: fromJSON(inputs.job).cli[0] != null
     # GitHub checks every job of the called workflow against these, also skipped ones.
     permissions:
-      contents: write
+      contents: read
       packages: write
       id-token: write
     uses: ./.github/workflows/go-cli.yml
     with:
-      binary: ${{ needs.targets.outputs.binary }}
-      directory: ${{ inputs.directory }}
-      target: ${{ needs.targets.outputs.cli }}
-      build-only: true
-      version: ${{ needs.plan.outputs.version }}
-  cli:
-    needs: [targets, plan, changes, proof, cli-build]
-    if: >-
-      !cancelled() && needs.plan.result == 'success' && needs.targets.outputs.cli != '' &&
-      ((needs.targets.outputs.shared == 'false' &&
-        (github.event_name == 'pull_request' || needs.plan.outputs.mode == 'build')) ||
-       (needs.changes.result == 'success' &&
-        contains(fromJSON(needs.changes.outputs.build), needs.targets.outputs.binary)) ||
-       (needs.proof.result == 'success' && needs.cli-build.result == 'success'))
+      product: ${{ fromJSON(inputs.job).name }}
+      directory: ${{ fromJSON(inputs.job).directory }}
+      name: ${{ fromJSON(inputs.job).cli[0].name }}
+      target: ${{ fromJSON(inputs.job).cli[0].path }}
+      version: ${{ fromJSON(inputs.job).version }}
+  cli-publish:
+    needs: [check, cli]
+    if: fromJSON(inputs.job).version != ''
     permissions:
-      contents: write
+      contents: read
       packages: write
       id-token: write
     uses: ./.github/workflows/go-cli.yml
     with:
-      binary: ${{ needs.targets.outputs.binary }}
-      directory: ${{ inputs.directory }}
-      target: ${{ needs.targets.outputs.cli }}
-      archives-id: ${{ needs.cli-build.outputs.archives-id }}
-      require-source-check-proof: ${{ needs.targets.outputs.shared == 'true' && github.event_name != 'pull_request' }}
-      source-check-proof: ${{ needs.proof.outputs.proof }}
-      version: ${{ needs.plan.outputs.version }}
+      publish: true
+      product: ${{ fromJSON(inputs.job).name }}
+      directory: ${{ fromJSON(inputs.job).directory }}
+      name: ${{ fromJSON(inputs.job).cli[0].name }}
+      target: ${{ fromJSON(inputs.job).cli[0].path }}
+      version: ${{ fromJSON(inputs.job).version }}
 
-  images:
-    needs: [targets, plan, proof]
-    if: >-
-      !cancelled() && needs.plan.result == 'success' && needs.targets.outputs.images != '[]' &&
-      ((needs.targets.outputs.shared == 'false' &&
-        (github.event_name == 'pull_request' || needs.plan.outputs.mode == 'build')) ||
-       needs.proof.result == 'success')
+  # A pull request builds no images. They contain the module that the checks compile.
+  image:
+    if: fromJSON(inputs.job).images[0] != null
+    name: ${{ matrix.image.name }}
     strategy:
       fail-fast: false
       matrix:
-        image: ${{ fromJSON(needs.targets.outputs.images) }}
+        image: ${{ fromJSON(inputs.job).images }}
     permissions:
       contents: read
       packages: write
       id-token: write
     uses: ./.github/workflows/go-oci.yml
     with:
-      directory: ${{ inputs.directory }}
-      target: ${{ matrix.image.target }}
-      image-name: ${{ matrix.image.name }}
-      product: ${{ inputs.product }}
-      require-source-check-proof: ${{ needs.targets.outputs.shared == 'true' }}
-      source-check-proof: ${{ needs.proof.outputs.proof }}
-      version: ${{ needs.plan.outputs.version }}
-  # Outputs of a matrix job overwrite each other, so every image leaves its digest in an artifact.
-  digests:
-    needs: [targets, plan, images]
-    if: "!cancelled() && needs.images.result == 'success' && needs.plan.outputs.mode == 'build'"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
+      product: ${{ fromJSON(inputs.job).name }}
+      directory: ${{ fromJSON(inputs.job).directory }}
+      name: ${{ matrix.image.artifact }}
+      target: ${{ matrix.image.path }}
+      version: ${{ fromJSON(inputs.job).version }}
+  image-publish:
+    needs: [check, image]
+    name: ${{ matrix.image.name }} publish
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ${{ fromJSON(inputs.job).images }}
     permissions:
       contents: read
-    outputs:
-      images: ${{ steps.digests.outputs.images }}
-      runtime-image: ${{ steps.digests.outputs.runtime-image }}
-      runtime-digest: ${{ steps.digests.outputs.runtime-digest }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-        with:
-          repository: ${{ job.workflow_repository }}
-          ref: ${{ job.workflow_sha }}
-          path: .ci
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
-        with:
-          # Evidence belongs to one attempt. "Re-run failed jobs" finds no complete set here and fails, "Re-run all jobs" works.
-          pattern: go-oci-candidate-${{ github.run_attempt }}-${{ inputs.product }}.*
-          merge-multiple: true
-          path: candidates
-      - id: digests
-        env:
-          IMAGES: ${{ needs.targets.outputs.images }}
-        run: python3 -B .ci/scripts/release/go_targets.py collect candidates
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/go-oci.yml
+    with:
+      publish: true
+      product: ${{ fromJSON(inputs.job).name }}
+      directory: ${{ fromJSON(inputs.job).directory }}
+      name: ${{ matrix.image.artifact }}
+      target: ${{ matrix.image.path }}
+      version: ${{ fromJSON(inputs.job).version }}
 
   provider:
-    needs: [targets, plan]
-    if: >-
-      !cancelled() && needs.plan.result == 'success' && needs.targets.outputs.provider != '' &&
-      (github.event_name == 'pull_request' || needs.plan.outputs.mode == 'build')
+    if: fromJSON(inputs.job).providers[0] != null
     permissions:
       contents: read
       packages: write
       id-token: write
     uses: ./.github/workflows/go-tofu-provider.yml
     with:
-      directory: ${{ inputs.directory }}
-      provider: ${{ needs.targets.outputs.provider }}
-      version: ${{ needs.plan.outputs.version }}
+      product: ${{ fromJSON(inputs.job).name }}
+      directory: ${{ fromJSON(inputs.job).directory }}
+      name: ${{ fromJSON(inputs.job).providers[0].name }}
+      version: ${{ fromJSON(inputs.job).version }}
+  provider-publish:
+    needs: [check, provider]
+    if: fromJSON(inputs.job).version != ''
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/go-tofu-provider.yml
+    with:
+      publish: true
+      product: ${{ fromJSON(inputs.job).name }}
+      directory: ${{ fromJSON(inputs.job).directory }}
+      name: ${{ fromJSON(inputs.job).providers[0].name }}
+      version: ${{ fromJSON(inputs.job).version }}
 
+  # An interrupted release has nothing to build and is only completed here.
   release:
-    needs: [targets, plan, cli, digests, provider]
+    needs: [check, cli-publish, image-publish, provider-publish]
     if: >-
-      !cancelled() && needs.plan.result == 'success' &&
-      (needs.plan.outputs.mode == 'recover' ||
-       (needs.plan.outputs.mode == 'build' &&
-        (needs.targets.outputs.cli == '' || needs.cli.result == 'success') &&
-        (needs.targets.outputs.provider == '' || needs.provider.result == 'success') &&
-        (needs.targets.outputs.images == '[]' || needs.digests.result == 'success')))
+      !cancelled() && fromJSON(inputs.job).release &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
     permissions:
       contents: write
       packages: write
       id-token: write
     uses: ./.github/workflows/release-finalize.yml
     with:
-      binary: ${{ needs.targets.outputs.binary }}
-      product: ${{ inputs.product }}
-      artifacts: ${{ needs.targets.outputs.artifacts }}
-      cli-image: ${{ needs.cli.outputs.image }}
-      cli-digest: ${{ needs.cli.outputs.digest }}
-      runtime-image: ${{ needs.digests.outputs.runtime-image }}
-      runtime-digest: ${{ needs.digests.outputs.runtime-digest }}
-      images: ${{ needs.digests.outputs.images || needs.provider.outputs.images || '{}' }}
-      version: ${{ needs.plan.outputs.version }}
-      release-id: ${{ needs.plan.outputs.release-id }}
-      previous-version: ${{ needs.plan.outputs.previous-version }}
-      breaking: ${{ needs.plan.outputs.breaking }}
-      notes: ${{ needs.plan.outputs.notes }}
+      job: ${{ inputs.job }}

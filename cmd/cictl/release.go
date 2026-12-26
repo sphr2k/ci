@@ -7,10 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 
 	"github.com/google/go-github/v94/github"
 	"oras.land/oras-go/v2/registry/remote/credentials"
@@ -30,7 +33,7 @@ func runRelease(ctx context.Context, args []string, getenv func(string) string, 
 	flags.SetOutput(stderr)
 	planFile := flags.String("plan", "", "output of cictl plan. Default is the variable PLAN")
 	name := flags.String("product", "", "name of the product in the plan. The only product of a repository has none")
-	artifactsFile := flags.String("artifacts", "", "JSON object of artifact names and REPOSITORY@DIGEST. Completing a release needs none")
+	directory := flags.String("artifacts", "", "directory with what the build commands have printed, one file each. Completing a release needs none")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -38,11 +41,9 @@ func runRelease(ctx context.Context, args []string, getenv func(string) string, 
 	if err != nil {
 		return err
 	}
-	var artifacts map[string]string
-	if *artifactsFile != "" {
-		if err := read(*artifactsFile, &artifacts); err != nil {
-			return err
-		}
+	artifacts, err := deliver.Collect(*directory)
+	if err != nil {
+		return err
 	}
 	job, err := connect(ctx, getenv, stderr)
 	if err != nil {
@@ -64,12 +65,17 @@ func runRelease(ctx context.Context, args []string, getenv func(string) string, 
 func runAttest(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
 	flags := flag.NewFlagSet("attest", flag.ContinueOnError)
 	flags.SetOutput(stderr)
-	name := flags.String("name", "", "name of the artifact in the release")
-	image := flags.String("image", "", "the artifact as REPOSITORY@DIGEST")
+	file := flags.String("artifacts", "", "what the build command has printed")
 	version := flags.String("version", "", "version it was built as. An artifact of a channel has none")
-	document := flags.String("sbom", "", "SPDX 2.3 document of the artifact. Default is a scan with syft")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	var artifacts map[string]string
+	if err := read(*file, &artifacts); err != nil {
+		return err
+	}
+	if len(artifacts) == 0 {
+		return errors.New("there is nothing to attest")
 	}
 	job, err := connect(ctx, getenv, stderr)
 	if err != nil {
@@ -77,14 +83,16 @@ func runAttest(ctx context.Context, args []string, getenv func(string) string, s
 	}
 	defer job.close()
 	scan := func(ctx context.Context, source string) (json.RawMessage, error) {
-		if *document != "" {
-			return os.ReadFile(*document)
-		}
 		command := exec.CommandContext(ctx, "syft", "scan", source, "--output", "spdx-json")
 		command.Stderr = stderr
 		return command.Output()
 	}
-	return deliver.Attest(ctx, job.issuer, job.registry, job.Job, *name, *image, *version, scan)
+	for _, name := range slices.Sorted(maps.Keys(artifacts)) {
+		if err := deliver.Attest(ctx, job.issuer, job.registry, job.Job, name, artifacts[name], *version, scan); err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+	}
+	return nil
 }
 
 // runReceipt needs what attest needs, without syft. To verify, the docker login only has to read packages.

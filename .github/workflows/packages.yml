@@ -1,0 +1,82 @@
+name: Check and release Workers or data
+# Runs the job that `cictl plan` has written for one product, see internal/plan/jobs.go. Data is rebuilt on a schedule and has
+# a channel instead of a version. Its directory has a mise.toml with the tasks check and build. Build writes to dist.
+on:
+  workflow_call:
+    inputs:
+      job:
+        description: JSON object with what to run
+        type: string
+        required: true
+permissions: {}
+# The caller sets no concurrency of its own. A second group with this name would block the run.
+concurrency:
+  group: packages-${{ fromJSON(inputs.job).name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  check:
+    if: fromJSON(inputs.job).check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          path: source
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: ./.ci/actions/cictl
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          working_directory: source/${{ fromJSON(inputs.job).directory }}
+          cache: false
+      - working-directory: source/${{ fromJSON(inputs.job).directory }}
+        run: mise run check
+      # The release builds the same way.
+      - if: github.event_name == 'pull_request' && fromJSON(inputs.job).packages
+        env:
+          PLAN: ${{ toJSON(fromJSON(inputs.job).plan) }}
+          PRODUCT: ${{ fromJSON(inputs.job).plan.products[0].name }}
+        run: cictl build packages --product "$PRODUCT" --source source --directory "$RUNNER_TEMP/packages"
+
+  packages:
+    needs: check
+    if: github.event_name != 'pull_request' && fromJSON(inputs.job).packages
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/build-oci-packages.yml
+    with:
+      job: ${{ inputs.job }}
+
+  container:
+    needs: check
+    if: fromJSON(inputs.job).container
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/docker-oci.yml
+    with:
+      job: ${{ inputs.job }}
+
+  # An interrupted release has nothing to build and is only completed here.
+  release:
+    needs: [check, packages, container]
+    if: >-
+      !cancelled() && fromJSON(inputs.job).release &&
+      !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled')
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: ./.github/workflows/qualify-continuous.yml
+    with:
+      job: ${{ inputs.job }}

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -50,7 +51,7 @@ func runStack(ctx context.Context, args []string, getenv func(string) string, st
 	}
 	switch args[0] {
 	case "select":
-		return selectStacks(*directory, getenv("GITHUB_SHA"), stdout, stderr)
+		return selectStacks(*directory, getenv, stderr)
 	case "mode":
 		event, err := readDeployment(getenv)
 		if err != nil {
@@ -71,7 +72,15 @@ func runStack(ctx context.Context, args []string, getenv func(string) string, st
 				fmt.Fprintf(stderr, "::warning::Nothing is applied: %s.\n", mode.Reason)
 			}
 		}
-		return write(stdout, mode)
+		fmt.Fprintf(stderr, "%s: %s\n", mode.Command, mode.Reason)
+		return setOutputs(getenv, func(out io.Writer) error {
+			pull := ""
+			if mode.PullRequest != 0 {
+				pull = strconv.Itoa(mode.PullRequest)
+			}
+			_, err := fmt.Fprintf(out, "command=%s\npr=%s\n", mode.Command, pull)
+			return err
+		})
 	case "setup":
 		return setupStack(ctx, *directory, name, *apply, getenv, stdout)
 	case "review":
@@ -126,7 +135,8 @@ func readDeployment(getenv func(string) string) (event deployment, err error) {
 
 // selectStacks compares a commit with its first parent. In a pull request that is main, on main the state before the
 // merge.
-func selectStacks(directory, commit string, stdout, stderr io.Writer) error {
+func selectStacks(directory string, getenv func(string) string, stderr io.Writer) error {
+	commit := getenv("GITHUB_SHA")
 	repository, err := source.Open(directory)
 	if err != nil {
 		return err
@@ -146,10 +156,15 @@ func selectStacks(directory, commit string, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return write(stdout, struct {
-		stack.Selection
-		GitOps bool `json:"gitops"`
-	}{selection, gitops})
+	stacks, err := json.Marshal(selection.Stacks)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(stderr, "stacks: %s\nGitOps: %t\n", strings.Join(selection.Stacks, ", "), gitops)
+	return setOutputs(getenv, func(out io.Writer) error {
+		_, err := fmt.Fprintf(out, "stacks=%s\ngitops=%t\n", stacks, gitops)
+		return err
+	})
 }
 
 // setupStack completes the OpenTofu root and exports variables to the later steps. A plan also checks the pinned release. An

@@ -3,9 +3,12 @@ package deliver
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 
 	"github.com/sphr2k/ci/internal/attest"
@@ -86,7 +89,7 @@ func Release(ctx context.Context, to Place, job attest.Job, planned plan.Plan, n
 			candidate.Product = item.Name
 		}
 	}
-	components, err := match(item, artifacts)
+	components, err := Match(item, artifacts)
 	if err != nil {
 		return Result{}, err
 	}
@@ -146,8 +149,37 @@ func named(ctx context.Context, p release.Publisher, commit string, decision pla
 	return Result{decision.Version, source, record.Location(p.Repository) + "@" + digest}, nil
 }
 
-// match compares the built artifacts with the declared ones. A missing artifact stops the release, and an undeclared one too.
-func match(item plan.Product, artifacts map[string]string) (map[string]release.Component, error) {
+// Collect merges the files of several build jobs, each a JSON object of artifact names and REPOSITORY@DIGEST.
+func Collect(directory string) (map[string]string, error) {
+	result := map[string]string{}
+	if directory == "" {
+		return result, nil
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return nil, err
+	}
+	for _, entry := range entries {
+		text, err := os.ReadFile(filepath.Join(directory, entry.Name()))
+		if err != nil {
+			return nil, err
+		}
+		var built map[string]string
+		if err := json.Unmarshal(text, &built); err != nil {
+			return nil, fmt.Errorf("%s: %w", entry.Name(), err)
+		}
+		for name, image := range built {
+			if result[name] != "" {
+				return nil, fmt.Errorf("several jobs have built %s", name)
+			}
+			result[name] = image
+		}
+	}
+	return result, nil
+}
+
+// Match compares the built artifacts with the declared ones. A missing artifact stops the release, and an undeclared one too.
+func Match(item plan.Product, artifacts map[string]string) (map[string]release.Component, error) {
 	result := map[string]release.Component{}
 	for _, target := range item.Build {
 		if target.Kind == "bake" {

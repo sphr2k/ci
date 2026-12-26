@@ -1,0 +1,28 @@
+{
+  "artifacts": {
+    "runtime": {
+      "digest": "sha256:722b96837b9894a3d27f88b6e1cd90156eb410c353e5af25b05cb1a1604b56e3",
+      "mediaType": "application/vnd.oci.image.index.v1+json",
+      "platforms": {
+        "linux/amd64": "sha256:08011f4048e615d76e7a13149adc6210d5f3e08a9b09d424336c40909b887825",
+        "linux/arm64": "sha256:b825992d22577c8a2657823c5d8aa12a369dfa8e35960cc7ce24200024b0f7cc"
+      },
+      "repository": "ghcr.io/sphr2k/neonops",
+      "signer": {
+        "revision": "9d91d0394282f29d009762077dc503afbdc07d28",
+        "workflow": "sphr2k/ci/.github/workflows/go-oci.yml"
+      }
+    }
+  },
+  "breaking": false,
+  "evidence": {
+    "runAttempt": "1",
+    "runId": "51833606285"
+  },
+  "previousVersion": "v0.5.1",
+  "recordSigner": "9d91d0394282f29d009762077dc503afbdc07d28",
+  "schemaVersion": 1,
+  "sourceRef": "refs/heads/main",
+  "sourceRevision": "a64d17caebe2b6d2a077cf66206e4ff3567a5e49",
+  "version": "v0.5.2"
+}

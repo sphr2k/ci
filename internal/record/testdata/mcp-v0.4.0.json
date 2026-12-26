@@ -1,0 +1,243 @@
+{
+  "artifacts": {
+    "bring": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:f0ecdd80a19a7206fa7258e77bd60127cf89e941dc3c77e7211503cd09d19b1c",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/bring"
+    },
+    "dhl": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:55a5f4a02841f09a7092009854c7f75cf8445f51b8a9467308226d563e3d7168",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/dhl"
+    },
+    "gmail-filters": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:23d0073aa06ffad126ce28b0b384ad04a5a30e8368da4d97b1f000ad2c940d5b",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/gmail-filters"
+    },
+    "imtakt-plus": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:8479a65669b9d09cbe281014244cfddeaaf0949e53eb1d0ab59876e4d9dfd793",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/imtakt-plus"
+    },
+    "mediathek": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:9cc52c9919c6a595f96b5ccef8af7229aa5382ea0c59bd10b3cb4080d9ef49b9",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/mediathek"
+    },
+    "nextbike": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:d287d07420562faf99a29d0190a2c17d9a602790e20d004c57568170d0b14fce",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/nextbike"
+    },
+    "offers": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:3599ebe0075d331dd52881e799d032734d20860f45df5c2a58216d72d019c2e4",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/offers"
+    },
+    "offers-python": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:38beb8d356feb6ef5ef4918a47b2692109a17e54be216663eb12be969e70a401",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/offers-python"
+    },
+    "pocket-casts": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:c2c6e34a0f044b569befb5fb1ce019a3f5c52737188b65d24858232eb5b60a50",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/pocket-casts"
+    },
+    "skills": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:f1b1fc24dc8173cbae957107f9bab10263327eaf24843e10c7672ed7b0f7ca5f",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/skills"
+    },
+    "splitwise": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:d63546644800e5ce9eb718d3fa342ba65ac0a95f2ec797ca40ad2abcf2eb5b16",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/splitwise"
+    },
+    "video-podcast-feed": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:0c34f2a5474070c818ee98f1f47636e7d492f9ba4acf46111cc5406f90470b1e",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/video-podcast-feed"
+    },
+    "yt-dlp": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:3184e61aece0daece0cc1c0e5fe616b07fee35f95a1ebf88618ffeeb1769ac5c",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/yt-dlp"
+    },
+    "yt-dlp-image": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/docker-oci.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:adc2ffefe57b351bd166f16b519c6dc33d678a125f08229e221fb21d0ed2728c",
+      "mediaType": "application/vnd.oci.image.index.v1+json",
+      "platforms": {
+        "linux/amd64": "sha256:ecaa014d83a8bb1f8ea4eb5d9c94e761e2ab44e266eb7d363d2ea1028b59e70b"
+      },
+      "repository": "ghcr.io/sphr2k/mcp/yt-dlp-image"
+    },
+    "yt-dlp-media": {
+      "build": {
+        "signer": {
+          "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+          "runAttempt": "1",
+          "runId": "51950035820",
+          "workflow": "sphr2k/ci/.github/workflows/build-oci-packages.yml"
+        },
+        "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32",
+        "transport": "ghcr-v1"
+      },
+      "digest": "sha256:0af21d0b8f0ad7465bbb75802c79fb9ceb79a4a358d8c8dbdaf0741f7b919463",
+      "mediaType": "application/vnd.oci.image.manifest.v1+json",
+      "repository": "ghcr.io/sphr2k/mcp/yt-dlp-media"
+    }
+  },
+  "profile": "continuous",
+  "qualification": {
+    "revision": "9d7e8483529ad28107743e620320d7d6a11b5bd0",
+    "runAttempt": "1",
+    "runId": "51950035820",
+    "workflow": "sphr2k/ci/.github/workflows/qualify-continuous.yml"
+  },
+  "schemaVersion": 2,
+  "sourceRef": "refs/heads/main",
+  "sourceRepository": "sphr2k/mcp",
+  "sourceRevision": "4cd48fdc91fb50c7521c6ff21b40fdae751c2c32"
+}

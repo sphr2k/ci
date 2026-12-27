@@ -1,20 +1,26 @@
 name: Updates
-# One Renovate run for every repository that the Forge policy grants to this workflow. It opens pull requests and
-# lets GitHub merge them once their required check passes. A release or a finished rollout starts it as well,
-# because GitHub's schedule can be hours late.
+# Renovate opens pull requests in every repository that the Forge policy grants to this workflow, and lets GitHub merge
+# them once their required check passes. It has a limited number of requests to GitHub, so what waits for a release runs
+# after every release and rollout, and everything else only on the schedule. That can be hours late.
 on:
   schedule:
     - cron: "23 * * * *"
   workflow_dispatch:
-concurrency:
-  group: updates
-  cancel-in-progress: false
+    inputs:
+      all:
+        description: Also run for the public repositories
+        type: boolean
+        default: false
 permissions: {}
 jobs:
-  renovate:
+  # Has the deployments. A waiting run gives way to a newer one, which does the same.
+  private:
     if: github.ref == 'refs/heads/main' && github.ref_protected
     runs-on: ubuntu-24.04
     timeout-minutes: 60
+    concurrency:
+      group: updates-private
+      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -25,4 +31,31 @@ jobs:
       - uses: ./actions/cictl
       - env:
           FORGE_ORIGIN: ${{ vars.FORGE_ORIGIN }}
-        run: cictl updates
+        run: cictl updates private
+
+  # Afterwards, because both share the limit.
+  public:
+    needs: private
+    if: always() && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'schedule' || inputs.all)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    concurrency:
+      group: updates-public
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./actions/cictl
+      # What Renovate has looked up about dependencies. Without it, every run asks GitHub for all their tags and releases.
+      - uses: actions/cache@668228422ae6a00e4ad889ee87cd7109ec5666a7
+        with:
+          path: ${{ runner.temp }}/renovate/renovate
+          key: renovate-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: renovate-
+      - env:
+          FORGE_ORIGIN: ${{ vars.FORGE_ORIGIN }}
+        run: cictl updates public "$RUNNER_TEMP/renovate"

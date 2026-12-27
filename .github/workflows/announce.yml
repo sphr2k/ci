@@ -1,6 +1,6 @@
 name: Start the update run
-# The last step of product.yml and deploy.yml on main. A new version may concern other repositories, a finished
-# rollout lets the next update go live, and the other updates of the same repository need a rebase.
+# The last step of product.yml and deploy.yml on main. A new version may concern a deployment, and a finished rollout
+# lets the next update go live.
 # It is a workflow of its own, so that Forge can tell it from the jobs that release or roll out.
 on:
   workflow_call:

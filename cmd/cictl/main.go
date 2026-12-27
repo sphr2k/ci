@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -41,7 +42,7 @@ const usage = `usage: cictl COMMAND
   deploy     bring one released component live, as DEPLOYMENT describes it
   gitops     plan or apply the GitOps state of a deployment repository
   announce   start the update run of sphr2k/ci
-  updates    run Renovate for every repository that Forge grants
+  updates    run Renovate for the private or the public repositories that Forge grants
   runner     show or switch the runner provider of private repositories
   release    release one product of a plan as this job, or complete its earlier release, and print the result as JSON
 `
@@ -92,7 +93,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	case "announce":
 		return announce(ctx, forge.FromActions(getenv, stdout), nil)
 	case "updates":
-		return runUpdates(ctx, getenv, stdout, stderr)
+		return runUpdates(ctx, args, forge.FromActions(getenv, stdout), http.DefaultTransport, stdout, stderr)
 	case "container":
 		return runContainer(ctx, args, getenv, stdout, stderr)
 	case "attest":

@@ -183,8 +183,9 @@ func (s settings) products(repository string, files []string) ([]Product, error)
 		return nil, fmt.Errorf("the initial version must look like %s", version.First)
 	}
 	repositoryName := repository[strings.LastIndex(repository, "/")+1:]
+	// Other Markdown can be content, such as the skills that a Worker serves.
 	shipped := paths{include: s.Shipped, exclude: slices.Concat(notShipped, s.NotShipped), excludeFile: func(name string) bool {
-		return strings.HasSuffix(name, ".md") || strings.Contains(name, ".test.")
+		return name == "README.md" || name == "AGENTS.md" || strings.Contains(name, ".test.")
 	}}
 	if len(shipped.include) == 0 {
 		shipped.include = []string{"."}

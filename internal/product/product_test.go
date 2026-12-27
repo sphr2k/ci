@@ -97,6 +97,9 @@ func TestShips(t *testing.T) {
 		{root, ".github/workflows/ci.yml", false},
 		{workers, "workers/a/src/index.ts", true},
 		{workers, "workers/a/src/index.test.ts", false},
+		{workers, "workers/a/skills/routing/SKILL.md", true},
+		{workers, "workers/a/README.md", false},
+		{workers, "workers/AGENTS.md", false},
 		{workers, "workers/old/index.ts", false},
 		{workers, "pipelines/a.py", false},
 	} {

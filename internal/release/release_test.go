@@ -65,6 +65,17 @@ func TestPublish(t *testing.T) {
 	}
 }
 
+// GitHub can answer without a tag that it has just created. The final check still has to see it.
+func TestATagAppearsLate(t *testing.T) {
+	release := load(t, "neonops-v0.5.2", "sphr2k/neonops")
+	w := newWorld(t, older, release.Source)
+	w.late = true
+	if err := w.publisher(release.Repository).Publish(t.Context(), release, "- fix: a"); err != nil {
+		t.Fatal(err)
+	}
+	requireComplete(t, w, release, "- fix: a")
+}
+
 // Every write can fail, before or after it took effect. The next run then starts from what GitHub shows, as the planner
 // does: it completes a draft, or builds and publishes the version again if nothing was reserved.
 func TestAnInterruptedPublicationIsCompleted(t *testing.T) {

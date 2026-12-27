@@ -32,6 +32,7 @@ type world struct {
 
 	broken     map[string]error // reads that fail, by name
 	mutable    bool
+	late       bool // a Git tag only shows once the release is published
 	latest     bool
 	beforeSign func()
 	onMain     func() // runs when main is read
@@ -126,6 +127,9 @@ func (w *world) Publish(_ context.Context, id int64, body string, latest bool) e
 }
 
 func (w *world) TagCommit(_ context.Context, tag string) (string, error) {
+	if w.late && slices.ContainsFunc(w.drafts, func(r Reservation) bool { return r.Tag == tag && r.Draft }) {
+		return "", w.broken["git"]
+	}
 	return w.git[tag], w.broken["git"]
 }
 

@@ -7,8 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -89,27 +87,5 @@ func announce(ctx context.Context, client *forge.Client, transport http.RoundTri
 			return fmt.Errorf("the update run was not started: HTTP %d", response.StatusCode)
 		}
 		return nil
-	})
-}
-
-const (
-	renovate       = "ghcr.io/renovatebot/renovate:45.49.6@sha256:912af70bc66d1204339576df0100dede11b13dad290f748544c4f2afd23697b6"
-	renovateConfig = ".github/renovate/config.json"
-)
-
-// runUpdates runs in the checkout of sphr2k/ci. A pull request that is opened with a job's own token would start no checks.
-func runUpdates(ctx context.Context, getenv func(string) string, stdout, stderr io.Writer) error {
-	config, err := filepath.Abs(renovateConfig)
-	if err != nil {
-		return err
-	}
-	ctx, cancel := context.WithTimeout(ctx, 55*time.Minute)
-	defer cancel()
-	return forge.FromActions(getenv, stdout).With(ctx, forge.Selection{}, func(values map[string]string) error {
-		command := exec.CommandContext(ctx, "docker", "run", "--rm", "--env", "RENOVATE_TOKEN", "--env", "RENOVATE_CONFIG_FILE=/config.json",
-			"--volume", config+":/config.json:ro", renovate)
-		command.Env = append(os.Environ(), "RENOVATE_TOKEN="+values["GH_TOKEN"])
-		command.Stdout, command.Stderr = stdout, stderr
-		return command.Run()
 	})
 }

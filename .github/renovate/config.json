@@ -1,7 +1,8 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "The rules for every repository, run by `cictl updates`. A renovate.json in a repository contains only what is special there. The presets are in globalExtends, because Renovate applies extends after these rules, and its own groups would win. mise may run unsafe, because a repository may declare a mise plugin, and mise.lock cannot be updated without installing it. ignoreTests leaves the decision to GitHub, which refuses a merge until the required check of the repository has passed.",
-  "autodiscover": true,
+  "description": "The rules for every repository, run by `cictl updates`. A renovate.json in a repository contains only what is special there. The presets are in globalExtends, because Renovate applies extends after these rules, and its own groups would win. mise may run unsafe, because a repository may declare a mise plugin, and mise.lock cannot be updated without installing it. A digest is always looked up again, because a channel can have moved a minute ago. ignoreTests leaves the decision to GitHub, which refuses a merge until the required check of the repository has passed.",
+  "exitCodeForErrors": true,
+  "cacheTtlOverride": {"datasource-docker-digest": 0},
   "onboarding": false,
   "requireConfig": "optional",
   "allowedUnsafeExecutions": ["mise"],

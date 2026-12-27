@@ -58,6 +58,11 @@
       "minimumReleaseAge": "3 days"
     },
     {
+      "description": "Renovate fails to read its release notes after minutes of requests to GitHub, and tries again in every run.",
+      "matchPackageNames": ["github.com/aws/aws-sdk-go-v2{/,}**"],
+      "fetchChangeLogs": "off"
+    },
+    {
       "description": "Consumers call it at main.",
       "matchPackageNames": ["sphr2k/ci"],
       "enabled": false

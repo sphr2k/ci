@@ -347,12 +347,8 @@ func (p Publisher) gitTag(ctx context.Context, tag, commit string) error {
 		return err
 	}
 	if found == "" {
-		if err := p.GitHub.CreateTag(ctx, tag, commit); err != nil {
-			return err
-		}
-		if found, err = p.GitHub.TagCommit(ctx, tag); err != nil {
-			return err
-		}
+		// GitHub can miss the new tag in a read right after this. It is read back once the release is published.
+		return p.GitHub.CreateTag(ctx, tag, commit)
 	}
 	if found != commit {
 		return fmt.Errorf("the Git tag %s belongs to another commit", tag)

@@ -147,6 +147,9 @@ func items(status int, observed []Observed) func() (*http.Response, error) {
 	}
 }
 
+// unchanged says that nobody has published a newer state.
+func unchanged(context.Context) (string, error) { return revision, nil }
+
 func wait(t *testing.T, queue ...func() (*http.Response, error)) (time.Duration, string, error) {
 	t.Helper()
 	start := time.Unix(0, 0).UTC()
@@ -156,7 +159,7 @@ func wait(t *testing.T, queue ...func() (*http.Response, error)) (time.Duration,
 		Identity: func(_ context.Context, audience string) (string, error) { return "jwt:" + audience, nil },
 		now:      func() time.Time { return now },
 		sleep:    func(_ context.Context, d time.Duration) error { now = now.Add(d); return nil }}
-	err := monitor.Wait(t.Context(), fixture, revision)
+	err := monitor.Wait(t.Context(), fixture, revision, unchanged)
 	return now.Sub(start), log.String(), err
 }
 
@@ -189,7 +192,7 @@ func TestWaitStopsWithTheJob(t *testing.T) {
 		cancel()
 		return items(200, nil)()
 	}}}, Log: io.Discard, Identity: func(_ context.Context, audience string) (string, error) { return "jwt:" + audience, nil }}
-	if err := monitor.Wait(ctx, fixture, revision); !errors.Is(err, context.Canceled) {
+	if err := monitor.Wait(ctx, fixture, revision, unchanged); !errors.Is(err, context.Canceled) {
 		t.Error(err)
 	}
 }

@@ -89,7 +89,10 @@ var ErrUnhealthy = errors.New("the rollout did not become healthy in time")
 
 // Wait returns nil once every expected Application is synced and healthy at the revision. While Argo CD cannot be
 // reached it keeps trying, because the rollout may be restarting the gateway in front of it.
-func (m Monitor) Wait(ctx context.Context, expected []Application, revision string) error {
+//
+// Newest returns the published revision. Argo CD only follows that one, so Wait also ends with nil once it is another: the
+// rollout is over, and whoever has published the newer state looks after it.
+func (m Monitor) Wait(ctx context.Context, expected []Application, revision string, newest func(context.Context) (string, error)) error {
 	if m.now == nil {
 		m.now = time.Now
 	}
@@ -124,6 +127,11 @@ func (m Monitor) Wait(ctx context.Context, expected []Application, revision stri
 		}
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+		// Without an answer, the next round asks again.
+		if current, err := newest(ctx); err == nil && current != revision {
+			fmt.Fprintln(m.Log, m.now().Format(time.TimeOnly), fmt.Sprintf("%.8s was published meanwhile and replaces %.8s", current, revision))
+			return nil
 		}
 		if m.now().After(deadline) {
 			return fmt.Errorf("%w: %s", ErrUnhealthy, state)

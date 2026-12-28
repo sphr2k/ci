@@ -37,7 +37,7 @@ const usage = `usage: cictl COMMAND
   container  build the image that belongs to the Workers of a plan, and start it: for the tests, or for a release
   attest     sign the evidence of an artifact that the workflow of this job has built
   receipt    sign or verify that this run has checked a Go module
-  provenance print the signed provenance of a file that this job has built, for gh attestation verify --bundle
+  self       sign and publish the cictl that this job has built, for the jobs that run from this commit
   stack      select, prepare, review or back up the OpenTofu stacks of a deployment repository
   deploy     bring one released component live, as DEPLOYMENT describes it
   gitops     plan or apply the GitOps state of a deployment repository
@@ -100,8 +100,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runAttest(ctx, args, getenv, stderr)
 	case "receipt":
 		return runReceipt(ctx, args, getenv, stderr)
-	case "provenance":
-		return runProvenance(ctx, args, getenv, stdout, stderr)
+	case "self":
+		return runSelf(ctx, args, getenv, stderr)
 	case "runner":
 		return runRunner(ctx, args, getenv, stdout, stderr)
 	case "release":

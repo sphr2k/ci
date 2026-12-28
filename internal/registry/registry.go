@@ -506,3 +506,23 @@ func (c *Client) PushPackage(ctx context.Context, repository, artifactType, path
 		return remote.Push(ctx, manifest, bytes.NewReader(raw))
 	})
 }
+
+// PushSigned stores a file and its Sigstore bundle, which is called like the file with .json, under a tag.
+func (c *Client) PushSigned(ctx context.Context, repository, tag, artifactType, name string, data, bundle []byte) error {
+	remote, err := c.repository(repository)
+	if err != nil {
+		return err
+	}
+	file, proof := content.NewDescriptorFromBytes("application/octet-stream", data), content.NewDescriptorFromBytes("application/json", bundle)
+	file.Annotations = map[string]string{ocispec.AnnotationTitle: name}
+	proof.Annotations = map[string]string{ocispec.AnnotationTitle: name + ".json"}
+	raw, err := json.Marshal(ocispec.Manifest{Versioned: specs.Versioned{SchemaVersion: 2}, MediaType: ocispec.MediaTypeImageManifest,
+		ArtifactType: artifactType, Config: ocispec.DescriptorEmptyJSON, Layers: []ocispec.Descriptor{file, proof},
+		Annotations: map[string]string{ocispec.AnnotationCreated: time.Now().UTC().Format(time.RFC3339)}})
+	if err != nil {
+		return err
+	}
+	return c.store(ctx, remote, map[*ocispec.Descriptor][]byte{&ocispec.DescriptorEmptyJSON: ocispec.DescriptorEmptyJSON.Data, &file: data, &proof: bundle}, func() error {
+		return remote.PushReference(ctx, content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, raw), bytes.NewReader(raw), tag)
+	})
+}

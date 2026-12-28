@@ -539,3 +539,30 @@ func TestCopyImage(t *testing.T) {
 		t.Error("accepted a refused copy")
 	}
 }
+
+// actions/cictl/download.sh finds both files by their titles.
+func TestPushSigned(t *testing.T) {
+	f, client := start(t)
+	if err := client.PushSigned(t.Context(), repository, "commit-linux-amd64", "application/vnd.sphr2k.cictl.v1", "cictl-linux-amd64", []byte("binary"), []byte("bundle")); err != nil {
+		t.Fatal(err)
+	}
+	get := func(path string) []byte {
+		answer, _ := f.RoundTrip(httptest.NewRequest(http.MethodGet, "https://ghcr.io/v2/sphr2k/mcp-release/"+path, nil))
+		body, _ := io.ReadAll(answer.Body)
+		return body
+	}
+	var manifest ocispec.Manifest
+	if err := json.Unmarshal(get("manifests/commit-linux-amd64"), &manifest); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, layer := range manifest.Layers {
+		got[layer.Annotations[ocispec.AnnotationTitle]] = string(get("blobs/" + layer.Digest.String()))
+	}
+	if want := map[string]string{"cictl-linux-amd64": "binary", "cictl-linux-amd64.json": "bundle"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if manifest.ArtifactType != "application/vnd.sphr2k.cictl.v1" {
+		t.Errorf("got the type %q", manifest.ArtifactType)
+	}
+}

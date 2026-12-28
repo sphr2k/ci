@@ -111,27 +111,37 @@ func runReceipt(ctx context.Context, args []string, getenv func(string) string, 
 	return job.checker.VerifyReceipt(ctx, job.Job, args[1])
 }
 
-// runProvenance needs only id-token: write.
-func runProvenance(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
+// runSelf publishes the cictl of this commit for actions/cictl/download.sh. It needs id-token: write and a docker login that
+// may write packages.
+func runSelf(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
 	if len(args) != 1 {
-		return errors.New("usage: cictl provenance FILE")
+		return errors.New("usage: cictl self DIRECTORY")
 	}
-	file, err := os.Open(args[0])
+	commit := getenv("GITHUB_SHA")
+	if commit == "" {
+		return errors.New("GITHUB_SHA is empty")
+	}
+	client, err := registry.New()
 	if err != nil {
-		return err
-	}
-	defer file.Close()
-	hash := sha256.New()
-	if _, err := io.Copy(hash, file); err != nil {
 		return err
 	}
 	signer := attest.Signer{Token: forge.FromActions(getenv, stderr).Identity}
-	bundle, err := signer.Sign(ctx, evidence.Subject{Name: filepath.Base(args[0]), SHA256: hex.EncodeToString(hash.Sum(nil))}, attest.Provenance, nil)
-	if err != nil {
-		return err
+	for _, platform := range []string{"linux-amd64", "linux-arm64"} {
+		name := "cictl-" + platform
+		data, err := os.ReadFile(filepath.Join(args[0], name))
+		if err != nil {
+			return err
+		}
+		hash := sha256.Sum256(data)
+		bundle, err := signer.Sign(ctx, evidence.Subject{Name: name, SHA256: hex.EncodeToString(hash[:])}, attest.Provenance, nil)
+		if err != nil {
+			return err
+		}
+		if err := client.PushSigned(ctx, "ghcr.io/sphr2k/ci/cictl", commit+"-"+platform, "application/vnd.sphr2k.cictl.v1", name, data, bundle); err != nil {
+			return err
+		}
 	}
-	_, err = stdout.Write(append(bundle, '\n'))
-	return err
+	return nil
 }
 
 // access is the registry and GitHub, with the login of the job.

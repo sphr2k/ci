@@ -23,7 +23,7 @@ jobs:
           persist-credentials: false
       - uses: ./actions/setup
         with:
-          tools: go oras
+          tools: go
           registry: 'true'
       - name: Build
         env:
@@ -34,10 +34,4 @@ jobs:
             GOARCH=$arch go build -trimpath -o "$RUNNER_TEMP/out/cictl-linux-$arch" ./cmd/cictl
           done
       - name: Sign and publish
-        run: |
-          cd "$RUNNER_TEMP/out"
-          for platform in linux-amd64 linux-arm64; do
-            ./cictl-linux-amd64 provenance "cictl-$platform" > "cictl-$platform.json"
-            oras push --artifact-type application/vnd.sphr2k.cictl.v1 "ghcr.io/sphr2k/ci/cictl:$GITHUB_SHA-$platform" \
-              "cictl-$platform:application/octet-stream" "cictl-$platform.json:application/json"
-          done
+        run: '"$RUNNER_TEMP/out/cictl-linux-amd64" self "$RUNNER_TEMP/out"'

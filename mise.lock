@@ -27,31 +27,6 @@ checksum = "sha256:7ecc7a5ddd94ab933d98d04c0f44cbc09497742201720644562634e39223b
 url = "https://github.com/jdx/arbitre/releases/download/v3.2.0/arbitre_3.2.0_darwin_amd64.tar.gz"
 signer = "sigstore-oidc:https://github.com/jdx/arbitre/.github/workflows/release-v3.yaml"
 
-[[tools.crane]]
-version = "0.22.1"
-backend = "aqua:google/go-containerregistry"
-specifiers = ["0.22.1"]
-
-[tools.crane."platforms.linux-arm64"]
-checksum = "sha256:898c0cff975f898a33e8c4580bdafb0e7c02c7faa33374e946762f97c4ab7110"
-url = "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/google/go-containerregistry/releases/assets/543544372"
-
-[tools.crane."platforms.linux-x64"]
-checksum = "sha256:0ab7a1d6932a213aed964ce97666c3077fe691c8606413674a8b3e0b9ec4cda0"
-url = "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Linux_x86_64.tar.gz"
-url_api = "https://api.github.com/repos/google/go-containerregistry/releases/assets/543544389"
-
-[tools.crane."platforms.macos-arm64"]
-checksum = "sha256:2231fc8df8806d20d680ff1225db44e095a55dd6ac1ae8eced4faf4b278b78fb"
-url = "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/google/go-containerregistry/releases/assets/543544436"
-
-[tools.crane."platforms.macos-x64"]
-checksum = "sha256:6fedd06a648c11335f0e8b9547e4783002c30e9336047fec292942cd518bb799"
-url = "https://github.com/google/go-containerregistry/releases/download/v0.22.1/go-containerregistry_Darwin_x86_64.tar.gz"
-url_api = "https://api.github.com/repos/google/go-containerregistry/releases/assets/543544434"
-
 [[tools.gh]]
 version = "2.108.0"
 backend = "aqua:cli/cli"
@@ -213,35 +188,6 @@ checksum = "sha256:a6af28fad7da89039391e2b5f9b1fc98ea022c974f839f00b12caee41a102
 checksum_source = "mise-versions"
 url = "https://github.com/opentofu/opentofu/releases/download/v1.13.13/tofu_1.13.13_darwin_amd64.tar.gz"
 url_api = "https://api.github.com/repos/opentofu/opentofu/releases/assets/922252301"
-
-[[tools.oras]]
-version = "1.5.0"
-backend = "aqua:oras-project/oras"
-specifiers = ["1.5.0"]
-
-[tools.oras."platforms.linux-arm64"]
-checksum = "sha256:26a0cc897d9237b828c997b767d096798cdb46184183e20765d623edaf3eba95"
-url = "https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/oras-project/oras/releases/assets/890398834"
-provenance = "github-attestations"
-
-[tools.oras."platforms.linux-x64"]
-checksum = "sha256:a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6"
-url = "https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/oras-project/oras/releases/assets/890398931"
-provenance = "github-attestations"
-
-[tools.oras."platforms.macos-arm64"]
-checksum = "sha256:a863b01fcd45366c9eb203a4a3665675d23201ea50c86c180cfcd66c25d00360"
-url = "https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/oras-project/oras/releases/assets/890398810"
-provenance = "github-attestations"
-
-[tools.oras."platforms.macos-x64"]
-checksum = "sha256:4a3b4f6840243bdcc0b7ec6680daf55fbfa5b925182255901fc5175d65fda2f2"
-url = "https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_darwin_amd64.tar.gz"
-url_api = "https://api.github.com/repos/oras-project/oras/releases/assets/890398929"
-provenance = "github-attestations"
 
 [[tools.syft]]
 version = "1.58.0"

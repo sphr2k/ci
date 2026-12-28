@@ -3,8 +3,8 @@ module github.com/sphr2k/ci
 go 1.27.3
 
 require (
-	github.com/aws/aws-sdk-go-v2 v1.51.2
-	github.com/digitorus/timestamp v0.0.0-20261228092850-acbe0debd4a0
+	github.com/aws/aws-sdk-go-v2 v1.51.3
+	github.com/digitorus/timestamp v0.0.0-20261228112630-e02b325e7186
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/google/go-containerregistry v0.22.1
 	github.com/google/go-github/v94 v94.0.0
@@ -26,14 +26,14 @@ require (
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/ProtonMail/go-crypto v1.5.2 // indirect
 	github.com/asaskevich/govalidator v0.0.0-20230301143203-a9d515a09cc2 // indirect
-	github.com/aws/smithy-go v1.32.0 // indirect
+	github.com/aws/smithy-go v1.33.0 // indirect
 	github.com/cenkalti/backoff/v5 v5.0.3 // indirect
 	github.com/cespare/xxhash/v2 v2.3.0 // indirect
 	github.com/cloudflare/circl v1.6.3 // indirect
 	github.com/coreos/go-oidc/v3 v3.21.0 // indirect
 	github.com/cyberphone/json-canonicalization v0.0.0-20241213102144-19d51d7fe467 // indirect
 	github.com/cyphar/filepath-securejoin v0.6.1 // indirect
-	github.com/digitorus/pkcs7 v0.0.0-20261207145846-7cfcfa4eef35 // indirect
+	github.com/digitorus/pkcs7 v0.0.0-20261228112323-89cf63bcfe98 // indirect
 	github.com/docker/cli v29.9.3+incompatible // indirect
 	github.com/docker/docker-credential-helpers v0.9.12 // indirect
 	github.com/dustin/go-humanize v1.0.1 // indirect

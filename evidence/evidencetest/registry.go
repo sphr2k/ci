@@ -83,6 +83,10 @@ func (r *Registry) RoundTrip(request *http.Request) (*http.Response, error) {
 	if user, password, _ := request.BasicAuth(); r.Login != "" && user+":"+password != r.Login {
 		return &http.Response{StatusCode: http.StatusUnauthorized, Header: http.Header{"Www-Authenticate": {`Basic realm="test"`}}, Body: http.NoBody, Request: request}, nil
 	}
+	// The client of cosign asks this before anything else.
+	if request.URL.Path == "/v2/" && r.Status == 0 {
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: request}, nil
+	}
 	tagged := r.Tags[name]
 	if tagged != "" {
 		name = tagged

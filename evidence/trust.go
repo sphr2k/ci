@@ -3,6 +3,7 @@ package evidence
 import (
 	"context"
 	"crypto"
+	"crypto/ecdsa"
 	"crypto/sha256"
 	"crypto/x509"
 	_ "embed"
@@ -103,7 +104,12 @@ func (c Client) key(ctx context.Context, url, pin string) (signature.Verifier, e
 	if err != nil {
 		return nil, err
 	}
-	verifier, err := signature.LoadVerifier(pub, crypto.SHA512)
+	// cosign signs with SHA-256. Only the RSA key of cert-manager uses SHA-512.
+	hash := crypto.SHA512
+	if _, ok := pub.(*ecdsa.PublicKey); ok {
+		hash = crypto.SHA256
+	}
+	verifier, err := signature.LoadVerifier(pub, hash)
 	if err != nil {
 		return nil, err
 	}

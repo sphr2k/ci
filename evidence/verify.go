@@ -119,8 +119,10 @@ func claims(r *verify.VerificationResult) (Claims, error) {
 	return c, nil
 }
 
-// VerifySignatureTag checks signatures in the older cosign tag format. cosign
-// reads them only through its own registry client, so this does not use oras-go.
+// VerifySignatureTag checks signatures in the older cosign format. cosign looks
+// for them among the referrers of the image, where Docker Hardened Images have
+// them, and then behind the signature tag. It reads them only through its own
+// registry client, so this does not use oras-go.
 func (i *Image) VerifySignatureTag(ctx context.Context, s Signer) error {
 	opts, err := s.options()
 	if err != nil {
@@ -132,6 +134,7 @@ func (i *Image) VerifySignatureTag(ctx context.Context, s Signer) error {
 	}
 	opts.RegistryClientOpts = []oci.Option{oci.WithRemoteOptions(ggcr.WithAuth(login), ggcr.WithContext(ctx), ggcr.WithTransport(i.transport))}
 	opts.ClaimVerifier = cosign.SimpleClaimVerifier
+	opts.ExperimentalOCI11 = true
 	signatures, _, err := cosign.VerifyImageSignatures(ctx, i.ref, opts)
 	if err != nil {
 		return signatureTagError(err)

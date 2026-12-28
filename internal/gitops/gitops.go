@@ -3,7 +3,8 @@
 //
 // platform.yaml names the GitOps repository, and mise.toml pins platformctl. A merge publishes, but only while its commit is
 // the newest one on main. If the rollout does not become healthy, the previous state is published again. Main then differs
-// from what is published, so updates wait until a person has merged a fix.
+// from what is published, so updates wait until a person has merged a fix. A rollout ends early if somebody publishes a
+// newer state.
 package gitops
 
 import (
@@ -86,6 +87,17 @@ func (w workspace) run(ctx context.Context, directory, name string, args ...stri
 
 func (w workspace) git(ctx context.Context, args ...string) (string, error) {
 	return w.run(ctx, w.directory, "git", args...)
+}
+
+// newest returns the commit that is published now.
+func (w workspace) newest(ctx context.Context) (string, error) {
+	branch, err := w.git(ctx, "branch", "--show-current")
+	if err != nil {
+		return "", err
+	}
+	found, err := w.git(ctx, "ls-remote", "--exit-code", "origin", "refs/heads/"+branch)
+	commit, _, _ := strings.Cut(found, "\t")
+	return commit, err
 }
 
 // platformctl runs the version that the checkout pins, also for another revision of the repository.
@@ -177,7 +189,7 @@ func (w workspace) rendered(ctx context.Context, root, target string, look func(
 // Apply publishes the state of the checkout and waits until it is healthy.
 func (d Deployment) Apply(ctx context.Context) error {
 	var previous, revision string
-	var expected []rollout.Application
+	var unhealthy error
 	if err := d.inScratch(ctx, func(w workspace, _ string) (err error) {
 		if previous, err = w.git(ctx, "rev-parse", "HEAD"); err != nil {
 			return err
@@ -196,16 +208,26 @@ func (d Deployment) Apply(ctx context.Context) error {
 		if revision, err = w.git(context.WithoutCancel(ctx), "rev-parse", "HEAD"); err != nil || applied != nil {
 			return errors.Join(applied, err)
 		}
-		expected, err = rollout.Expected(os.DirFS(w.directory))
-		return err
+		expected, err := rollout.Expected(os.DirFS(w.directory))
+		if err != nil {
+			return err
+		}
+		unhealthy = d.Monitor.Wait(ctx, expected, revision, func(ctx context.Context) (string, error) {
+			newest, err := w.newest(ctx)
+			if newest == previous {
+				newest = revision // GitHub can show a push late.
+			}
+			return newest, err
+		})
+		return nil
 	}); err != nil {
 		if revision == "" || revision == previous {
 			return err
 		}
 		return d.failed(ctx, previous, revision, err)
 	}
-	if err := d.Monitor.Wait(ctx, expected, revision); err != nil {
-		return d.failed(ctx, previous, revision, err)
+	if unhealthy != nil {
+		return d.failed(ctx, previous, revision, unhealthy)
 	}
 	return nil
 }

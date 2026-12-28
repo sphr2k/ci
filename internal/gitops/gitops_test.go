@@ -197,9 +197,13 @@ func TestAnUnhealthyRolloutGoesBack(t *testing.T) {
 		t.Error(err)
 	}
 
-	// What somebody else has published meanwhile stays.
-	p = start(t, child("old"), child("app"))
+}
+
+// Somebody else can publish from a branch meanwhile. Argo CD then never runs the state of this rollout.
+func TestAnOvertakenRolloutEnds(t *testing.T) {
+	p := start(t, child("old"), child("app"))
 	p.healthy = false
+	p.d.Monitor.Timeout = time.Minute
 	p.afterApply = func() {
 		clone := filepath.Join(t.TempDir(), "x")
 		p.git(p.remote, "clone", "--quiet", p.remote, clone)
@@ -207,7 +211,7 @@ func TestAnUnhealthyRolloutGoesBack(t *testing.T) {
 		p.git(clone, "commit", "--quiet", "--all", "-m", "newer")
 		p.git(clone, "push", "--quiet", "origin", "HEAD:main")
 	}
-	if err := p.d.Apply(t.Context()); err == nil || !strings.Contains(err.Error(), "newer state, which stays") || !strings.Contains(p.published(), "newer") {
+	if err := p.d.Apply(t.Context()); err != nil || !strings.Contains(p.published(), "newer") {
 		t.Errorf("%v, published %s", err, p.published())
 	}
 }

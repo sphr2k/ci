@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -51,7 +52,13 @@ func runUpdates(ctx context.Context, args []string, client *forge.Client, transp
 	}
 	ctx, cancel := context.WithTimeout(ctx, 55*time.Minute)
 	defer cancel()
-	return client.With(ctx, forge.Selection{}, func(values map[string]string) error {
+	lease := forge.Selection{}
+	if private {
+		// Docker Hardened Images need a login even to list their tags. Only sphr2k/homelab uses them.
+		lease.Secrets = []string{"DOCKER_HUB_TOKEN", "DOCKER_HUB_USERNAME"}
+		options = append(options, "--env", "RENOVATE_HOST_RULES")
+	}
+	return client.With(ctx, lease, func(values map[string]string) error {
 		repositories, err := granted(ctx, values["GH_TOKEN"], transport, private)
 		if err != nil {
 			return err
@@ -61,6 +68,14 @@ func runUpdates(ctx context.Context, args []string, client *forge.Client, transp
 		}
 		command := exec.CommandContext(ctx, "docker", append(options, renovate)...)
 		command.Env = append(os.Environ(), "RENOVATE_TOKEN="+values["GH_TOKEN"], "RENOVATE_REPOSITORIES="+strings.Join(repositories, ","))
+		if private {
+			rules, err := json.Marshal([]map[string]string{{"hostType": "docker", "matchHost": "dhi.io",
+				"username": values["DOCKER_HUB_USERNAME"], "password": values["DOCKER_HUB_TOKEN"]}})
+			if err != nil {
+				return err
+			}
+			command.Env = append(command.Env, "RENOVATE_HOST_RULES="+string(rules))
+		}
 		command.Stdout, command.Stderr = stdout, stderr
 		if err := command.Run(); err != nil {
 			return fmt.Errorf("Renovate has skipped a repository, see its result in the log: %w", err)

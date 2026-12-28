@@ -2,8 +2,18 @@ package evidence
 
 import (
 	"bytes"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/sphr2k/ci/evidence/evidencetest"
@@ -145,5 +155,57 @@ func TestBundlePredicateFromPayload(t *testing.T) {
 		if predicateType([]byte(raw)) == sign {
 			t.Fatal("unrelated or malformed payload selected", raw)
 		}
+	}
+}
+
+// Docker signs its hardened images like this: with an ECDSA key, and the older
+// format is among the referrers instead of behind the signature tag.
+func TestSignatureAmongReferrers(t *testing.T) {
+	registry := evidencetest.New(t)
+	client := Client{Cache: t.TempDir(), Transport: registry}
+	image, err := client.Open(evidencetest.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := fmt.Appendf(nil, `{"critical":{"identity":{"docker-reference":""},"image":{"docker-manifest-digest":%q},"type":"cosign container image signature"},"optional":null}`, image.Digest())
+	sum := sha256.Sum256(payload)
+	signature, err := private.Sign(rand.Reader, sum[:], crypto.SHA256)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const artifactType, manifestType = "application/vnd.dev.cosign.artifact.sig.v1+json", "application/vnd.oci.image.manifest.v1+json"
+	manifest := fmt.Appendf(nil, `{"schemaVersion":2,"mediaType":%q,"config":{"mediaType":%q,"digest":%q,"size":2},"layers":[{"mediaType":"application/vnd.dev.cosign.simplesigning.v1+json","digest":%q,"size":%d,"annotations":{"dev.cosignproject.cosign/signature":%q}}]}`,
+		manifestType, artifactType, registry.Put([]byte("{}")), registry.Put(payload), len(payload), base64.StdEncoding.EncodeToString(signature))
+	registry.Referrers = fmt.Appendf(nil, `{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[{"mediaType":%q,"digest":%q,"size":%d,"artifactType":%q}]}`,
+		manifestType, registry.Put(manifest), len(manifest), artifactType)
+
+	verify := func(public *ecdsa.PublicKey) error {
+		der, err := x509.MarshalPKIXPublicKey(public)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_ = pem.Encode(w, &pem.Block{Type: "PUBLIC KEY", Bytes: der})
+		}))
+		defer server.Close()
+		key, err := client.Key(t.Context(), server.URL, fmt.Sprintf("%x", sha256.Sum256(der)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return image.VerifySignatureTag(t.Context(), Signer{Key: key, SkipTransparencyLog: true})
+	}
+	if err := verify(&private.PublicKey); err != nil {
+		t.Fatal(err)
+	}
+	other, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verify(&other.PublicKey) == nil {
+		t.Fatal("accepted the signature of another key")
 	}
 }

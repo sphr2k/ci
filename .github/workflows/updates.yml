@@ -16,7 +16,7 @@ jobs:
   # Has the deployments. A waiting run gives way to a newer one, which does the same.
   private:
     if: github.ref == 'refs/heads/main' && github.ref_protected
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     concurrency:
       group: updates-private
@@ -37,7 +37,7 @@ jobs:
   public:
     needs: private
     if: always() && github.ref == 'refs/heads/main' && github.ref_protected && (github.event_name == 'schedule' || inputs.all)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 60
     concurrency:
       group: updates-public

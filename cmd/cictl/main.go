@@ -8,7 +8,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -21,6 +20,7 @@ import (
 	"github.com/sphr2k/ci/internal/inventory"
 	"github.com/sphr2k/ci/internal/plan"
 	"github.com/sphr2k/ci/internal/source"
+	"github.com/sphr2k/ci/internal/updates"
 	"github.com/sphr2k/ci/internal/version"
 )
 
@@ -91,9 +91,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	case "deploy":
 		return runDeploy(ctx, args, getenv, stdout)
 	case "announce":
-		return announce(ctx, forge.FromActions(getenv, stdout), nil)
+		return updates.Announce(ctx, forge.FromActions(getenv, stdout))
 	case "updates":
-		return runUpdates(ctx, args, forge.FromActions(getenv, stdout), http.DefaultTransport, stdout, stderr)
+		switch client := forge.FromActions(getenv, stdout); {
+		case len(args) == 1 && args[0] == "private":
+			return updates.Private(ctx, client, stdout, stderr)
+		case len(args) == 2 && args[0] == "public" && args[1] != "":
+			return updates.Public(ctx, client, args[1], stdout, stderr)
+		}
+		return errors.New("usage: cictl updates private | cictl updates public CACHE")
 	case "container":
 		return runContainer(ctx, args, getenv, stdout, stderr)
 	case "attest":

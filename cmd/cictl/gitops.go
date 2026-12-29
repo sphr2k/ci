@@ -1,20 +1,17 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
-	"net/http"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/sphr2k/ci/internal/build"
 	"github.com/sphr2k/ci/internal/forge"
 	"github.com/sphr2k/ci/internal/gitops"
 	"github.com/sphr2k/ci/internal/rollout"
+	"github.com/sphr2k/ci/internal/updates"
 )
 
 // runGitOps works in the checkout of a deployment repository. Everything the tools print goes to the log.
@@ -61,31 +58,5 @@ func runGitOps(ctx context.Context, args []string, getenv func(string) string, s
 	if err != nil {
 		return err
 	}
-	return d.Plan(ctx, strings.HasPrefix(event.PullRequest.Head.Ref, updates))
-}
-
-const dispatch = "https://api.github.com/repos/sphr2k/ci/actions/workflows/updates.yml/dispatches"
-
-// announce starts the update run after a release or a rollout. It is a job of its own: if it fails, the release and the
-// rollout stay as they are, the job can be repeated alone, and the hourly run finds the update as well.
-func announce(ctx context.Context, client *forge.Client, transport http.RoundTripper) error {
-	return client.With(ctx, forge.Selection{Types: []string{forge.GitHub}}, func(values map[string]string) error {
-		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-		defer cancel()
-		request, err := http.NewRequestWithContext(ctx, http.MethodPost, dispatch, bytes.NewReader([]byte(`{"ref":"main"}`)))
-		if err != nil {
-			return err
-		}
-		request.Header.Set("Authorization", "Bearer "+values["GH_TOKEN"])
-		request.Header.Set("Accept", "application/vnd.github+json")
-		response, err := (&http.Client{Transport: transport}).Do(request)
-		if err != nil {
-			return errors.New("the update run was not started: no connection to GitHub")
-		}
-		defer response.Body.Close()
-		if response.StatusCode < 200 || response.StatusCode > 299 {
-			return fmt.Errorf("the update run was not started: HTTP %d", response.StatusCode)
-		}
-		return nil
-	})
+	return d.Plan(ctx, strings.HasPrefix(event.PullRequest.Head.Ref, updates.Branch))
 }

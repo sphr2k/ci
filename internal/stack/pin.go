@@ -54,13 +54,41 @@ type Records interface {
 	PullRecord(ctx context.Context, repository, digest string) ([]byte, error)
 	// VerifyRecord checks the signature of a record, and that its signer is on main of sphr2k/ci.
 	VerifyRecord(ctx context.Context, release record.Release, digest string) error
-	// OnMain reports whether a commit is on protected main of a repository, and not before the oldest one, if that is given.
-	OnMain(ctx context.Context, repository, commit, oldest string) (bool, error)
+	History(repository string) (History, error)
 }
 
-// Pinned checks the pinned release of a stack and returns its components as REPOSITORY@DIGEST. A stack without a pin has
+// History is the main branch of a repository.
+type History interface {
+	// Main returns the tip of main. It fails if main is not protected.
+	Main(ctx context.Context) (string, error)
+	// Ancestor reports whether older comes before newer.
+	Ancestor(ctx context.Context, older, newer string) (bool, error)
+}
+
+// onMain reports whether a commit is on protected main of a repository, and not before the oldest one, if that is given.
+func onMain(ctx context.Context, records Records, repository, commit, oldest string) (bool, error) {
+	history, err := records.History(repository)
+	if err != nil {
+		return false, err
+	}
+	tip, err := history.Main(ctx)
+	if err != nil {
+		return false, err
+	}
+	if commit != tip {
+		if before, err := history.Ancestor(ctx, commit, tip); err != nil || !before {
+			return false, err
+		}
+	}
+	if oldest == "" || oldest == commit {
+		return true, nil
+	}
+	return history.Ancestor(ctx, oldest, commit)
+}
+
+// pinned checks the pinned release of a stack and returns its components as REPOSITORY@DIGEST. A stack without a pin has
 // none.
-func Pinned(ctx context.Context, records Records, root fs.FS, name string) (map[string]string, error) {
+func pinned(ctx context.Context, records Records, root fs.FS, name string) (map[string]string, error) {
 	pin, err := readPin(root, name)
 	if errors.Is(err, fs.ErrNotExist) {
 		return nil, nil
@@ -111,13 +139,13 @@ func trusted(ctx context.Context, records Records, root fs.FS, release record.Re
 	}
 	slices.Sort(revisions)
 	for _, revision := range slices.Compact(revisions) {
-		if accepted, err := records.OnMain(ctx, shared, revision, minimum); err != nil {
+		if accepted, err := onMain(ctx, records, shared, revision, minimum); err != nil {
 			return err
 		} else if !accepted {
 			return fmt.Errorf("the release was made by %.12s of %s, which is not on main or older than %s allows", revision, shared, minimumFile)
 		}
 	}
-	if accepted, err := records.OnMain(ctx, release.Repository, release.Source, ""); err != nil {
+	if accepted, err := onMain(ctx, records, release.Repository, release.Source, ""); err != nil {
 		return err
 	} else if !accepted {
 		return fmt.Errorf("the released commit %.12s is not on main of %s", release.Source, release.Repository)

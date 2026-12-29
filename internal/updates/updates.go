@@ -1,6 +1,13 @@
-package main
+// Package updates runs Renovate for the repositories that Forge grants, and starts that run from other repositories.
+//
+// It works in the checkout of sphr2k/ci. A pull request that is opened with a job's own token would start no checks, so
+// Renovate gets one of Forge. Private and public repositories have runs of their own. The deployments are private and
+// wait for releases, so theirs is started often. Only the other one may keep what Renovate has looked up: a fork of
+// sphr2k/ci can read its cache.
+package updates
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -24,15 +31,20 @@ const (
 	renovateConfig = ".github/renovate/config.json"
 )
 
-// runUpdates runs in the checkout of sphr2k/ci. A pull request that is opened with a job's own token would start no checks.
-//
-// Private and public repositories have runs of their own. The deployments are private and wait for releases, so theirs is
-// started often. Only the other one may keep what Renovate has looked up: a fork of sphr2k/ci can read its cache.
-func runUpdates(ctx context.Context, args []string, client *forge.Client, transport http.RoundTripper, stdout, stderr io.Writer) error {
-	private := len(args) == 1 && args[0] == "private"
-	if !private && (len(args) != 2 || args[0] != "public" || args[1] == "") {
-		return errors.New("usage: cictl updates private | cictl updates public CACHE")
-	}
+// Branch is the prefix of Renovate's branches. Its pull requests merge on their own.
+const Branch = "renovate/"
+
+// Private updates the private repositories.
+func Private(ctx context.Context, client *forge.Client, stdout, stderr io.Writer) error {
+	return run(ctx, client, true, "", stdout, stderr)
+}
+
+// Public updates the public repositories and keeps what Renovate has looked up in a directory.
+func Public(ctx context.Context, client *forge.Client, cache string, stdout, stderr io.Writer) error {
+	return run(ctx, client, false, cache, stdout, stderr)
+}
+
+func run(ctx context.Context, client *forge.Client, private bool, cache string, stdout, stderr io.Writer) error {
 	config, err := filepath.Abs(renovateConfig)
 	if err != nil {
 		return err
@@ -40,7 +52,7 @@ func runUpdates(ctx context.Context, args []string, client *forge.Client, transp
 	options := []string{"run", "--rm", "--env", "RENOVATE_TOKEN", "--env", "RENOVATE_REPOSITORIES", "--env", "RENOVATE_CONFIG_FILE=/config.json",
 		"--volume", config + ":/config.json:ro"}
 	if !private {
-		cache, err := filepath.Abs(args[1])
+		cache, err := filepath.Abs(cache)
 		if err != nil {
 			return err
 		}
@@ -60,12 +72,12 @@ func runUpdates(ctx context.Context, args []string, client *forge.Client, transp
 			"--env", `RENOVATE_CUSTOM_ENV_VARIABLES={"VENDIR_GITHUB_API_TOKEN":"{{ secrets.GITHUB_API_TOKEN }}"}`)
 	}
 	return client.With(ctx, lease, func(values map[string]string) error {
-		repositories, err := granted(ctx, values["GH_TOKEN"], transport, private)
+		repositories, err := granted(ctx, values["GH_TOKEN"], client.Transport, private)
 		if err != nil {
 			return err
 		}
 		if len(repositories) == 0 {
-			return fmt.Errorf("Forge grants no %s repository", args[0])
+			return fmt.Errorf("Forge grants no %s repository", map[bool]string{true: "private", false: "public"}[private])
 		}
 		command := exec.CommandContext(ctx, "docker", append(options, renovate)...)
 		command.Env = append(os.Environ(), "RENOVATE_TOKEN="+values["GH_TOKEN"], "RENOVATE_REPOSITORIES="+strings.Join(repositories, ","))
@@ -94,6 +106,9 @@ func runUpdates(ctx context.Context, args []string, client *forge.Client, transp
 
 // granted returns the repositories that the token reaches.
 func granted(ctx context.Context, token string, transport http.RoundTripper, private bool) ([]string, error) {
+	if transport == nil {
+		transport = http.DefaultTransport
+	}
 	api, err := github.NewClient(github.WithTransport(transport), github.WithAuthToken(token))
 	if err != nil {
 		return nil, err
@@ -127,5 +142,31 @@ func shareCache(directory string) error {
 			return os.Chmod(path, 0o777)
 		}
 		return os.Chmod(path, 0o666)
+	})
+}
+
+const dispatch = "https://api.github.com/repos/sphr2k/ci/actions/workflows/updates.yml/dispatches"
+
+// Announce starts the update run after a release or a rollout. It is a job of its own: if it fails, the release and the
+// rollout stay as they are, the job can be repeated alone, and the hourly run finds the update as well.
+func Announce(ctx context.Context, client *forge.Client) error {
+	return client.With(ctx, forge.Selection{Types: []string{forge.GitHub}}, func(values map[string]string) error {
+		ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+		defer cancel()
+		request, err := http.NewRequestWithContext(ctx, http.MethodPost, dispatch, bytes.NewReader([]byte(`{"ref":"main"}`)))
+		if err != nil {
+			return err
+		}
+		request.Header.Set("Authorization", "Bearer "+values["GH_TOKEN"])
+		request.Header.Set("Accept", "application/vnd.github+json")
+		response, err := (&http.Client{Transport: client.Transport}).Do(request)
+		if err != nil {
+			return errors.New("the update run was not started: no connection to GitHub")
+		}
+		defer response.Body.Close()
+		if response.StatusCode < 200 || response.StatusCode > 299 {
+			return fmt.Errorf("the update run was not started: HTTP %d", response.StatusCode)
+		}
+		return nil
 	})
 }

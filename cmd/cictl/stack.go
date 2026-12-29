@@ -7,10 +7,8 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -21,10 +19,8 @@ import (
 	"github.com/sphr2k/ci/internal/record"
 	"github.com/sphr2k/ci/internal/source"
 	"github.com/sphr2k/ci/internal/stack"
+	"github.com/sphr2k/ci/internal/updates"
 )
-
-// updates is the prefix of Renovate's branches. Its pull requests merge on their own.
-const updates = "renovate/"
 
 // runStack works on the checkout of a deployment repository. FORGE_STACK names the stack, except for select.
 func runStack(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
@@ -96,7 +92,7 @@ func runStack(ctx context.Context, args []string, getenv func(string) string, st
 		for _, label := range event.PullRequest.Labels {
 			labels = append(labels, label.Name)
 		}
-		return stack.Review(plan, labels, strings.HasPrefix(event.PullRequest.Head.Ref, updates))
+		return stack.Review(plan, labels, strings.HasPrefix(event.PullRequest.Head.Ref, updates.Branch))
 	case "backup":
 		client := forge.FromActions(getenv, stdout)
 		read := map[string]string{}
@@ -167,63 +163,20 @@ func selectStacks(directory string, getenv func(string) string, stderr io.Writer
 	})
 }
 
-// setupStack completes the OpenTofu root and exports variables to the later steps. A plan also checks the pinned release. An
-// apply uses the saved plan, which contains its references.
+// setupStack prepares the OpenTofu root and exports variables to the later steps.
 func setupStack(ctx context.Context, directory, name string, apply bool, getenv func(string) string, stdout io.Writer) error {
-	root := os.DirFS(directory)
-	own := os.DirFS(filepath.Join(directory, "stacks", name))
-	config, err := stack.ReadConfig(own)
-	if err != nil {
-		return err
-	}
-	shared, err := filepath.Glob(filepath.Join(directory, "stacks", "*.tf"))
-	if err != nil {
-		return err
-	}
-	for _, file := range shared {
-		text, err := os.ReadFile(file)
-		if err != nil {
-			return err
-		}
-		if err := os.WriteFile(filepath.Join(directory, "stacks", name, "tofu", filepath.Base(file)), text, 0o644); err != nil {
-			return err
-		}
-	}
-	values := map[string]string{"TF_CLI_ARGS_init": "-backend-config=key=" + name + "/terraform.tfstate"}
-	if config.CLIConfig != "" {
-		if values["TF_CLI_CONFIG_FILE"], err = filepath.Abs(filepath.Join(directory, config.CLIConfig)); err != nil {
-			return err
-		}
-	}
+	p := stack.Preparation{Directory: directory, Name: name, Apply: apply, Client: forge.FromActions(getenv, stdout), Token: getenv("GH_TOKEN")}
 	if !apply {
 		a, err := open(ctx, getenv)
 		if err != nil {
 			return err
 		}
 		defer a.close()
-		references, err := stack.Pinned(ctx, records{a}, root, name)
-		if err != nil {
-			return err
-		}
-		if references != nil {
-			text, err := json.Marshal(references)
-			if err != nil {
-				return err
-			}
-			values["TF_VAR_worker_references"] = string(text)
-		}
+		p.Records = records{a}
 	}
-	if config.Setup != nil {
-		resolved, err := config.Setup.Resolve(ctx, forge.FromActions(getenv, stdout), own, apply, getenv("GH_TOKEN"))
-		if err != nil {
-			return err
-		}
-		for _, variable := range slices.Sorted(maps.Keys(resolved)) {
-			if _, exists := values[variable]; exists {
-				return fmt.Errorf("the setup sets %s, which belongs to CI", variable)
-			}
-			values[variable] = resolved[variable]
-		}
+	values, err := p.Prepare(ctx)
+	if err != nil {
+		return err
 	}
 	return forge.Export(getenv("GITHUB_ENV"), values)
 }
@@ -239,22 +192,6 @@ func (r records) VerifyRecord(ctx context.Context, release record.Release, diges
 	return r.checker.VerifyRecord(ctx, release, digest)
 }
 
-func (r records) OnMain(ctx context.Context, repository, commit, oldest string) (bool, error) {
-	history, err := hub.New(r.github, repository)
-	if err != nil {
-		return false, err
-	}
-	tip, err := history.Main(ctx)
-	if err != nil {
-		return false, err
-	}
-	if commit != tip {
-		if before, err := history.Ancestor(ctx, commit, tip); err != nil || !before {
-			return false, err
-		}
-	}
-	if oldest == "" || oldest == commit {
-		return true, nil
-	}
-	return history.Ancestor(ctx, oldest, commit)
+func (r records) History(repository string) (stack.History, error) {
+	return hub.New(r.github, repository)
 }

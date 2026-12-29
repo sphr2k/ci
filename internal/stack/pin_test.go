@@ -5,6 +5,7 @@ import (
 	"errors"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -14,13 +15,12 @@ import (
 
 const minimum = "00000000000000000000000000000000000000aa"
 
-// shelf holds one published release. Main says which commits of which repository are accepted.
+// shelf holds one published release.
 type shelf struct {
 	t       *testing.T
 	release record.Release
 	digest  string
-	refused map[string]bool
-	oldest  string
+	main    map[string]history
 	err     error
 }
 
@@ -38,11 +38,43 @@ func (s *shelf) VerifyRecord(_ context.Context, release record.Release, digest s
 	return s.err
 }
 
-func (s *shelf) OnMain(_ context.Context, repository, commit, oldest string) (bool, error) {
-	if repository == "sphr2k/ci" {
-		s.oldest = oldest
+func (s *shelf) History(repository string) (History, error) {
+	if s.main[repository] == nil {
+		return nil, errors.New("unknown repository " + repository)
 	}
-	return !s.refused[repository+"@"+commit], nil
+	return s.main[repository], nil
+}
+
+// history is the main branch of a repository, newest commit last.
+type history []string
+
+func (h history) Main(context.Context) (string, error) {
+	if len(h) == 0 {
+		return "", errors.New("main has to be protected")
+	}
+	return h[len(h)-1], nil
+}
+
+func (h history) Ancestor(_ context.Context, older, newer string) (bool, error) {
+	i, j := slices.Index(h, older), slices.Index(h, newer)
+	return i >= 0 && i < j, nil
+}
+
+func TestOnMain(t *testing.T) {
+	s := &shelf{main: map[string]history{"o/r": {"1", "2", "3"}, "o/open": {}}}
+	for _, test := range []struct {
+		commit, oldest string
+		want           bool
+	}{{"3", "", true}, {"1", "", true}, {"fork", "", false}, {"2", "2", true}, {"2", "1", true}, {"3", "2", true}, {"1", "2", false}, {"3", "fork", false}, {"fork", "1", false}} {
+		if got, err := onMain(t.Context(), s, "o/r", test.commit, test.oldest); err != nil || got != test.want {
+			t.Errorf("%s, not before %q: got %t, %v", test.commit, test.oldest, got, err)
+		}
+	}
+	for _, repository := range []string{"o/open", "o/unknown"} {
+		if got, err := onMain(t.Context(), s, repository, "1", ""); err == nil || got {
+			t.Errorf("%s: got %t, %v", repository, got, err)
+		}
+	}
 }
 
 func published(t *testing.T) *shelf {
@@ -59,7 +91,8 @@ func published(t *testing.T) *shelf {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &shelf{t: t, release: release, digest: digest, refused: map[string]bool{}}
+	return &shelf{t: t, release: release, digest: digest,
+		main: map[string]history{shared: {minimum, release.Signer.Revision, "tip"}, release.Repository: {release.Source, "tip"}}}
 }
 
 func file(text string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(text)} }
@@ -108,14 +141,11 @@ func TestPinned(t *testing.T) {
 		want[name] = artifact.Repository + "@" + artifact.Digest
 	}
 	for _, name := range []string{"gateway", names[len(names)-1]} {
-		if got, err := Pinned(t.Context(), s, root, name); err != nil || !maps.Equal(got, want) {
+		if got, err := pinned(t.Context(), s, root, name); err != nil || !maps.Equal(got, want) {
 			t.Errorf("%s: got %v, %v", name, got, err)
 		}
 	}
-	if s.oldest != minimum {
-		t.Errorf("the oldest revision was %q", s.oldest)
-	}
-	if got, err := Pinned(t.Context(), s, root, "plain"); got != nil || err != nil {
+	if got, err := pinned(t.Context(), s, root, "plain"); got != nil || err != nil {
 		t.Errorf("a stack without a pin: got %v, %v", got, err)
 	}
 }
@@ -138,11 +168,13 @@ func TestPinnedRefuses(t *testing.T) {
 			artifact := s.release.Artifacts[names[0]]
 			artifact.Signer.Revision = strings.Repeat("b", 40)
 			s.release.Artifacts[names[0]] = artifact
-			s.refused["sphr2k/ci@"+artifact.Signer.Revision] = true
+			s.main[shared] = append(history{artifact.Signer.Revision}, s.main[shared]...)
 		}, "older than"},
-		"signature":        {func(s *shelf, _ fstest.MapFS, _ []string) { s.err = errors.New("not signed") }, "not signed"},
-		"old revision":     {func(s *shelf, _ fstest.MapFS, _ []string) { s.refused["sphr2k/ci@"+s.release.Signer.Revision] = true }, "older than"},
-		"commit of a fork": {func(s *shelf, _ fstest.MapFS, _ []string) { s.refused["sphr2k/mcp@"+s.release.Source] = true }, "not on main of sphr2k/mcp"},
+		"signature": {func(s *shelf, _ fstest.MapFS, _ []string) { s.err = errors.New("not signed") }, "not signed"},
+		"old revision": {func(s *shelf, _ fstest.MapFS, _ []string) {
+			s.main[shared] = history{s.release.Signer.Revision, minimum}
+		}, "older than"},
+		"commit of a fork": {func(s *shelf, _ fstest.MapFS, _ []string) { s.main["sphr2k/mcp"] = history{"tip"} }, "not on main of sphr2k/mcp"},
 		"no minimum":       {func(_ *shelf, root fstest.MapFS, _ []string) { delete(root, "delivery/ci-minimum-revision") }, "ci-minimum-revision"},
 		"invalid minimum":  {func(_ *shelf, root fstest.MapFS, _ []string) { root["delivery/ci-minimum-revision"] = file("main") }, "names no commit"},
 		"tag alone": {func(_ *shelf, root fstest.MapFS, _ []string) {
@@ -161,7 +193,7 @@ func TestPinnedRefuses(t *testing.T) {
 		s := published(t)
 		root, names := deploymentOf(s)
 		test.change(s, root, names)
-		if got, err := Pinned(t.Context(), s, root, "gateway"); err == nil || got != nil || !strings.Contains(err.Error(), test.want) {
+		if got, err := pinned(t.Context(), s, root, "gateway"); err == nil || got != nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%s: got %v, %v", name, got, err)
 		}
 	}

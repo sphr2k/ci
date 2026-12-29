@@ -99,7 +99,7 @@ func validateCLI(directory, binary string) error {
 		return fmt.Errorf("invalid binary name %q", binary)
 	}
 	files := cliFiles(directory, binary)
-	if err := Exactly(directory, slices.Collect(maps.Values(files))); err != nil {
+	if err := exactly(directory, slices.Collect(maps.Values(files))); err != nil {
 		return err
 	}
 	for _, platform := range sorted(files) {

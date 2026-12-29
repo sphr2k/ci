@@ -24,7 +24,7 @@ import (
 
 // Registry is the access to published artifacts.
 type Registry interface {
-	Inspector
+	record.Inspector
 	// Resolve returns the digest behind a tag, or an empty string if there is no such tag. Any other failure is an error.
 	Resolve(ctx context.Context, repository, tag string) (string, error)
 	// Tag points a tag to a digest of the same repository.

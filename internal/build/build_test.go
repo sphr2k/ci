@@ -44,7 +44,7 @@ func main() {
 }
 `
 
-func product(t *testing.T, directory, version string) Product {
+func builder(t *testing.T, directory, version string) Product {
 	return Product{Module: directory, Version: version, Repository: "sphr2k/app", Commit: strings.Repeat("a", 40), Run: Exec(t.Output())}
 }
 
@@ -68,7 +68,7 @@ func contents(t *testing.T, directory string) map[string]string {
 func TestCLI(t *testing.T) {
 	repo := gittest.New(t)
 	repo.Commit("feat: fixture", gittest.Files("go.mod", goMod, "cmd/fixture/main.go", cliSource))
-	p := product(t, repo.Directory, "v0.1.0")
+	p := builder(t, repo.Directory, "v0.1.0")
 	first, second := filepath.Join(t.TempDir(), "first"), filepath.Join(t.TempDir(), "second")
 	for _, output := range []string{first, second} {
 		if err := p.CLI(t.Context(), "./cmd/fixture", "fixture", output); err != nil {
@@ -92,7 +92,7 @@ func TestCLI(t *testing.T) {
 	if entry, err := tar.NewReader(compressed).Next(); err != nil || fmt.Sprintln(entry.ModTime.Unix()) != string(commit) {
 		t.Errorf("the file is from %v, the commit from %s, %v", entry, commit, err)
 	}
-	for name, other := range map[string]Product{"version": product(t, "", "v0.2.0"), "commit": {Version: "v0.1.0", Commit: "b", Run: p.Run}} {
+	for name, other := range map[string]Product{"version": builder(t, "", "v0.2.0"), "commit": {Version: "v0.1.0", Commit: "b", Run: p.Run}} {
 		if err := other.SmokeCLI(t.Context(), first, "fixture"); err == nil {
 			t.Errorf("accepted another %s", name)
 		}
@@ -136,7 +136,7 @@ func archives(t *testing.T, change func(path string)) string {
 }
 
 func TestPublishCLI(t *testing.T) {
-	p, s := product(t, "", "v0.1.0"), &shelf{}
+	p, s := builder(t, "", "v0.1.0"), &shelf{}
 	got, err := p.PublishCLI(t.Context(), s, archives(t, func(string) {}), "app")
 	if err != nil || !maps.Equal(got, map[string]string{"cli": "ghcr.io/sphr2k/app-cli@sha256:1"}) {
 		t.Errorf("got %v, %v", got, err)
@@ -211,7 +211,7 @@ func TestProvider(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	p := product(t, module, "v0.1.0")
+	p := builder(t, module, "v0.1.0")
 	for n, platform := range record.Platforms(record.Provider) {
 		if err := p.Provider(t.Context(), "app", platform, output); err != nil {
 			t.Fatal(err)
@@ -283,7 +283,7 @@ func TestImage(t *testing.T) {
 	reference := "sha256:" + strings.Repeat("1", 64)
 	var commands []Command
 	answer := func(c Command) string { return "ghcr.io/sphr2k/app@" + reference + "\n" }
-	p := product(t, "module", "v0.1.0")
+	p := builder(t, "module", "v0.1.0")
 	p.Run = func(_ context.Context, c Command) ([]byte, error) {
 		commands = append(commands, c)
 		return []byte(answer(c)), nil
@@ -317,7 +317,7 @@ func TestImage(t *testing.T) {
 
 func TestSmokeImage(t *testing.T) {
 	platforms := map[string]string{"linux/" + runtime.GOARCH: "sha256:child"}
-	p := product(t, "", "v0.1.0")
+	p := builder(t, "", "v0.1.0")
 	labels := func(version, commit string) string {
 		return `[{"Config":{"Labels":{"org.opencontainers.image.version":"` + version + `","org.opencontainers.image.revision":"` + commit + `"}}}]`
 	}

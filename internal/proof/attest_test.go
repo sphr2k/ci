@@ -1,4 +1,4 @@
-package deliver
+package proof_test
 
 import (
 	"context"
@@ -58,6 +58,7 @@ func (p *place) single(repository, os, architecture string) string {
 type scanner struct {
 	sync.Mutex
 	files, images int
+	text          string // replaces the document
 	err           error
 }
 
@@ -72,12 +73,16 @@ func (s *scanner) scan(_ context.Context, source string) (json.RawMessage, error
 	} else if strings.HasPrefix(source, "registry:ghcr.io/") {
 		s.images++
 	}
+	if s.text != "" {
+		return json.RawMessage(s.text), s.err
+	}
 	text, _ := json.Marshal(map[string]any{"spdxVersion": "SPDX-2.3", "packages": contents})
 	return text, s.err
 }
 
 func (p *place) attest(builder, name, image, version string, s *scanner) error {
-	return Attest(p.t.Context(), p.issuer, p.store, p.as(builder, "1"), name, image, version, s.scan)
+	p.as(builder, "1")
+	return p.issuer.Attest(p.t.Context(), name, image, version, s.scan)
 }
 
 const (
@@ -141,27 +146,30 @@ func TestAttestedArtifactsCanBeReleased(t *testing.T) {
 
 func TestAttestRefuses(t *testing.T) {
 	const mise = "application/vnd.mise.tool.v1"
+	worker := func(p *place) string { return image + "/one@" + p.manifest(image+"/one", workerType, "code") }
 	for name, test := range map[string]struct {
 		builder, artifact, version string
 		image                      func(p *place) string
-		err                        error
+		scanner                    *scanner
 	}{
-		"another version":  {record.GoImage, "runtime", "v0.2.0", func(p *place) string { return p.index(image, "v0.1.0", "", oci, "", "linux/amd64", "linux/arm64") }, nil},
-		"missing platform": {record.GoImage, "runtime", "v0.1.0", func(p *place) string { return p.index(image, "v0.1.0", "", oci, "", "linux/amd64") }, nil},
-		"another place":    {record.GoImage, "runtime", "v0.1.0", func(p *place) string { return p.index(image+"/x", "v0.1.0", "", oci, "", "linux/amd64", "linux/arm64") }, nil},
+		"another version":  {record.GoImage, "runtime", "v0.2.0", func(p *place) string { return p.index(image, "v0.1.0", "", oci, "", "linux/amd64", "linux/arm64") }, &scanner{}},
+		"missing platform": {record.GoImage, "runtime", "v0.1.0", func(p *place) string { return p.index(image, "v0.1.0", "", oci, "", "linux/amd64") }, &scanner{}},
+		"another place":    {record.GoImage, "runtime", "v0.1.0", func(p *place) string { return p.index(image+"/x", "v0.1.0", "", oci, "", "linux/amd64", "linux/arm64") }, &scanner{}},
 		"image as an archive": {record.GoCLI, "cli", "v0.1.0", func(p *place) string {
 			return p.index(image+"-cli", "v0.1.0", "", oci, "", "darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64")
-		}, nil},
+		}, &scanner{}},
 		"path as a file name": {record.GoCLI, "cli", "v0.1.0", func(p *place) string {
 			return p.index(image+"-cli", "v0.1.0", mise, gzip, "../%s_%s.tar.gz", "darwin/amd64", "darwin/arm64", "linux/amd64", "linux/arm64")
-		}, nil},
-		"failed scan":   {record.GoImage, "runtime", "v0.1.0", func(p *place) string { return p.index(image, "v0.1.0", "", oci, "", "linux/amd64", "linux/arm64") }, errors.New("no syft")},
-		"not a builder": {record.Finalizer, "runtime", "v0.1.0", func(p *place) string { return p.index(image, "v0.1.0", "", oci, "", "linux/amd64", "linux/arm64") }, nil},
-		"no artifact":   {record.GoImage, "runtime", "v0.1.0", func(*place) string { return image + "@" + godigest.FromString("x").String() }, nil},
+		}, &scanner{}},
+		"failed scan":     {record.GoImage, "runtime", "v0.1.0", func(p *place) string { return p.index(image, "v0.1.0", "", oci, "", "linux/amd64", "linux/arm64") }, &scanner{err: errors.New("no syft")}},
+		"not a builder":   {record.Finalizer, "runtime", "v0.1.0", func(p *place) string { return p.index(image, "v0.1.0", "", oci, "", "linux/amd64", "linux/arm64") }, &scanner{}},
+		"empty inventory": {record.Packages, "one", "", worker, &scanner{text: `{"spdxVersion":"SPDX-2.3"}`}},
+		"no inventory":    {record.Packages, "one", "", worker, &scanner{text: "x"}},
+		"no artifact":     {record.GoImage, "runtime", "v0.1.0", func(*place) string { return image + "@" + godigest.FromString("x").String() }, &scanner{}},
 	} {
 		p := start(t)
 		built := test.image(p)
-		if err := p.attest(test.builder, test.artifact, built, test.version, &scanner{err: test.err}); err == nil {
+		if err := p.attest(test.builder, test.artifact, built, test.version, test.scanner); err == nil {
 			t.Errorf("%s: attested", name)
 		}
 		// What does not fit is not signed first and refused then.
@@ -196,66 +204,8 @@ func TestALostSignatureIsNoticed(t *testing.T) {
 	issuer.Registry = forgetful{p.store}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
-	if err := Attest(ctx, issuer, p.store, p.as(record.GoImage, "1"), "runtime", built, "v0.1.0", (&scanner{}).scan); err == nil {
+	p.as(record.GoImage, "1")
+	if err := issuer.Attest(ctx, "runtime", built, "v0.1.0", (&scanner{}).scan); err == nil {
 		t.Error("nothing was stored")
-	}
-}
-
-func TestPublishPackages(t *testing.T) {
-	what := planned(product.Workers, "", plan.Decision{Action: plan.Build, Version: "v0.1.0", Tag: "v0.1.0"},
-		product.Target{Name: "one", Kind: "worker", Path: "one"}, product.Target{Name: "box", Kind: "image"})
-	packages, err := Packages(what, "")
-	if err != nil || len(packages) != 1 || packages[0].Name != "one" {
-		t.Fatal(packages, err)
-	}
-	sbom := string(encode(t, map[string]any{"spdxVersion": "SPDX-2.3", "packages": contents}))
-	for name, change := range map[string]func(directory string) error{
-		"":                  func(string) error { return nil },
-		"missing inventory": func(directory string) error { return os.Remove(directory + "/one.spdx.json") },
-		"unexpected file":   func(directory string) error { return os.WriteFile(directory+"/two.tar.gz", nil, 0o600) },
-		"empty inventory": func(directory string) error {
-			return os.WriteFile(directory+"/one.spdx.json", []byte(`{"spdxVersion":"SPDX-2.3"}`), 0o600)
-		},
-		"no inventory": func(directory string) error { return os.WriteFile(directory+"/one.spdx.json", []byte("x"), 0o600) },
-	} {
-		p, directory := start(t), t.TempDir()
-		if err := errors.Join(os.WriteFile(directory+"/one.tar.gz", []byte("code"), 0o600), os.WriteFile(directory+"/one.spdx.json", []byte(sbom), 0o600), change(directory)); err != nil {
-			t.Fatal(err)
-		}
-		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		got, err := PublishPackages(ctx, p.issuer, p.store, p.as(record.Packages, "1"), packages, directory)
-		cancel()
-		if name != "" {
-			if err == nil {
-				t.Errorf("%s: published %v", name, got)
-			}
-			if digest, _ := p.store.PushPackage(t.Context(), image+"/one", workerType, directory+"/one.tar.gz"); p.signed(image + "/one@" + digest) {
-				t.Errorf("%s: signed", name)
-			}
-			continue
-		}
-		if err != nil {
-			t.Error(err)
-			continue
-		}
-		only := planned(product.Workers, "", what.Products[0].Release, what.Products[0].Build[0])
-		if result, err := p.release(p.as(record.Qualifier, "1"), only, got); err != nil || result.Version != "v0.1.0" {
-			t.Errorf("got %+v, %v", result, err)
-		}
-	}
-	if box, err := Container(what); err != nil || box.Name != "box" {
-		t.Error(box, err)
-	}
-	for _, kind := range []product.Kind{product.Workers, product.Go} {
-		target := product.Target{Name: "app", Kind: map[product.Kind]string{product.Workers: "worker", product.Go: "image"}[kind]}
-		if found, err := Container(planned(kind, "", plan.Decision{}, target)); err == nil {
-			t.Errorf("%s: found %v", kind, found)
-		}
-	}
-	if _, err := Packages(what, "other"); err == nil {
-		t.Error("found an unknown product")
-	}
-	if _, err := Packages(planned(product.Go, "", plan.Decision{}, product.Target{Name: "app", Kind: "cli"}), ""); err == nil {
-		t.Error("found packages of a CLI")
 	}
 }

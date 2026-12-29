@@ -33,6 +33,7 @@ type Issuer struct {
 
 // Store is where signatures go.
 type Store interface {
+	record.Inspector
 	// Attach stores a signature next to an artifact.
 	Attach(ctx context.Context, repository, digest, predicateType string, bundle []byte) error
 	// PushFile stores a file for its evidence and returns the digest of its manifest.
@@ -97,7 +98,7 @@ func Identity(job attest.Job) record.Signer {
 // SignArtifacts vouches as the running workflow for every artifact of a release, one after the other.
 func (i Issuer) SignArtifacts(ctx context.Context, release record.Release) error {
 	for _, name := range slices.Sorted(maps.Keys(release.Artifacts)) {
-		if err := i.SignArtifact(ctx, release, name, nil); err != nil {
+		if err := i.signArtifact(ctx, release, name, nil); err != nil {
 			return err
 		}
 	}
@@ -107,9 +108,27 @@ func (i Issuer) SignArtifacts(ctx context.Context, release record.Release) error
 // Scanner returns the SPDX 2.3 document of a source: registry:REPOSITORY@DIGEST or file:PATH.
 type Scanner func(ctx context.Context, source string) (json.RawMessage, error)
 
-// SignArtifact signs the evidence of one artifact that this job's workflow has built: of the artifact itself and of each
+// Attest signs the evidence of one artifact as the workflow that has built it. Image is REPOSITORY@DIGEST. Version is empty
+// for an artifact of a channel.
+func (i Issuer) Attest(ctx context.Context, name, image, version string, scan Scanner) error {
+	job, err := i.Signer.Job(ctx)
+	if err != nil {
+		return err
+	}
+	builder := Identity(job)
+	claim, err := record.Claim(job.Repository, job.Commit, version, builder)
+	if err != nil {
+		return err
+	}
+	if claim, err = record.Assemble(ctx, i.Registry, claim, map[string]record.Component{name: {Builder: builder.Workflow, Image: image}}); err != nil {
+		return err
+	}
+	return i.signArtifact(ctx, claim, name, scan)
+}
+
+// signArtifact signs the evidence of one artifact that this job's workflow has built: of the artifact itself and of each
 // platform. The jobs before this one have run the tests that it states.
-func (i Issuer) SignArtifact(ctx context.Context, release record.Release, name string, scan Scanner) error {
+func (i Issuer) signArtifact(ctx context.Context, release record.Release, name string, scan Scanner) error {
 	artifact, found := release.Artifacts[name]
 	if !found {
 		return fmt.Errorf("the release has no artifact %q", name)

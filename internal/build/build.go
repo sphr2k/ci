@@ -119,8 +119,8 @@ func split(platform string) (goos, goarch string) {
 	return goos, goarch
 }
 
-// Exactly checks that a directory holds these regular files and nothing else.
-func Exactly(directory string, files []string) error {
+// exactly checks that a directory holds these regular files and nothing else.
+func exactly(directory string, files []string) error {
 	entries, err := os.ReadDir(directory)
 	if err != nil {
 		return err

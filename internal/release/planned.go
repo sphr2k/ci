@@ -80,7 +80,7 @@ func (p Publisher) Release(ctx context.Context, planned plan.Plan, name string, 
 	if err != nil {
 		return Result{}, err
 	}
-	if candidate, err = Assemble(ctx, p.Registry, candidate, components); err != nil {
+	if candidate, err = record.Assemble(ctx, p.Registry, candidate, components); err != nil {
 		return Result{}, err
 	}
 	if versioned {
@@ -158,13 +158,13 @@ func Collect(directory string) (map[string]string, error) {
 }
 
 // Match compares the built artifacts with the declared ones. A missing artifact stops the release, and an undeclared one too.
-func Match(item plan.Product, artifacts map[string]string) (map[string]Component, error) {
-	result := map[string]Component{}
+func Match(item plan.Product, artifacts map[string]string) (map[string]record.Component, error) {
+	result := map[string]record.Component{}
 	for _, target := range item.Build {
 		if target.Kind == "bake" {
 			// The Bake file names the images.
 			for name, image := range artifacts {
-				result[name] = Component{Builder: record.Images, Image: image}
+				result[name] = record.Component{Builder: record.Images, Image: image}
 			}
 			continue
 		}
@@ -187,7 +187,7 @@ func Match(item plan.Product, artifacts map[string]string) (map[string]Component
 		if !built {
 			return nil, fmt.Errorf("%s was not built", name)
 		}
-		result[name] = Component{Builder: builder, Image: image}
+		result[name] = record.Component{Builder: builder, Image: image}
 	}
 	for _, name := range slices.Sorted(maps.Keys(artifacts)) {
 		if _, declared := result[name]; !declared {

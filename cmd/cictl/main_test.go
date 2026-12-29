@@ -243,7 +243,7 @@ func TestUpdates(t *testing.T) {
 	const repositories = "https://api.github.com/installation/repositories"
 	bin := t.TempDir()
 	// It stands for docker and shows how Renovate was started.
-	script := "#!/bin/sh\necho \"$RENOVATE_REPOSITORIES with $RENOVATE_TOKEN:\" \"$@\" \"$RENOVATE_HOST_RULES\"\nexit ${RESULT:-0}\n"
+	script := "#!/bin/sh\necho \"$RENOVATE_REPOSITORIES with $RENOVATE_TOKEN:\" \"$@\" \"$RENOVATE_HOST_RULES\" \"$RENOVATE_SECRETS\"\nexit ${RESULT:-0}\n"
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func TestUpdates(t *testing.T) {
 	const more = `{"repositories":[{"full_name":"o/homelab","private":true}]}`
 	out, err := start(more, "private")
 	if err != nil || !strings.HasPrefix(out, "o/cloud,o/homelab with secret-token: run") || strings.Contains(strings.ToLower(out), "cache") ||
-		!strings.Contains(out, `[{"hostType":"docker","matchHost":"dhi.io","password":"hub-token","username":"jan"}]`) {
+		!strings.Contains(out, `[{"hostType":"docker","matchHost":"dhi.io","password":"hub-token","username":"jan"}] {"GITHUB_API_TOKEN":"secret-token"}`) {
 		t.Errorf("private: %v\n%s", err, out)
 	}
 	cache := filepath.Join(t.TempDir(), "cache")

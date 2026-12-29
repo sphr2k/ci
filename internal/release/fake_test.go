@@ -17,13 +17,15 @@ var errInjected = errors.New("injected failure")
 
 // world is a registry and a GitHub repository in memory. It can fail at any write, before or after it took effect.
 type world struct {
-	t      *testing.T
-	main   []string // history of the protected main branch, newest last
-	tags   map[string]string
-	stored map[string][]byte
-	signed map[string]bool
-	git    map[string]string
-	drafts []Reservation
+	t       *testing.T
+	main    []string // history of the protected main branch, newest last
+	tags    map[string]string
+	stored  map[string][]byte
+	signed  map[string]bool
+	git     map[string]string
+	drafts  []Reservation
+	built   map[string]record.Artifact // what the registry describes, by REPOSITORY@DIGEST
+	vouched bool
 
 	// failAt is the number of the write that fails, 0 for none. After says that it took effect nevertheless.
 	failAt int
@@ -39,7 +41,7 @@ type world struct {
 }
 
 func newWorld(t *testing.T, main ...string) *world {
-	return &world{t: t, main: main, tags: map[string]string{}, stored: map[string][]byte{}, signed: map[string]bool{}, git: map[string]string{}, broken: map[string]error{}}
+	return &world{t: t, main: main, tags: map[string]string{}, stored: map[string][]byte{}, signed: map[string]bool{}, git: map[string]string{}, built: map[string]record.Artifact{}, broken: map[string]error{}}
 }
 
 func (w *world) publisher(repository string) Publisher {
@@ -56,6 +58,31 @@ func (w *world) write(what string, effect func()) error {
 		return fmt.Errorf("%s: %w", what, errInjected)
 	}
 	return nil
+}
+
+// job is the running job that releases a product as this record says.
+func (w *world) job(release record.Release) Publisher {
+	p := w.publisher(release.Repository)
+	p.Commit, p.Signer = release.Source, release.Signer
+	return p
+}
+
+// build stores the artifacts of a release and returns what the build jobs print.
+func (w *world) build(release record.Release) map[string]string {
+	result := map[string]string{}
+	for name, artifact := range release.Artifacts {
+		result[name] = artifact.Repository + "@" + artifact.Digest
+		w.built[result[name]] = artifact
+	}
+	return result
+}
+
+func (w *world) Describe(_ context.Context, repository, digest string) (string, map[string]string, error) {
+	artifact, found := w.built[repository+"@"+digest]
+	if !found {
+		return "", nil, errors.New("no such artifact")
+	}
+	return artifact.MediaType, artifact.Platforms, nil
 }
 
 func (w *world) Resolve(_ context.Context, repository, tag string) (string, error) {
@@ -140,7 +167,16 @@ func (w *world) CreateTag(_ context.Context, tag, commit string) error {
 	return w.write("git tag "+tag, func() { w.git[tag] = commit })
 }
 
-func (w *world) VerifyArtifacts(context.Context, record.Release) error { return w.broken["artifacts"] }
+func (w *world) SignArtifacts(context.Context, record.Release) error {
+	return w.write("vouch", func() { w.vouched = true })
+}
+
+func (w *world) VerifyArtifacts(_ context.Context, release record.Release) error {
+	if release.Signer.Workflow == record.Images && !w.vouched {
+		return errors.New("nobody vouches for the images")
+	}
+	return w.broken["artifacts"]
+}
 
 func (w *world) VerifyRecord(_ context.Context, release record.Release, digest string) error {
 	if !w.signed[release.Signer.Run.ID+"/"+release.Signer.Run.Attempt+"@"+digest] {

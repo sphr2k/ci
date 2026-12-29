@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sphr2k/ci/internal/deliver"
 	"github.com/sphr2k/ci/internal/gittest"
 	"github.com/sphr2k/ci/internal/plan"
 	"github.com/sphr2k/ci/internal/product"
+	"github.com/sphr2k/ci/internal/release"
 	"github.com/sphr2k/ci/internal/source"
 )
 
@@ -88,11 +88,11 @@ func (r candidateRun) collect(t *testing.T, job plan.Job, attempt int) (map[stri
 	pattern := evaluate(t, r.download["pattern"], map[string]string{"github.run_attempt": fmt.Sprint(attempt), "fromJSON(inputs.job).name": job.Name})
 	directory, names := r.stored.download(t, pattern)
 	slices.Sort(names)
-	built, err := deliver.Collect(directory)
+	built, err := release.Collect(directory)
 	if err != nil {
 		t.Fatal(err)
 	}
-	components, err := deliver.Match(job.Plan.Products[0], built)
+	components, err := release.Match(job.Plan.Products[0], built)
 	if err != nil {
 		return nil, fmt.Errorf("producer go-oci.yml jobs.publish uploads name %q, consumer release-finalize.yml downloads pattern %q "+
 			"for product %q attempt %d and receives %q: %w", r.upload["name"], r.download["pattern"], job.Name, attempt, names, err)

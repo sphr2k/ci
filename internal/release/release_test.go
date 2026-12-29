@@ -51,7 +51,7 @@ func TestPublish(t *testing.T) {
 		release := load(t, name, repository)
 		w := newWorld(t, older, release.Source)
 		w.mutable = name == "images"
-		if err := w.publisher(repository).Publish(t.Context(), release, "- fix: a"); err != nil {
+		if err := w.publisher(repository).publish(t.Context(), release, "- fix: a"); err != nil {
 			t.Errorf("%s: %v", name, err)
 			continue
 		}
@@ -70,7 +70,7 @@ func TestATagAppearsLate(t *testing.T) {
 	release := load(t, "neonops-v0.5.2", "sphr2k/neonops")
 	w := newWorld(t, older, release.Source)
 	w.late = true
-	if err := w.publisher(release.Repository).Publish(t.Context(), release, "- fix: a"); err != nil {
+	if err := w.publisher(release.Repository).publish(t.Context(), release, "- fix: a"); err != nil {
 		t.Fatal(err)
 	}
 	requireComplete(t, w, release, "- fix: a")
@@ -81,7 +81,7 @@ func TestATagAppearsLate(t *testing.T) {
 func TestAnInterruptedPublicationIsCompleted(t *testing.T) {
 	release := platform(t)
 	w := newWorld(t, release.Source)
-	if err := w.publisher(release.Repository).Publish(t.Context(), release, "notes"); err != nil {
+	if err := w.publisher(release.Repository).publish(t.Context(), release, "notes"); err != nil {
 		t.Fatal(err)
 	}
 	steps := w.writes
@@ -95,7 +95,7 @@ func TestAnInterruptedPublicationIsCompleted(t *testing.T) {
 					w := newWorld(t, release.Source)
 					w.failAt, w.after = step+1, after
 					p := w.publisher(release.Repository)
-					if err := p.Publish(t.Context(), release, "notes"); !errors.Is(err, errInjected) {
+					if err := p.publish(t.Context(), release, "notes"); !errors.Is(err, errInjected) {
 						t.Fatal(err)
 					}
 					before := w.snapshot()
@@ -108,7 +108,7 @@ func TestAnInterruptedPublicationIsCompleted(t *testing.T) {
 					case err != nil:
 						t.Fatal(err)
 					case found != nil:
-						resumed, err := p.Resume(t.Context(), found.ID)
+						resumed, err := p.resume(t.Context(), found.ID)
 						if err != nil {
 							t.Fatal(err)
 						}
@@ -116,7 +116,7 @@ func TestAnInterruptedPublicationIsCompleted(t *testing.T) {
 							t.Errorf("the record names another run or commit: %+v", resumed.Signer)
 						}
 					case moved:
-						if err := p.Publish(t.Context(), release, "notes"); !errors.Is(err, ErrStale) {
+						if err := p.publish(t.Context(), release, "notes"); !errors.Is(err, ErrStale) {
 							t.Errorf("a stale commit allocates a version: %v", err)
 						}
 						want = rebuilt(release, newer, "77")
@@ -125,7 +125,7 @@ func TestAnInterruptedPublicationIsCompleted(t *testing.T) {
 						if !moved {
 							want = rebuilt(release, release.Source, "77")
 						}
-						if err := p.Publish(t.Context(), want, "notes"); err != nil {
+						if err := p.publish(t.Context(), want, "notes"); err != nil {
 							t.Fatal(err)
 						}
 					}
@@ -137,7 +137,7 @@ func TestAnInterruptedPublicationIsCompleted(t *testing.T) {
 					}
 					// Completing it once more changes nothing.
 					count := len(w.writes)
-					if _, err := p.Resume(t.Context(), 1); err != nil || len(w.writes) != count {
+					if _, err := p.resume(t.Context(), 1); err != nil || len(w.writes) != count {
 						t.Errorf("a repeated run writes %q, %v", w.writes[count:], err)
 					}
 				})
@@ -167,7 +167,7 @@ func TestNothingIsWrittenForAnUnfitCandidate(t *testing.T) {
 	} {
 		w, candidate := newWorld(t, release.Source), release
 		change(w, &candidate)
-		if err := w.publisher("sphr2k/platform").Publish(t.Context(), candidate, "notes"); err == nil || len(w.writes) != 0 {
+		if err := w.publisher("sphr2k/platform").publish(t.Context(), candidate, "notes"); err == nil || len(w.writes) != 0 {
 			t.Errorf("%s: %v, wrote %q", name, err, w.writes)
 		}
 	}
@@ -178,7 +178,7 @@ func TestMainMovesBeforeTheReservation(t *testing.T) {
 	release := platform(t)
 	w := newWorld(t, release.Source)
 	w.beforeSign = func() { w.main = append(w.main, newer) }
-	if err := w.publisher(release.Repository).Publish(t.Context(), release, "notes"); !errors.Is(err, ErrStale) || len(w.drafts) != 0 || len(w.git) != 0 {
+	if err := w.publisher(release.Repository).publish(t.Context(), release, "notes"); !errors.Is(err, ErrStale) || len(w.drafts) != 0 || len(w.git) != 0 {
 		t.Errorf("%v, %+v", err, w.drafts)
 	}
 }
@@ -202,13 +202,13 @@ func TestResumeRefusesAChangedReservation(t *testing.T) {
 		w := newWorld(t, older, release.Source)
 		w.failAt = 4 // The Git tag. Everything before it is done.
 		p := w.publisher(release.Repository)
-		if err := p.Publish(t.Context(), release, "notes"); !errors.Is(err, errInjected) || len(w.drafts) != 1 {
+		if err := p.publish(t.Context(), release, "notes"); !errors.Is(err, errInjected) || len(w.drafts) != 1 {
 			t.Fatal(err, w.writes)
 		}
 		w.failAt = 0
 		change(w, &w.drafts[0])
 		count := len(w.writes)
-		if _, err := p.Resume(t.Context(), 1); err == nil || len(w.writes) != count {
+		if _, err := p.resume(t.Context(), 1); err == nil || len(w.writes) != count {
 			t.Errorf("%s: %v, wrote %q", name, err, w.writes[count:])
 		}
 	}
@@ -218,7 +218,7 @@ func body(t *testing.T, release record.Release) string {
 	t.Helper()
 	w := newWorld(t, release.Source)
 	w.failAt = 4
-	if err := w.publisher(release.Repository).Publish(t.Context(), release, "notes"); !errors.Is(err, errInjected) {
+	if err := w.publisher(release.Repository).publish(t.Context(), release, "notes"); !errors.Is(err, errInjected) {
 		t.Fatal(err)
 	}
 	return w.drafts[0].Body
@@ -229,11 +229,11 @@ func TestNotesCannotForgeARecord(t *testing.T) {
 	w := newWorld(t, release.Source)
 	w.failAt = 4
 	p := w.publisher(release.Repository)
-	if err := p.Publish(t.Context(), release, "- fix: a\n"+markerStart+"AAAA"+markerEnd); !errors.Is(err, errInjected) {
+	if err := p.publish(t.Context(), release, "- fix: a\n"+markerStart+"AAAA"+markerEnd); !errors.Is(err, errInjected) {
 		t.Fatal(err)
 	}
 	w.failAt = 0
-	if resumed, err := p.Resume(t.Context(), 1); err != nil || !maps.EqualFunc(resumed.Artifacts, release.Artifacts, func(a, b record.Artifact) bool { return a.Digest == b.Digest }) {
+	if resumed, err := p.resume(t.Context(), 1); err != nil || !maps.EqualFunc(resumed.Artifacts, release.Artifacts, func(a, b record.Artifact) bool { return a.Digest == b.Digest }) {
 		t.Error(err)
 	}
 }
@@ -242,7 +242,7 @@ func TestAMutableReleaseIsNoticed(t *testing.T) {
 	release := platform(t)
 	w := newWorld(t, release.Source)
 	w.mutable = true
-	if err := w.publisher(release.Repository).Publish(t.Context(), release, "notes"); err == nil {
+	if err := w.publisher(release.Repository).publish(t.Context(), release, "notes"); err == nil {
 		t.Error("accepted a mutable release of a public product")
 	}
 }
@@ -250,7 +250,7 @@ func TestAMutableReleaseIsNoticed(t *testing.T) {
 func TestOrderOfThePublication(t *testing.T) {
 	release := platform(t)
 	w := newWorld(t, release.Source)
-	if err := w.publisher(release.Repository).Publish(t.Context(), release, "notes"); err != nil {
+	if err := w.publisher(release.Repository).publish(t.Context(), release, "notes"); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{"record", "sign", "draft platform/v0.13.0", "git tag platform/v0.13.0", "tag ghcr.io/sphr2k/platform-cli:v0.13.0",
@@ -271,12 +271,12 @@ func TestResumeChecksAPublishedRelease(t *testing.T) {
 	} {
 		w := newWorld(t, release.Source)
 		p := w.publisher(release.Repository)
-		if err := p.Publish(t.Context(), release, "notes"); err != nil {
+		if err := p.publish(t.Context(), release, "notes"); err != nil {
 			t.Fatal(err)
 		}
 		change(w)
 		count := len(w.writes)
-		if _, err := p.Resume(t.Context(), 1); err == nil || len(w.writes) != count {
+		if _, err := p.resume(t.Context(), 1); err == nil || len(w.writes) != count {
 			t.Errorf("%s: %v, wrote %q", name, err, w.writes[count:])
 		}
 	}

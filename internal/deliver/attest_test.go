@@ -77,8 +77,7 @@ func (s *scanner) scan(_ context.Context, source string) (json.RawMessage, error
 }
 
 func (p *place) attest(builder, name, image, version string, s *scanner) error {
-	issuer := p.place.Issuer
-	return Attest(p.t.Context(), issuer, p.store, p.as(builder, "1"), name, image, version, s.scan)
+	return Attest(p.t.Context(), p.issuer, p.store, p.as(builder, "1"), name, image, version, s.scan)
 }
 
 const (
@@ -128,6 +127,11 @@ func TestAttestedArtifactsCanBeReleased(t *testing.T) {
 		}
 		if s.files != test.files || s.images != test.images {
 			t.Errorf("%s: scanned %d files and %d images", name, s.files, s.images)
+		}
+		if test.releaser != record.Images {
+			if _, err := p.release(p.as(test.releaser, "2"), test.plan, built); err == nil {
+				t.Errorf("%s: released with the evidence of another attempt", name)
+			}
 		}
 		if got, err := p.release(p.as(test.releaser, "1"), test.plan, built); err != nil || got.Version != "v0.1.0" {
 			t.Errorf("%s: got %+v, %v", name, got, err)
@@ -188,7 +192,7 @@ func (forgetful) Attach(context.Context, string, string, string, []byte) error {
 func TestALostSignatureIsNoticed(t *testing.T) {
 	p := start(t)
 	built := p.index(image, "v0.1.0", "", oci, "", "linux/amd64", "linux/arm64")
-	issuer := p.place.Issuer
+	issuer := p.issuer
 	issuer.Registry = forgetful{p.store}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
@@ -219,7 +223,7 @@ func TestPublishPackages(t *testing.T) {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
-		got, err := PublishPackages(ctx, p.place.Issuer, p.store, p.as(record.Packages, "1"), packages, directory)
+		got, err := PublishPackages(ctx, p.issuer, p.store, p.as(record.Packages, "1"), packages, directory)
 		cancel()
 		if name != "" {
 			if err == nil {

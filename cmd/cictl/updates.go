@@ -56,7 +56,8 @@ func runUpdates(ctx context.Context, args []string, client *forge.Client, transp
 	if private {
 		// Docker Hardened Images need a login even to list their tags. Only sphr2k/homelab uses them.
 		lease.Secrets = []string{"DOCKER_HUB_TOKEN", "DOCKER_HUB_USERNAME"}
-		options = append(options, "--env", "RENOVATE_HOST_RULES")
+		options = append(options, "--env", "RENOVATE_HOST_RULES", "--env", "RENOVATE_SECRETS",
+			"--env", `RENOVATE_CUSTOM_ENV_VARIABLES={"VENDIR_GITHUB_API_TOKEN":"{{ secrets.GITHUB_API_TOKEN }}"}`)
 	}
 	return client.With(ctx, lease, func(values map[string]string) error {
 		repositories, err := granted(ctx, values["GH_TOKEN"], transport, private)
@@ -75,6 +76,13 @@ func runUpdates(ctx context.Context, args []string, client *forge.Client, transp
 				return err
 			}
 			command.Env = append(command.Env, "RENOVATE_HOST_RULES="+string(rules))
+			// Renovate starts vendir without a token for the API, and the address of a runner has often used up its anonymous requests.
+			// As a secret, it is hidden in the public log.
+			secrets, err := json.Marshal(map[string]string{"GITHUB_API_TOKEN": values["GH_TOKEN"]})
+			if err != nil {
+				return err
+			}
+			command.Env = append(command.Env, "RENOVATE_SECRETS="+string(secrets))
 		}
 		command.Stdout, command.Stderr = stdout, stderr
 		if err := command.Run(); err != nil {

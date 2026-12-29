@@ -2,13 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"io"
 	"strings"
 
 	"github.com/sphr2k/ci/internal/build"
-	"github.com/sphr2k/ci/internal/deliver"
 	"github.com/sphr2k/ci/internal/registry"
 )
 
@@ -96,7 +96,7 @@ func runPackages(ctx context.Context, command string, args []string, getenv func
 	if err != nil {
 		return err
 	}
-	packages, err := deliver.Packages(planned, *name)
+	packages, err := build.Packages(planned, *name)
 	if err != nil {
 		return err
 	}
@@ -115,7 +115,10 @@ func runPackages(ctx context.Context, command string, args []string, getenv func
 		return err
 	}
 	defer job.close()
-	published, err := deliver.PublishPackages(ctx, job.issuer, job.registry, job.Job, packages, *directory)
+	attest := func(ctx context.Context, name, image string, sbom json.RawMessage) error {
+		return job.issuer.Attest(ctx, name, image, "", func(context.Context, string) (json.RawMessage, error) { return sbom, nil })
+	}
+	published, err := build.PublishPackages(ctx, job.registry, attest, job.Repository, packages, *directory)
 	if err != nil {
 		return err
 	}

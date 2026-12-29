@@ -1,4 +1,4 @@
-package deliver
+package proof_test
 
 import (
 	"context"

@@ -20,7 +20,6 @@ import (
 
 	"github.com/sphr2k/ci/evidence"
 	"github.com/sphr2k/ci/internal/attest"
-	"github.com/sphr2k/ci/internal/deliver"
 	"github.com/sphr2k/ci/internal/forge"
 	"github.com/sphr2k/ci/internal/hub"
 	"github.com/sphr2k/ci/internal/proof"
@@ -90,7 +89,7 @@ func runAttest(ctx context.Context, args []string, getenv func(string) string, s
 		return command.Output()
 	}
 	for _, name := range slices.Sorted(maps.Keys(artifacts)) {
-		if err := deliver.Attest(ctx, job.issuer, job.registry, job.Job, name, artifacts[name], *version, scan); err != nil {
+		if err := job.issuer.Attest(ctx, name, artifacts[name], *version, scan); err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
 	}

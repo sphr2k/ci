@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/sphr2k/ci/internal/bake"
-	"github.com/sphr2k/ci/internal/deliver"
+	"github.com/sphr2k/ci/internal/build"
 	"github.com/sphr2k/ci/internal/record"
 	"github.com/sphr2k/ci/internal/registry"
 )
@@ -29,7 +29,7 @@ func runContainer(ctx context.Context, args []string, getenv func(string) string
 	if err != nil {
 		return err
 	}
-	target, err := deliver.Container(planned)
+	target, err := build.WorkerImage(planned)
 	if err != nil {
 		return err
 	}

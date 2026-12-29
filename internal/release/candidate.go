@@ -42,9 +42,9 @@ func Assemble(ctx context.Context, registry Inspector, release record.Release, c
 	return release, release.Validate()
 }
 
-// Qualify checks the artifacts of a channel release, stores its signed record and returns the digest. Nobody follows the
-// record until Advance.
-func (p Publisher) Qualify(ctx context.Context, candidate record.Release) (string, error) {
+// qualify checks the artifacts of a channel release, stores its signed record and returns the digest. Nobody follows the
+// record until advance.
+func (p Publisher) qualify(ctx context.Context, candidate record.Release) (string, error) {
 	if candidate.Schema != record.Continuous || candidate.Repository != p.Repository {
 		return "", errors.New("only a candidate of this repository for a channel can be qualified")
 	}
@@ -64,7 +64,7 @@ func (p Publisher) Qualify(ctx context.Context, candidate record.Release) (strin
 	return record.Digest(data)
 }
 
-// Promoted returns the record of a commit that a run has already promoted, or an empty string.
-func (p Publisher) Promoted(ctx context.Context, commit string) (string, error) {
+// promoted returns the record of a commit that a run has already promoted, or an empty string.
+func (p Publisher) promoted(ctx context.Context, commit string) (string, error) {
 	return p.Registry.Resolve(ctx, record.Location(p.Repository), commitTag(commit))
 }

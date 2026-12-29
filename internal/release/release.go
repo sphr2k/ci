@@ -1,4 +1,5 @@
-// Package release publishes a qualified candidate and completes an interrupted publication.
+// Package release releases what a plan has decided and the builders have built. It also completes an interrupted
+// publication.
 //
 // A version is reserved by a draft release on GitHub, which holds the signed record. From then on the version belongs to
 // that record: a later run only completes it, with the original artifacts and the original run in the record, also from a
@@ -23,6 +24,7 @@ import (
 
 // Registry is the access to published artifacts.
 type Registry interface {
+	Inspector
 	// Resolve returns the digest behind a tag, or an empty string if there is no such tag. Any other failure is an error.
 	Resolve(ctx context.Context, repository, tag string) (string, error)
 	// Tag points a tag to a digest of the same repository.
@@ -52,6 +54,8 @@ type GitHub interface {
 
 // Evidence checks and issues signatures.
 type Evidence interface {
+	// SignArtifacts vouches as the running job for artifacts that no job of a trusted workflow has built.
+	SignArtifacts(ctx context.Context, release record.Release) error
 	// VerifyArtifacts checks the complete evidence of every artifact against the claims of the release.
 	VerifyArtifacts(ctx context.Context, release record.Release) error
 	// VerifyRecord checks that the signer in the release has signed its record.
@@ -70,12 +74,15 @@ type Reservation struct {
 	Assets           int
 }
 
-// Publisher works on one source repository.
+// Publisher releases one source repository as the running job.
 type Publisher struct {
 	Repository string
-	Registry   Registry
-	GitHub     GitHub
-	Evidence   Evidence
+	// Commit and Signer are those of the running job.
+	Commit   string
+	Signer   record.Signer
+	Registry Registry
+	GitHub   GitHub
+	Evidence Evidence
 }
 
 const (
@@ -88,8 +95,8 @@ var marker = regexp.MustCompile(`(?m)^<!-- coordinated-release-v1:([a-zA-Z0-9+/=
 // ErrStale means that main has moved on. The next run plans again.
 var ErrStale = errors.New("main has moved on")
 
-// Publish reserves and publishes a new version.
-func (p Publisher) Publish(ctx context.Context, candidate record.Release, notes string) error {
+// publish reserves and publishes a new version.
+func (p Publisher) publish(ctx context.Context, candidate record.Release, notes string) error {
 	if candidate.Schema != record.Versioned || candidate.Repository != p.Repository {
 		return errors.New("only a candidate of this repository with a version can be published")
 	}
@@ -97,18 +104,24 @@ func (p Publisher) Publish(ctx context.Context, candidate record.Release, notes 
 	if err != nil {
 		return err
 	}
-	// Nothing is written before these checks have passed.
+	// Nothing is signed or written before these checks have passed.
 	if err := p.checkTags(ctx, candidate); err != nil {
 		return err
-	}
-	if err := p.Evidence.VerifyArtifacts(ctx, candidate); err != nil {
-		return fmt.Errorf("evidence of the artifacts: %w", err)
 	}
 	if found, err := p.GitHub.Find(ctx, candidate.Tag()); err != nil || found != nil {
 		return errors.Join(err, exists(found, candidate.Tag()))
 	}
 	if err := p.requireTip(ctx, candidate.Source); err != nil {
 		return err
+	}
+	if candidate.Signer.Workflow == record.Images {
+		// The images were built on a runner of the caller. This workflow vouches for them, on one of GitHub.
+		if err := p.Evidence.SignArtifacts(ctx, candidate); err != nil {
+			return fmt.Errorf("signing the artifacts: %w", err)
+		}
+	}
+	if err := p.Evidence.VerifyArtifacts(ctx, candidate); err != nil {
+		return fmt.Errorf("evidence of the artifacts: %w", err)
 	}
 	// The record is signed before the reservation, because only this run can sign it.
 	if err := p.stage(ctx, candidate, data); err != nil {
@@ -134,8 +147,8 @@ func exists(found *Reservation, tag string) error {
 	return fmt.Errorf("%s is already reserved or released", tag)
 }
 
-// Resume completes a reserved version. It reads everything from the reservation, so the running commit does not matter.
-func (p Publisher) Resume(ctx context.Context, id int64) (record.Release, error) {
+// resume completes a reserved version. It reads everything from the reservation, so the running commit does not matter.
+func (p Publisher) resume(ctx context.Context, id int64) (record.Release, error) {
 	reserved, err := p.GitHub.Release(ctx, id)
 	if err != nil {
 		return record.Release{}, err

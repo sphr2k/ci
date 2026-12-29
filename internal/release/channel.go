@@ -9,13 +9,13 @@ import (
 	"github.com/sphr2k/ci/internal/record"
 )
 
-// MainChannel follows the newest release of the Workers of a repository. Scheduled data has a channel of its own.
-const MainChannel = "main"
+// mainChannel follows the newest release of the Workers of a repository. Scheduled data has a channel of its own.
+const mainChannel = "main"
 
-// Advance moves a channel to a qualified release and returns the digest of its record. The commit of a Worker release
+// advance moves a channel to a qualified release and returns the digest of its record. The commit of a Worker release
 // also gets a tag that never moves. Data is built again from the same commit, so it has none.
-func (p Publisher) Advance(ctx context.Context, digest, channel string) (record.Release, error) {
-	data := channel != MainChannel
+func (p Publisher) advance(ctx context.Context, digest, channel string) (record.Release, error) {
+	data := channel != mainChannel
 	if data && (!strings.HasSuffix(channel, "-main") || channel == "-main") {
 		return record.Release{}, fmt.Errorf("invalid channel %q", channel)
 	}
@@ -88,10 +88,10 @@ func (p Publisher) verified(ctx context.Context, digest string) (record.Release,
 	return release, nil
 }
 
-// Name gives the promoted release of a commit its version. No second record is
+// name gives the promoted release of a commit its version. No second record is
 // written. A reservation keeps its own commit, so a later run completes the version of the earlier one. The result is the
 // released commit and the digest.
-func (p Publisher) Name(ctx context.Context, commit, version, notes string) (source, digest string, err error) {
+func (p Publisher) name(ctx context.Context, commit, version, notes string) (source, digest string, err error) {
 	if err := validVersion(version); err != nil {
 		return "", "", err
 	}

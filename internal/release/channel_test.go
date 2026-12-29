@@ -40,27 +40,27 @@ func TestAdvance(t *testing.T) {
 	w := newWorld(t, older)
 	p := w.publisher("sphr2k/mcp")
 	first := w.qualify(workers(t, older, "11"))
-	if _, err := p.Advance(t.Context(), first, MainChannel); err != nil {
+	if _, err := p.advance(t.Context(), first, mainChannel); err != nil {
 		t.Fatal(err)
 	}
 	w.main = append(w.main, newer)
 	second := w.qualify(workers(t, newer, "12"))
-	if _, err := p.Advance(t.Context(), second, MainChannel); err != nil {
+	if _, err := p.advance(t.Context(), second, mainChannel); err != nil {
 		t.Fatal(err)
 	}
 	if w.tags[mcp+":main"] != second || w.tags[mcp+":sha-"+older] != first || w.tags[mcp+":sha-"+newer] != second {
 		t.Errorf("got %v", w.tags)
 	}
 	count := len(w.writes)
-	if _, err := p.Advance(t.Context(), second, MainChannel); err != nil || len(w.writes) != count {
+	if _, err := p.advance(t.Context(), second, mainChannel); err != nil || len(w.writes) != count {
 		t.Errorf("a repeated promotion writes %q, %v", w.writes[count:], err)
 	}
 	// A rerun of the older release does not move the channel back.
-	if _, err := p.Advance(t.Context(), first, MainChannel); err == nil || len(w.writes) != count {
+	if _, err := p.advance(t.Context(), first, mainChannel); err == nil || len(w.writes) != count {
 		t.Errorf("went back: %v", err)
 	}
 	// Another build of the same commit cannot replace the released one.
-	if _, err := p.Advance(t.Context(), w.qualify(workers(t, newer, "13")), MainChannel); err == nil || w.tags[mcp+":main"] != second {
+	if _, err := p.advance(t.Context(), w.qualify(workers(t, newer, "13")), mainChannel); err == nil || w.tags[mcp+":main"] != second {
 		t.Errorf("replaced a release: %v", err)
 	}
 }
@@ -70,7 +70,7 @@ func TestDataRepeatsACommitInItsOwnChannel(t *testing.T) {
 	p := w.publisher("sphr2k/mcp")
 	for _, run := range []string{"21", "22"} {
 		digest := w.qualify(index(t, older, run))
-		if _, err := p.Advance(t.Context(), digest, "stations-index-main"); err != nil || w.tags[mcp+":stations-index-main"] != digest {
+		if _, err := p.advance(t.Context(), digest, "stations-index-main"); err != nil || w.tags[mcp+":stations-index-main"] != digest {
 			t.Errorf("run %s: %v", run, err)
 		}
 	}
@@ -78,7 +78,7 @@ func TestDataRepeatsACommitInItsOwnChannel(t *testing.T) {
 		t.Errorf("data took a tag of the Workers: %v", w.tags)
 	}
 	for _, channel := range []string{"", "-main", "latest", "v1.0.0"} {
-		if _, err := p.Advance(t.Context(), w.qualify(index(t, older, "23")), channel); err == nil {
+		if _, err := p.advance(t.Context(), w.qualify(index(t, older, "23")), channel); err == nil {
 			t.Errorf("accepted the channel %q", channel)
 		}
 	}
@@ -97,14 +97,14 @@ func TestAdvanceRefuses(t *testing.T) {
 	} {
 		w := newWorld(t, older)
 		p := w.publisher("sphr2k/mcp")
-		if _, err := p.Advance(t.Context(), w.qualify(workers(t, older, "11")), MainChannel); err != nil {
+		if _, err := p.advance(t.Context(), w.qualify(workers(t, older, "11")), mainChannel); err != nil {
 			t.Fatal(err)
 		}
 		w.main = append(w.main, newer)
 		digest := w.qualify(workers(t, newer, "12"))
 		change(w, &digest)
 		count := len(w.writes)
-		if _, err := p.Advance(t.Context(), digest, MainChannel); err == nil || len(w.writes) != count {
+		if _, err := p.advance(t.Context(), digest, mainChannel); err == nil || len(w.writes) != count {
 			t.Errorf("%s: %v, wrote %q", name, err, w.writes[count:])
 		}
 	}
@@ -113,10 +113,10 @@ func TestAdvanceRefuses(t *testing.T) {
 func TestAnInterruptedWorkerReleaseIsCompleted(t *testing.T) {
 	run := func(w *world, digest string) error {
 		p := w.publisher("sphr2k/mcp")
-		if _, err := p.Advance(w.t.Context(), digest, MainChannel); err != nil {
+		if _, err := p.advance(w.t.Context(), digest, mainChannel); err != nil {
 			return err
 		}
-		_, named, err := p.Name(w.t.Context(), older, "v0.5.0", "notes")
+		_, named, err := p.name(w.t.Context(), older, "v0.5.0", "notes")
 		if err == nil && named != digest {
 			w.t.Errorf("named %s", named)
 		}
@@ -146,7 +146,7 @@ func TestAnInterruptedWorkerReleaseIsCompleted(t *testing.T) {
 				} else {
 					// A reservation is completed by any later run, at its own commit.
 					w.main = append(w.main, newer)
-					if source, named, err := w.publisher("sphr2k/mcp").Name(t.Context(), newer, "v0.5.0", "other notes"); err != nil || named != digest || source != older {
+					if source, named, err := w.publisher("sphr2k/mcp").name(t.Context(), newer, "v0.5.0", "other notes"); err != nil || named != digest || source != older {
 						t.Fatal(named, err)
 					}
 				}
@@ -171,12 +171,12 @@ func TestNameReservesNothingWithoutAPromotedRelease(t *testing.T) {
 	} {
 		w := newWorld(t, older)
 		p := w.publisher("sphr2k/mcp")
-		if _, err := p.Advance(t.Context(), w.qualify(workers(t, older, "11")), MainChannel); err != nil {
+		if _, err := p.advance(t.Context(), w.qualify(workers(t, older, "11")), mainChannel); err != nil {
 			t.Fatal(err)
 		}
 		version, count := "v0.5.0", len(w.writes)
 		change(w, &version)
-		if _, _, err := p.Name(t.Context(), older, version, "notes"); err == nil || len(w.writes) != count || len(w.drafts) != 0 {
+		if _, _, err := p.name(t.Context(), older, version, "notes"); err == nil || len(w.writes) != count || len(w.drafts) != 0 {
 			t.Errorf("%s: %v, wrote %q", name, err, w.writes[count:])
 		}
 	}
@@ -185,18 +185,18 @@ func TestNameReservesNothingWithoutAPromotedRelease(t *testing.T) {
 func TestNameDoesNotRepairAPublishedRelease(t *testing.T) {
 	w := newWorld(t, older)
 	p := w.publisher("sphr2k/mcp")
-	if _, err := p.Advance(t.Context(), w.qualify(workers(t, older, "11")), MainChannel); err != nil {
+	if _, err := p.advance(t.Context(), w.qualify(workers(t, older, "11")), mainChannel); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := p.Name(t.Context(), older, "v0.5.0", "notes"); err != nil {
+	if _, _, err := p.name(t.Context(), older, "v0.5.0", "notes"); err != nil {
 		t.Fatal(err)
 	}
 	count := len(w.writes)
-	if _, _, err := p.Name(t.Context(), older, "v0.5.0", "notes"); err != nil || len(w.writes) != count {
+	if _, _, err := p.name(t.Context(), older, "v0.5.0", "notes"); err != nil || len(w.writes) != count {
 		t.Errorf("a repeated run writes %q, %v", w.writes[count:], err)
 	}
 	delete(w.git, "v0.5.0")
-	if _, _, err := p.Name(t.Context(), older, "v0.5.0", "notes"); err == nil || len(w.writes) != count {
+	if _, _, err := p.name(t.Context(), older, "v0.5.0", "notes"); err == nil || len(w.writes) != count {
 		t.Errorf("a missing Git tag: %v, wrote %q", err, w.writes[count:])
 	}
 }
@@ -204,7 +204,7 @@ func TestNameDoesNotRepairAPublishedRelease(t *testing.T) {
 func TestAChannelHoldsNoVersionedRelease(t *testing.T) {
 	release := platform(t)
 	w := newWorld(t, release.Source)
-	if _, err := w.publisher(release.Repository).Advance(t.Context(), w.qualify(release), MainChannel); err == nil || len(w.writes) != 0 {
+	if _, err := w.publisher(release.Repository).advance(t.Context(), w.qualify(release), mainChannel); err == nil || len(w.writes) != 0 {
 		t.Errorf("%v, wrote %q", err, w.writes)
 	}
 }
@@ -213,10 +213,10 @@ func TestNameNoticesAMutableRelease(t *testing.T) {
 	w := newWorld(t, older)
 	w.mutable = true
 	p := w.publisher("sphr2k/mcp")
-	if _, err := p.Advance(t.Context(), w.qualify(workers(t, older, "11")), MainChannel); err != nil {
+	if _, err := p.advance(t.Context(), w.qualify(workers(t, older, "11")), mainChannel); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := p.Name(t.Context(), older, "v0.5.0", "notes"); err == nil {
+	if _, _, err := p.name(t.Context(), older, "v0.5.0", "notes"); err == nil {
 		t.Error("accepted a mutable release")
 	}
 }
@@ -225,7 +225,7 @@ func TestAnotherWriterOfTheChannelIsNoticed(t *testing.T) {
 	w := newWorld(t, older)
 	digest, other := w.qualify(workers(t, older, "11")), "sha256:"+strings.Repeat("0", 64)
 	w.onMain = func() { w.tags[mcp+":main"] = other }
-	if _, err := w.publisher("sphr2k/mcp").Advance(t.Context(), digest, MainChannel); err == nil || w.tags[mcp+":main"] != other {
+	if _, err := w.publisher("sphr2k/mcp").advance(t.Context(), digest, mainChannel); err == nil || w.tags[mcp+":main"] != other {
 		t.Errorf("%v, got %s", err, w.tags[mcp+":main"])
 	}
 }

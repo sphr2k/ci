@@ -88,6 +88,22 @@ func (i Issuer) readBack(ctx context.Context, verify func() error) (err error) {
 	return fmt.Errorf("reading the signature back: %w", err)
 }
 
+// Identity is the reusable workflow of a job, as a release names it.
+func Identity(job attest.Job) record.Signer {
+	workflow, _, _ := strings.Cut(job.JobWorkflow, "@")
+	return record.Signer{Workflow: workflow, Revision: job.JobRevision, Run: record.Run{ID: job.Run, Attempt: job.Attempt}}
+}
+
+// SignArtifacts vouches as the running workflow for every artifact of a release, one after the other.
+func (i Issuer) SignArtifacts(ctx context.Context, release record.Release) error {
+	for _, name := range slices.Sorted(maps.Keys(release.Artifacts)) {
+		if err := i.SignArtifact(ctx, release, name, nil); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Scanner returns the SPDX 2.3 document of a source: registry:REPOSITORY@DIGEST or file:PATH.
 type Scanner func(ctx context.Context, source string) (json.RawMessage, error)
 

@@ -47,6 +47,7 @@ const usage = `usage: cictl COMMAND
   stack      select, prepare, review or back up the OpenTofu stacks of a deployment repository
   deploy     bring one released component live, as DEPLOYMENT describes it
   gitops     plan or apply the GitOps state of a deployment repository
+  module     release a Go module of sphr2k/ci that others import, if something in it has changed, and start the update run
   announce   start the update run of sphr2k/ci
   updates    run Renovate for the private or the public repositories that Forge grants
   runner     show or switch the runner provider of private repositories
@@ -89,6 +90,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runGitOps(ctx, args, getenv, stdout, stderr)
 	case "deploy":
 		return runDeploy(ctx, args, getenv, stdout)
+	case "module":
+		return runModule(ctx, args, getenv, stderr)
 	case "announce":
 		return updates.Announce(ctx, forge.FromActions(getenv, stdout))
 	case "updates":

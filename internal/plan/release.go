@@ -89,8 +89,12 @@ func decide(event Event, inventory *Inventory, p product.Product, repo *source.R
 		notes, err := version.Notes(nil)
 		return Decision{Action: Build, Version: first, Tag: p.Tag(first), Notes: notes, Reason: "first release"}, err
 	}
-	previous := history[0]
-	commits, err := repo.Since(previous.Source, event.SHA)
+	return Next(p, history[0], event.SHA, repo)
+}
+
+// Next plans the version after a release, from what has shipped since. Its tag has no prefix.
+func Next(p product.Product, previous Release, head string, repo *source.Repository) (Decision, error) {
+	commits, err := repo.Since(previous.Source, head)
 	if err != nil {
 		return Decision{}, err
 	}
@@ -101,7 +105,7 @@ func decide(event Event, inventory *Inventory, p product.Product, repo *source.R
 		}
 	}
 	if len(shipped) == 0 {
-		return none("nothing shipped changed since " + previous.Tag)
+		return Decision{Action: None, Reason: "nothing shipped changed since " + previous.Tag}, nil
 	}
 	next, breaking, err := version.Next(previous.Tag, shipped)
 	if err != nil {

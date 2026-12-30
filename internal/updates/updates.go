@@ -172,3 +172,14 @@ func Announce(ctx context.Context, client *forge.Client) error {
 		return nil
 	})
 }
+
+// Start starts the update run for all repositories, from a job of sphr2k/ci itself. Its own token may do that with
+// actions: write, so it needs none of Forge.
+func Start(ctx context.Context, client *github.Client) error {
+	_, _, err := client.Actions.CreateWorkflowDispatchEventByFileName(ctx, "sphr2k", "ci", "updates.yml",
+		github.CreateWorkflowDispatchEventRequest{Ref: "main", Inputs: map[string]any{"all": "true"}})
+	if err != nil {
+		return fmt.Errorf("the update run was not started: %w", err)
+	}
+	return nil
+}

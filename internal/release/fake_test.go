@@ -97,6 +97,14 @@ func (w *world) Tag(_ context.Context, repository, digest, tag string) error {
 	return w.write("tag "+key, func() { w.tags[key] = digest })
 }
 
+func (w *world) Await(ctx context.Context, repository, digest, tag string) error {
+	found, err := w.Resolve(ctx, repository, tag)
+	if err == nil && found != digest {
+		err = fmt.Errorf("%s:%s shows %q", repository, tag, found)
+	}
+	return err
+}
+
 func (w *world) PushRecord(_ context.Context, repository, tag string, data []byte) error {
 	digest, err := record.Digest(data)
 	if err != nil {

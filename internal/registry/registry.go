@@ -102,6 +102,29 @@ func (c *Client) Tag(ctx context.Context, repository, digest, tag string) error 
 	return remote.PushReference(ctx, found, bytes.NewReader(raw), tag)
 }
 
+// Await waits until the registry shows a tag that points to this digest, and fails if it does not. GHCR can take some seconds
+// until it shows a tag that it has just stored or moved.
+func (c *Client) Await(ctx context.Context, repository, digest, tag string) error {
+	for i := 0; ; i++ {
+		found, err := c.Resolve(ctx, repository, tag)
+		switch {
+		case err != nil:
+			return fmt.Errorf("%s:%s: %w", repository, tag, err)
+		case found == digest:
+			return nil
+		case i == len(c.wait) && found == "":
+			return fmt.Errorf("%s:%s is missing", repository, tag)
+		case i == len(c.wait):
+			return fmt.Errorf("%s:%s belongs to another digest", repository, tag)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(c.wait[i]):
+		}
+	}
+}
+
 // Describe returns the media type of an artifact and the digests of its platforms. An image for one platform can have no
 // index: it is its own platform. Other artifacts have none.
 func (c *Client) Describe(ctx context.Context, repository, digest string) (string, map[string]string, error) {

@@ -100,6 +100,48 @@ func TestAFailedReadIsNoMissingTag(t *testing.T) {
 	}
 }
 
+// GHCR did not show a tag that it had just stored, which stopped the release of flareding v0.2.14.
+func TestGHCRShowsATagLate(t *testing.T) {
+	data, digest := load(t)
+	older := append(bytes.Clone(data), '\n')
+	for name, before := range map[string][]byte{"new tag": nil, "moved tag": older} {
+		for late, works := range map[int]bool{0: true, 2: true, 3: false} {
+			f, client := start(t)
+			var stale string
+			if before != nil {
+				if err := client.PushRecord(t.Context(), repository, "main", before); err != nil {
+					t.Fatal(err)
+				}
+				stale, _ = client.Resolve(t.Context(), repository, "main")
+			}
+			if err := client.PushRecord(t.Context(), repository, "main", data); err != nil {
+				t.Fatal(err)
+			}
+			current := f.handler
+			f.handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/manifests/main") && late > 0 {
+					late--
+					if stale == "" {
+						w.WriteHeader(http.StatusNotFound)
+						return
+					}
+					r.URL.Path = strings.TrimSuffix(r.URL.Path, "main") + stale
+				}
+				current.ServeHTTP(w, r)
+			})
+			if err := client.Await(t.Context(), repository, digest, "main"); (err == nil) != works {
+				t.Errorf("%s, works %t: got %v", name, works, err)
+			}
+		}
+	}
+	// A failed read is no late tag.
+	f, client := start(t)
+	f.fail = func(*http.Request) int { return http.StatusForbidden }
+	if err := client.Await(t.Context(), repository, digest, "main"); err == nil || len(f.requests) != 1 {
+		t.Errorf("got %v after %q", err, f.requests)
+	}
+}
+
 func TestGHCRForgetsAStoredPart(t *testing.T) {
 	data, digest := load(t)
 	manifest := func(r *http.Request) bool {

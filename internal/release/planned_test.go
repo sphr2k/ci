@@ -193,7 +193,7 @@ func TestNothingIsReleased(t *testing.T) {
 				_, err := p.Release(t.Context(), what, "", built)
 				// Without evidence, vouching for the images is what came before.
 				vouched := test.kind == product.Images && name == "no evidence"
-				if err == nil || len(w.writes) != 0 && !(vouched && slices.Equal(w.writes, []string{"vouch"})) {
+				if err == nil || len(w.writes) != 0 && (!vouched || !slices.Equal(w.writes, []string{"vouch"})) {
 					t.Errorf("%s, %s: %v, wrote %q", test.kind, name, err, w.writes)
 				}
 			}

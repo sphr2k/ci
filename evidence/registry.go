@@ -113,7 +113,7 @@ func (i *Image) manifest(ctx context.Context, id digest.Digest) ([]byte, error) 
 	if err != nil {
 		return nil, err
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	return read(body, desc, maxManifestBytes)
 }
 
@@ -190,7 +190,7 @@ func (i *Image) Bundle(ctx context.Context, referrer ocispec.Descriptor) (*Bundl
 	if err != nil {
 		return nil, registryError(err)
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	if raw, err = read(body, layer, maxEvidenceBytes); err != nil {
 		return nil, registryError(err)
 	}

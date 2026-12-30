@@ -154,7 +154,7 @@ func (c *Client) call(ctx context.Context, r request, result any) error {
 		}
 		return denied(r.label, "no connection")
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode < 200 || response.StatusCode > 299 {
 		return refusal(r.label, response)
 	}
@@ -411,7 +411,7 @@ func (c *Client) With(ctx context.Context, s Selection, work func(map[string]str
 			err := c.call(context.WithoutCancel(ctx), request{label: "revocation", method: http.MethodDelete,
 				url: "https://api.github.com/installation/token", bearer: token}, nil)
 			if err != nil {
-				fmt.Fprintf(c.Commands, "::warning::The GitHub token stays valid until it expires (%v)\n", err)
+				_, _ = fmt.Fprintf(c.Commands, "::warning::The GitHub token stays valid until it expires (%v)\n", err)
 			}
 		}()
 	}

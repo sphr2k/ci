@@ -144,7 +144,7 @@ func (i Issuer) signArtifact(ctx context.Context, release record.Release, name s
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
 	c := check{i.Checker, release, artifact}
 	platforms := c.subjects()
 	each := func(work func(ctx context.Context, n int) error) error {

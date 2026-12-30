@@ -21,14 +21,14 @@ func TestCollectReadsEveryPageOnce(t *testing.T) {
 		requests[r.URL.Path+"?page="+r.URL.Query().Get("page")]++
 		switch {
 		case r.URL.Path == "/repos/sphr2k/app/branches/main":
-			fmt.Fprint(w, `{"commit":{"sha":"a"},"protected":true}`)
+			_, _ = fmt.Fprint(w, `{"commit":{"sha":"a"},"protected":true}`)
 		case r.URL.Path == "/repos/sphr2k/app/tags":
-			fmt.Fprint(w, `[{"name":"v0.1.0","commit":{"sha":"b"}}]`)
+			_, _ = fmt.Fprint(w, `[{"name":"v0.1.0","commit":{"sha":"b"}}]`)
 		case r.URL.Query().Get("page") == "2":
-			fmt.Fprint(w, `[{"id":1,"tag_name":"v0.1.0","immutable":true,"target_commitish":"b"}]`)
+			_, _ = fmt.Fprint(w, `[{"id":1,"tag_name":"v0.1.0","immutable":true,"target_commitish":"b"}]`)
 		default:
 			w.Header().Set("Link", fmt.Sprintf(`<%s/repos/sphr2k/app/releases?page=2>; rel="next"`, server.URL))
-			fmt.Fprint(w, `[{"id":2,"tag_name":"v0.2.0","draft":true,"prerelease":true,"target_commitish":"a"}]`)
+			_, _ = fmt.Fprint(w, `[{"id":2,"tag_name":"v0.2.0","draft":true,"prerelease":true,"target_commitish":"a"}]`)
 		}
 	}))
 	defer server.Close()

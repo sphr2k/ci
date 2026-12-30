@@ -31,7 +31,7 @@ func (p *PortalServer) deploy(ctx context.Context, e Environment, _ component) e
 	for attempt := 0; ; attempt++ {
 		err := api.call(ctx, http.MethodPost, "/access/ai-controls/mcp/servers/"+p.ID+"/sync", nil, nil)
 		if err == nil {
-			fmt.Fprintf(e.Log, "%s is synced\n", p.ID)
+			_, _ = fmt.Fprintf(e.Log, "%s is synced\n", p.ID)
 			return nil
 		}
 		if attempt == 19 {

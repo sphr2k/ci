@@ -173,7 +173,7 @@ func (c *Client) platform(ctx context.Context, remote *remote.Repository, digest
 	if err != nil {
 		return nil, err
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	text, err := content.ReadAll(body, manifest.Config)
 	if err != nil {
 		return nil, err
@@ -222,7 +222,7 @@ func (c *Client) manifest(ctx context.Context, remote *remote.Repository, digest
 		if found, body, err = remote.Manifests().FetchReference(ctx, digest); err != nil {
 			return err
 		}
-		defer body.Close()
+		defer func() { _ = body.Close() }()
 		if found.Size > maxManifest {
 			return fmt.Errorf("%s: %w", digest, errdef.ErrSizeExceedsLimit)
 		}
@@ -291,7 +291,7 @@ func (c *Client) PullRecord(ctx context.Context, repository, digest string) ([]b
 	if err != nil {
 		return nil, err
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	data, err := io.ReadAll(io.LimitReader(body, record.MaxSize+1))
 	if err != nil {
 		return nil, err
@@ -392,7 +392,7 @@ func (c *Client) Download(ctx context.Context, repository string, blob ocispec.D
 	if err != nil {
 		return err
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	data, err := content.ReadAll(body, blob)
 	if err != nil {
 		return err
@@ -474,7 +474,7 @@ func (c *Client) PullPackage(ctx context.Context, repository, digest, artifactTy
 	if err != nil {
 		return nil, err
 	}
-	defer body.Close()
+	defer func() { _ = body.Close() }()
 	return content.ReadAll(body, manifest.Layers[0])
 }
 

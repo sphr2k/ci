@@ -14,6 +14,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 
 	server "github.com/google/go-containerregistry/pkg/registry"
@@ -32,11 +33,14 @@ const repository = "ghcr.io/sphr2k/mcp-release"
 type fake struct {
 	handler  http.Handler
 	fail     func(*http.Request) int
+	mutex    sync.Mutex // A copy sends its requests in parallel.
 	requests []string
 }
 
 func (f *fake) RoundTrip(r *http.Request) (*http.Response, error) {
+	f.mutex.Lock()
 	f.requests = append(f.requests, r.Method+" "+r.URL.Path)
+	f.mutex.Unlock()
 	answer := httptest.NewRecorder()
 	if status := f.fail(r); status != 0 {
 		answer.WriteHeader(status)
@@ -405,7 +409,7 @@ func tape(t *testing.T) (result recorded) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	text, err := gzip.NewReader(file)
 	if err != nil {
 		t.Fatal(err)
@@ -543,7 +547,7 @@ func TestPullPackage(t *testing.T) {
 	handler := f.handler
 	f.handler = http.HandlerFunc(func(answer http.ResponseWriter, r *http.Request) {
 		if strings.Contains(r.URL.Path, "/blobs/") {
-			fmt.Fprint(answer, "c0ntent")
+			_, _ = fmt.Fprint(answer, "c0ntent")
 			return
 		}
 		handler.ServeHTTP(answer, r)

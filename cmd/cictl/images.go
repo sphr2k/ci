@@ -51,7 +51,7 @@ func runImages(ctx context.Context, args []string, getenv func(string) string, s
 	result := map[string]string{}
 	for _, image := range images {
 		result[image.Name] = image.Reference
-		fmt.Fprintf(stderr, "%s has %s. The tests start %s, %s.\n", image.Reference, strings.Join(image.Platforms, ", "), builder.Platform, image.Tested)
+		_, _ = fmt.Fprintf(stderr, "%s has %s. The tests start %s, %s.\n", image.Reference, strings.Join(image.Platforms, ", "), builder.Platform, image.Tested)
 	}
 	return write(stdout, result)
 }

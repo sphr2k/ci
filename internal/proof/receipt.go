@@ -49,7 +49,7 @@ func (i Issuer) SignReceipt(ctx context.Context, job attest.Job, directory strin
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	defer func() { _ = os.RemoveAll(work) }()
 	file := filepath.Join(work, receiptName)
 	if err := os.WriteFile(file, []byte(text+"\n"), 0o600); err != nil {
 		return err

@@ -112,7 +112,7 @@ func (d Deployment) inScratch(ctx context.Context, work func(w workspace, scratc
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(scratch)
+	defer func() { _ = os.RemoveAll(scratch) }()
 	return d.Lease(ctx, func(token string) error {
 		w, err := d.open(ctx, scratch, token)
 		if err != nil {

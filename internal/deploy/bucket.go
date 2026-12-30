@@ -62,7 +62,7 @@ func (b *Bucket) deploy(ctx context.Context, e Environment, c component) error {
 	}
 	var current map[string]any
 	if json.Unmarshal(raw, &current) == nil && current[b.Version.Field] == version {
-		fmt.Fprintf(e.Log, "%s: %s is already live\n", c.name, version)
+		_, _ = fmt.Fprintf(e.Log, "%s: %s is already live\n", c.name, version)
 		return nil
 	}
 	put := func(name string, content []byte) error {
@@ -90,7 +90,7 @@ func (b *Bucket) deploy(ctx context.Context, e Environment, c component) error {
 	if err := put("current.json", pointer); err != nil {
 		return err
 	}
-	fmt.Fprintf(e.Log, "%s: %s is live\n", c.name, version)
+	_, _ = fmt.Fprintf(e.Log, "%s: %s is live\n", c.name, version)
 	return nil
 }
 

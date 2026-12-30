@@ -33,9 +33,9 @@ func TestDecide(t *testing.T) {
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			switch {
 			case r.URL.Path == "/repos/sphr2k/cloud/commits/c/pulls":
-				fmt.Fprint(w, test.pulls)
+				_, _ = fmt.Fprint(w, test.pulls)
 			case r.URL.Path == "/repos/sphr2k/cloud/actions/workflows/ci.yml/runs" && r.URL.Query().Get("head_sha") == "tip" && r.URL.Query().Get("event") == "pull_request" && r.URL.Query().Get("status") == "":
-				fmt.Fprintf(w, `{"workflow_runs":%s}`, test.runs)
+				_, _ = fmt.Fprintf(w, `{"workflow_runs":%s}`, test.runs)
 			default:
 				t.Errorf("%s: asked %s", name, r.URL)
 			}
@@ -133,7 +133,7 @@ func (b *bucket) RoundTrip(r *http.Request) (*http.Response, error) {
 	if !exists {
 		answer.WriteHeader(http.StatusNotFound)
 	}
-	fmt.Fprint(answer, text)
+	_, _ = fmt.Fprint(answer, text)
 	return answer.Result(), nil
 }
 

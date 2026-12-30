@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -78,6 +79,18 @@ func runArtifact(ctx context.Context, command string, args []string, getenv func
 		return err
 	}
 	return write(stdout, published)
+}
+
+// runGoCache is for actions/go-cache, which only knows the module.
+func runGoCache(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
+	if len(args) != 1 {
+		return errors.New("usage: cictl go-cache DIRECTORY")
+	}
+	cache, err := build.GoCache(ctx, build.Exec(stderr), args[0])
+	if err != nil {
+		return err
+	}
+	return setOutputs(getenv, cache.Outputs)
 }
 
 // runPackages builds all Workers of a repository or its data, or publishes and signs them.

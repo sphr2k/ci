@@ -16,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sphr2k/ci/internal/source"
 )
 
 // Package is a directory of files that is published as one opaque layer: the build output of a Worker, or data.
@@ -58,6 +60,7 @@ func (p Product) Package(ctx context.Context, item Package, output string, inven
 		payload = filepath.Join(work, "payload")
 		commands = [][]string{{"exec", "--", "bun", "install", "--frozen-lockfile"}, {"exec", "--", "bunx", "cf", "build", "--mode", "production"}}
 	}
+	// The tools and tasks are the caller's. Mise, which selects their versions, is written in Rust and has no Go API.
 	for _, args := range commands {
 		if _, err := p.Run(ctx, Command{Directory: source, Name: "mise", Args: args}); err != nil {
 			return err
@@ -273,19 +276,18 @@ func bundle(directory string) ([]byte, error) {
 
 // inventory lists the packages in the payload and in the tracked files of its source, such as the lockfile.
 func (p Product) inventory(ctx context.Context, item Package, payload, scan string) ([]byte, error) {
-	tree := p.Commit
-	if item.Path != "." {
-		tree += ":" + filepath.ToSlash(item.Path)
-	}
-	tracked, err := p.Run(ctx, Command{Directory: p.Module, Name: "git", Args: []string{"archive", "--format=tar", tree}})
+	repository, err := source.Open(p.Module)
 	if err != nil {
 		return nil, err
 	}
 	home := scan + "-home"
-	if err := errors.Join(os.MkdirAll(home, 0o755), os.MkdirAll(filepath.Join(scan, "input"), 0o755), extract(tracked, filepath.Join(scan, "input")),
+	if err := errors.Join(os.MkdirAll(home, 0o755), os.MkdirAll(filepath.Join(scan, "input"), 0o755),
+		repository.Export(p.Commit, filepath.ToSlash(item.Path), filepath.Join(scan, "input")),
 		os.CopyFS(filepath.Join(scan, "bundle"), os.DirFS(payload))); err != nil {
 		return nil, err
 	}
+	// Checked: syft.CreateSBOM of github.com/anchore/syft. It does not know the settings of the command, which are in
+	// cmd/syft/internal and differ: the command also writes the SHA-1 of a file, the API only its SHA-256.
 	// Syft gets no configuration of the runner. The tools that build a Worker are development dependencies.
 	output, err := p.Run(ctx, Command{Directory: home, Env: []string{"SYFT_JAVASCRIPT_INCLUDE_DEV_DEPENDENCIES=true"}, Name: "syft",
 		Args: []string{"scan", "dir:" + scan, "--source-name", item.Name, "--source-version", p.Commit, "--output", "spdx-json"}})
@@ -300,34 +302,6 @@ func (p Product) inventory(ctx context.Context, item Package, payload, scan stri
 		return nil, err
 	}
 	return json.Marshal(document)
-}
-
-func extract(text []byte, directory string) error {
-	archive := tar.NewReader(bytes.NewReader(text))
-	for {
-		entry, err := archive.Next()
-		if errors.Is(err, io.EOF) {
-			return nil
-		}
-		if err != nil {
-			return err
-		}
-		// Links and directories hold no packages of their own.
-		if entry.Typeflag != tar.TypeReg {
-			continue
-		}
-		if !filepath.IsLocal(entry.Name) {
-			return fmt.Errorf("invalid file %q", entry.Name)
-		}
-		path := filepath.Join(directory, entry.Name)
-		content, err := io.ReadAll(archive)
-		if err != nil {
-			return err
-		}
-		if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, content, 0o600)); err != nil {
-			return err
-		}
-	}
 }
 
 var (

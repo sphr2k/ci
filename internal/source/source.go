@@ -6,7 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path"
+	"path/filepath"
 	"slices"
+	"time"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -33,6 +37,62 @@ func (r *Repository) commit(revision string) (*object.Commit, error) {
 		return nil, fmt.Errorf("commit %s: %w", revision, err)
 	}
 	return commit, nil
+}
+
+// Time returns when the commit that is checked out was committed.
+func (r *Repository) Time() (time.Time, error) {
+	head, err := r.git.Head()
+	if err != nil {
+		return time.Time{}, err
+	}
+	commit, err := r.commit(head.Hash().String())
+	if err != nil {
+		return time.Time{}, err
+	}
+	return commit.Committer.When, nil
+}
+
+// Export writes the regular files below a path of a commit into a directory. Links and submodules are left out.
+func (r *Repository) Export(revision, below, directory string) error {
+	commit, err := r.commit(revision)
+	if err != nil {
+		return err
+	}
+	tree, err := commit.Tree()
+	if err != nil {
+		return err
+	}
+	if below = path.Clean(below); below != "." {
+		if tree, err = tree.Tree(below); err != nil {
+			return fmt.Errorf("%s in commit %s: %w", below, revision, err)
+		}
+	}
+	return tree.Files().ForEach(func(file *object.File) error {
+		if !file.Mode.IsRegular() && file.Mode != filemode.Executable {
+			return nil
+		}
+		if !filepath.IsLocal(file.Name) {
+			return fmt.Errorf("invalid file %q", file.Name)
+		}
+		return export(file, filepath.Join(directory, file.Name))
+	})
+}
+
+func export(file *object.File, to string) error {
+	if err := os.MkdirAll(filepath.Dir(to), 0o755); err != nil {
+		return err
+	}
+	content, err := file.Reader()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = content.Close() }()
+	target, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(target, content)
+	return errors.Join(err, target.Close())
 }
 
 // Files returns the paths of all files in a commit.

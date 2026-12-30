@@ -25,6 +25,8 @@ jobs:
           ref: ${{ job.workflow_sha }}
           path: .ci
           persist-credentials: false
+      # Before the tools of the module, so that its Go wins if cictl has to be built here.
+      - uses: ./.ci/actions/cictl
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
         with:
           working_directory: source/${{ inputs.directory }}

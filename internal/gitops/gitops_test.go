@@ -15,6 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/go-git/go-git/v5/plumbing/transport"
+	"github.com/go-git/go-git/v5/plumbing/transport/client"
+	"github.com/go-git/go-git/v5/plumbing/transport/file"
+	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
 	"github.com/google/go-github/v94/github"
 
 	"github.com/sphr2k/ci/internal/build"
@@ -78,17 +82,8 @@ func (p *place) rendered(root, target string) error {
 }
 
 func (p *place) run(ctx context.Context, c build.Command) ([]byte, error) {
-	real := build.Exec(p.t.Output())
 	if c.Name != "mise" {
-		if strings.Contains(strings.Join(c.Args, " "), "token") {
-			p.t.Errorf("the token is an argument: %q", c.Args)
-		}
-		for i, arg := range c.Args {
-			if arg == address {
-				c.Args[i] = p.remote
-			}
-		}
-		return real(ctx, c)
+		return build.Exec(p.t.Output())(ctx, c)
 	}
 	line := strings.Join(c.Args, " ")
 	fmt.Fprintln(&p.log, line)
@@ -117,7 +112,7 @@ func (p *place) run(ctx context.Context, c build.Command) ([]byte, error) {
 		p.git(clone, "add", "--all")
 		if p.git(clone, "status", "--porcelain") != "" {
 			p.git(clone, "commit", "--quiet", "-m", "apply")
-			p.git(clone, "push", "--quiet", "origin", "HEAD:main")
+			p.git(clone, "push", "--quiet", p.remote, "HEAD:main")
 		}
 		if p.afterApply != nil {
 			p.afterApply()
@@ -125,6 +120,27 @@ func (p *place) run(ctx context.Context, c build.Command) ([]byte, error) {
 		return nil, nil
 	}
 	return nil, fmt.Errorf("unexpected %s", line)
+}
+
+// remote is GitHub. It serves the GitOps repository from a directory.
+type remote struct {
+	*place
+	transport.Transport
+}
+
+func (r remote) endpoint(endpoint *transport.Endpoint, auth transport.AuthMethod) *transport.Endpoint {
+	if login, ok := auth.(*githttp.BasicAuth); !ok || endpoint.String() != address || login.Username != "x-access-token" || login.Password != "token" {
+		r.t.Errorf("%s with the login %v", endpoint, auth)
+	}
+	return &transport.Endpoint{Protocol: "file", Path: r.remote}
+}
+
+func (r remote) NewUploadPackSession(endpoint *transport.Endpoint, auth transport.AuthMethod) (transport.UploadPackSession, error) {
+	return r.Transport.NewUploadPackSession(r.endpoint(endpoint, auth), nil)
+}
+
+func (r remote) NewReceivePackSession(endpoint *transport.Endpoint, auth transport.AuthMethod) (transport.ReceivePackSession, error) {
+	return r.Transport.NewReceivePackSession(r.endpoint(endpoint, auth), nil)
 }
 
 // RoundTrip is Argo CD. It runs the newest published state.
@@ -159,6 +175,8 @@ func start(t *testing.T, before, after string) *place {
 	p.git(seed, "add", "--all")
 	p.git(seed, "commit", "--quiet", "-m", "published")
 	p.git(seed, "clone", "--quiet", "--bare", ".", p.remote)
+	client.InstallProtocol("https", remote{p, file.DefaultClient})
+	t.Cleanup(func() { client.InstallProtocol("https", githttp.DefaultClient) })
 	p.tip = head
 	p.d = Deployment{Root: repo.Directory, Commit: head, Run: p.run, Mask: func(string) {},
 		Lease:   func(_ context.Context, work func(string) error) error { return work("token") },
@@ -188,6 +206,9 @@ func TestAnUnhealthyRolloutGoesBack(t *testing.T) {
 	}
 	if !strings.Contains(p.published(), "name: old") || p.commits() != "3" {
 		t.Errorf("published %s", p.published())
+	}
+	if log := p.git(p.remote, "log", "-1", "--format=%an %ae %cn %s", "main"); !strings.HasPrefix(log, "github-actions[bot] 41898282+github-actions[bot]@users.noreply.github.com github-actions[bot] rollback: ") {
+		t.Errorf("published by %s", log)
 	}
 
 	// Without a change there is nothing to go back to.
@@ -295,14 +316,40 @@ func TestPlan(t *testing.T) {
 	p := start(t, child("old"), child("app"))
 	clone := filepath.Join(t.TempDir(), "x")
 	p.git(p.remote, "clone", "--quiet", p.remote, clone)
-	p.write(clone, map[string]string{"rendered/app.yaml": child("branch")})
-	p.git(clone, "commit", "--quiet", "--all", "-m", "branch")
+	p.write(clone, map[string]string{"rendered/app.yaml": child("branch"), "rendered/c.yaml": "", "rendered/a.yaml": "", "rendered/d.yaml": "", "rendered/b.yaml": ""})
+	p.git(clone, "add", "--all")
+	p.git(clone, "commit", "--quiet", "-m", "branch")
 	p.git(clone, "push", "--quiet", "origin", "HEAD:main")
-	if err := p.d.Plan(t.Context(), true); err == nil || !strings.Contains(err.Error(), "rendered/app.yaml") {
+	const changes = "D rendered/a.yaml\n D rendered/b.yaml\n D rendered/c.yaml\n D rendered/d.yaml\n M rendered/app.yaml"
+	if err := p.d.Plan(t.Context(), true); err == nil || !strings.HasSuffix(err.Error(), changes) {
 		t.Error(err)
 	}
 	if err := p.d.Plan(t.Context(), false); err != nil {
 		t.Error(err)
+	}
+}
+
+// The state replaces files of the clone, as `cp -R` did.
+func TestOverlay(t *testing.T) {
+	directory, state := t.TempDir(), t.TempDir()
+	p := &place{t: t}
+	p.write(directory, map[string]string{"README.md": "kept", "root-app.yaml": "a longer old text", "rendered/kept.yaml": "kept", "link": "a file"})
+	p.write(state, map[string]string{"root-app.yaml": "new", "rendered/app/new.yaml": "new", "run": "new"})
+	if err := errors.Join(os.Chmod(filepath.Join(state, "run"), 0o700), os.Symlink("run", filepath.Join(state, "link")), overlay(directory, os.DirFS(state))); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"README.md": "kept", "root-app.yaml": "new", "rendered/kept.yaml": "kept", "rendered/app/new.yaml": "new", "link": "new"} {
+		if text, err := os.ReadFile(filepath.Join(directory, name)); err != nil || string(text) != want {
+			t.Errorf("%s: got %q, %v", name, text, err)
+		}
+	}
+	if target, err := os.Readlink(filepath.Join(directory, "link")); err != nil || target != "run" {
+		t.Errorf("the link names %q, %v", target, err)
+	}
+	for name, executable := range map[string]bool{"run": true, "root-app.yaml": false} {
+		if info, err := os.Stat(filepath.Join(directory, name)); err != nil || (info.Mode()&0o100 != 0) != executable {
+			t.Errorf("%s: %v, %v", name, info, err)
+		}
 	}
 }
 

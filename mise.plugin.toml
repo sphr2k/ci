@@ -11,7 +11,7 @@ actionlint = "1.7.12"
 run = "stylua metadata.lua hooks lib tests"
 
 [tasks.plugin-lint]
-run = ["stylua --check metadata.lua hooks lib tests", "lua-language-server --check=. --checklevel=Warning", "shellcheck tests/integration.sh", "actionlint .github/workflows/plugin.yml"]
+run = ["stylua --check metadata.lua hooks lib tests", "lua-language-server --check=. --checklevel=Warning", "actionlint .github/workflows/plugin.yml"]
 
 [tasks.plugin-test]
 run = "lua tests/run.lua"
@@ -21,4 +21,4 @@ run = ["mise run plugin-lint", "mise run plugin-test"]
 
 [tasks.plugin-integration]
 description = "Real OCI index, registry attestations and mise installation"
-run = "bash tests/integration.sh"
+run = "go test -tags integration -count 1 ./tests"

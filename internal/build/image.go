@@ -35,6 +35,8 @@ func (p Product) Image(ctx context.Context, name, target, candidate string) (map
 	for _, kind := range []string{"annotation", "label"} {
 		args = append(args, "--image-"+kind+"="+ocispec.AnnotationVersion+"="+p.Version, "--image-"+kind+"="+ocispec.AnnotationRevision+"="+p.Commit)
 	}
+	// Checked: pkg/build and pkg/commands of github.com/google/ko. They cannot compile either: they start `go list` and
+	// `go build` themselves, so a process would remain.
 	// GOFLAGS separates flags at spaces. The quotes keep the linker flags together.
 	output, err := p.Run(ctx, Command{Directory: p.Module, Env: []string{"KO_DOCKER_REPO=" + repository, "CGO_ENABLED=0", "GOFLAGS='-ldflags=" + p.ldflags() + "'"},
 		Name: "ko", Args: append(args, target)})
@@ -61,6 +63,8 @@ func (p Product) SmokeImage(ctx context.Context, name, target, digest string, pl
 		return fmt.Errorf("%s has no image for linux/%s", digest, architecture)
 	}
 	reference := repository + "@" + child
+	// Checked: github.com/moby/moby/client. It reads neither the login that docker/login-action has stored nor the context of a
+	// workstation, only DOCKER_HOST.
 	docker := func(args ...string) ([]byte, error) { return p.Run(ctx, Command{Name: "docker", Args: args}) }
 	if _, err := docker("pull", "--quiet", reference); err != nil {
 		return err

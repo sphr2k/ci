@@ -29,6 +29,6 @@ jobs:
         with:
           version: 2026.12.21
           install: false
-      - run: mise install --locked lua stylua lua-language-server oras gh shellcheck actionlint
+      - run: mise install --locked go lua stylua lua-language-server oras gh shellcheck actionlint
       - run: mise run plugin-ci
       - run: mise run plugin-integration

@@ -11,11 +11,11 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/sphr2k/ci/internal/record"
+	"github.com/sphr2k/ci/internal/source"
 )
 
 const (
@@ -40,11 +40,11 @@ func (p Product) CLI(ctx context.Context, target, binary, output string) error {
 	if !binaryName.MatchString(binary) {
 		return fmt.Errorf("invalid binary name %q", binary)
 	}
-	text, err := p.Run(ctx, Command{Directory: p.Module, Name: "git", Args: []string{"show", "--no-patch", "--format=%ct", "HEAD"}})
+	repository, err := source.Open(p.Module)
 	if err != nil {
 		return err
 	}
-	seconds, err := strconv.ParseInt(strings.TrimSpace(string(text)), 10, 64)
+	committed, err := repository.Time()
 	if err != nil {
 		return fmt.Errorf("time of the commit: %w", err)
 	}
@@ -60,12 +60,13 @@ func (p Product) CLI(ctx context.Context, target, binary, output string) error {
 	for _, platform := range sorted(files) {
 		goos, goarch := split(platform)
 		executable := filepath.Join(work, goos+"_"+goarch)
+		// Checked: go/build. It selects the files of a package but neither compiles nor links, that is only in cmd/go.
 		// The limits keep the build within the memory of a hosted runner.
 		if _, err := p.Run(ctx, Command{Directory: p.Module, Env: []string{"CGO_ENABLED=0", "GOOS=" + goos, "GOARCH=" + goarch, "GOMAXPROCS=2"}, Name: "go",
 			Args: []string{"build", "-p=2", "-trimpath", "-buildvcs=false", "-ldflags=" + p.ldflags(), "-o", executable, target}}); err != nil {
 			return fmt.Errorf("%s: %w", platform, err)
 		}
-		if err := pack(executable, binary, files[platform], time.Unix(seconds, 0)); err != nil {
+		if err := pack(executable, binary, files[platform], committed); err != nil {
 			return err
 		}
 	}

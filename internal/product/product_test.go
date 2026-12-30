@@ -78,11 +78,25 @@ func TestShips(t *testing.T) {
 	module := read(t, "sphr2k/platform", "[[go]]\nproduct = \"forge\"\ndirectory = \"projects/forge\"\nimages = [\"./cmd/forge\"]\nnot-shipped = [\"config\"]")[0]
 	root := read(t, "sphr2k/neonops", "[[go]]\nimages = [\"./cmd/neonops\"]")[0]
 	workers := read(t, "sphr2k/mcp", "shipped = [\"workers\"]\nnot-shipped = [\"workers/old\"]", "workers/a/cloudflare.config.ts")[0]
+	data := read(t, "sphr2k/mcp", "[[data]]\nname = \"index\"\ndirectory = \"pipelines/index\"\nnot-shipped = [\"tests\"]")[0]
+	only := read(t, "sphr2k/app", "[[data]]\nname = \"index\"\ndirectory = \".\"\non-push = true")[0]
 	for _, test := range []struct {
 		product Product
 		file    string
 		want    bool
 	}{
+		{data, "pipelines/index/build.py", true},
+		{data, "pipelines/index/mise.toml", true},
+		{data, "pipelines/index/tests/test_build.py", false},
+		{data, "pipelines/index/README.md", false},
+		{data, "pipelines/index-other/build.py", false},
+		{data, "product.toml", false},
+		{only, "upstream", true},
+		{only, "overlay/etc/AGENTS.md", true},
+		{only, "AGENTS.md", false},
+		{only, "product.toml", false},
+		{only, "renovate.json", false},
+		{only, ".github/workflows/ci.yml", false},
 		{module, "projects/forge/go.mod", true},
 		{module, "projects/forge/cmd/forge/main.go", true},
 		{module, "projects/forge/cmd/forge/main_test.go", false},
@@ -128,6 +142,7 @@ func TestRejectsWhatItCannotRelease(t *testing.T) {
 		{"[[go]]\nproduct = \"p\"\ncli = \"./a\"\n[[go]]\nproduct = \"p\"\ncli = \"./b\"", "", "several products"},
 		{"[[go]]\ncli = \"./a\"", worker, "either Workers or Go"},
 		{"[[data]]\nname = \"a\"", "", "data needs a name and a directory"},
+		{"[[data]]\nname = \"a\"\ndirectory = \"a\"\nnot-shipped = [\"../b\"]", "", "invalid not-shipped path"},
 		{"shipped = [\"/etc\"]", "", "invalid path"},
 		{"initial-version = \"1.0\"", "docker-bake.hcl", "initial version"},
 		{"[[go]]\nimages = [\"./a\"]\ninitial-version = \"2.0\"", "", "initial version"},

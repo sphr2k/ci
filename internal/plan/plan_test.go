@@ -307,6 +307,40 @@ func TestScheduledDataIsBuiltAgainAtTheSameCommit(t *testing.T) {
 	}
 }
 
+func TestAPushReleasesDataThatHasChanged(t *testing.T) {
+	repo := gittest.New(t)
+	released := repo.Commit("feat: start", gittest.Files("build.py", "a", "product.toml",
+		"[[data]]\nname = \"index\"\ndirectory = \".\"\non-push = true\nnot-shipped = [\"tests\"]\n"))
+	inventory := &Inventory{Channels: map[string]string{}}
+	push := func(name, sha, action, reason string) {
+		t.Helper()
+		result := evaluate(t, repo, Event{Name: name, SHA: sha, Ref: mainRef, Protected: true, Private: true}, inventory)
+		requireDecisions(t, result, map[string]string{"index": action})
+		if got := result.Products[0]; !strings.Contains(got.Reason, reason) || got.Check != (action == "build") || result.Check {
+			t.Errorf("got %+v, repository check %t", got, result.Check)
+		}
+	}
+	inventory.Main = Branch{released, true}
+	push("push", released, "build", "first release")
+
+	inventory.Channels["index-main"] = released
+	push("push", released, "none", "nothing shipped changed since "+released[:12])
+	push("schedule", released, "build", "scheduled or requested")
+	push("workflow_dispatch", released, "build", "scheduled or requested")
+
+	failed := repo.Commit("fix: build", gittest.Files("build.py", "b"))
+	inventory.Main.SHA = failed
+	push("push", failed, "build", "shipped files changed since "+released[:12])
+
+	// The next push makes up for a release that has failed or was overtaken.
+	next := repo.Commit("docs: explain", gittest.Files("README.md", "a", "tests/a.py", "a"))
+	inventory.Main.SHA = next
+	push("push", failed, "none", "main has moved on")
+	push("push", next, "build", "shipped files changed since "+released[:12])
+	inventory.Channels["index-main"] = failed
+	push("push", next, "none", "nothing shipped changed since "+failed[:12])
+}
+
 func TestDataOfAPrivateRepository(t *testing.T) {
 	repo := gittest.New(t)
 	head := repo.Commit("feat: start", gittest.Files("product.toml", "[[data]]\nname = \"index\"\ndirectory = \"pipelines/index\"\n"))

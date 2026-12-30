@@ -50,7 +50,7 @@ func (c *Container) copy(ctx context.Context, api cloudflare, worker string) (st
 		return "", err
 	}
 	if login.Host != cloudflareRegistry || login.Account != api.account || login.Username == "" || login.Password == "" {
-		return "", errors.New("Cloudflare returned a login for another registry")
+		return "", errors.New("the login from Cloudflare is for another registry")
 	}
 	target := cloudflareRegistry + "/" + api.account + "/" + worker
 	to := api.login(cloudflareRegistry, login.Username, login.Password)
@@ -111,7 +111,7 @@ func (c *Container) link(ctx context.Context, api cloudflare, worker, class, ima
 			return err
 		}
 		if app.Name != worker || !workerName.MatchString(app.ID) {
-			return errors.New("Cloudflare created another container application")
+			return errors.New("another container application was created at Cloudflare")
 		}
 	}
 	if app.ActiveRollout != "" {
@@ -133,7 +133,7 @@ func (c *Container) link(ctx context.Context, api cloudflare, worker, class, ima
 			return errors.New("the container application has changed")
 		}
 		if now.Configuration.Image == image && now.ActiveRollout == "" {
-			fmt.Fprintf(api.Log, "%s runs the container %s\n", worker, image)
+			_, _ = fmt.Fprintf(api.Log, "%s runs the container %s\n", worker, image)
 			if existed {
 				return activate(ctx)
 			}

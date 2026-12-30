@@ -8,6 +8,24 @@ syft = "1.58.0"
 gh = "2.108.0"
 ko = "0.19.2"
 arbitre = "v3.2.0"
+shellcheck = "0.12.0"
 gotestsum = "1.13.0"
 golangci-lint = "2.16.0"
 opentofu = "1.13.14"
+# evidence is a module of its own, so the commands of the root leave it out.
+[tasks.test]
+run = "gotestsum -- -race -count=1 ./..."
+[tasks."test:evidence"]
+dir = "evidence"
+run = "gotestsum -- -race -count=1 ./..."
+# govet runs every analyzer of `go vet`. A second golangci-lint waits for the first one instead of failing.
+[tasks.lint]
+run = "golangci-lint run --allow-serial-runners"
+[tasks."lint:evidence"]
+dir = "evidence"
+run = "golangci-lint run --allow-serial-runners"
+# arbitre finds shellcheck on the PATH and checks the `run` steps with it.
+[tasks."lint:workflows"]
+run = "arbitre"
+[tasks.check]
+depends = ["test", "test:evidence", "lint", "lint:evidence", "lint:workflows"]

@@ -103,7 +103,7 @@ func runPackages(ctx context.Context, command string, args []string, getenv func
 	if command == "build" {
 		p := build.Product{Module: *source, Repository: planned.Repository, Commit: planned.Source, Run: build.Exec(stderr)}
 		for _, item := range packages {
-			fmt.Fprintln(stderr, "Build", item.Name)
+			_, _ = fmt.Fprintln(stderr, "Build", item.Name)
 			if err := p.Package(ctx, item, *directory, *inventory); err != nil {
 				return fmt.Errorf("%s: %w", item.Name, err)
 			}

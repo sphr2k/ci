@@ -221,7 +221,7 @@ func (w *Worker) uploadAssets(ctx context.Context, api cloudflare, o output) (*a
 		for _, hash := range bucket {
 			name, known := names[hash]
 			if !known {
-				return nil, errors.New("Cloudflare asks for an unknown asset")
+				return nil, errors.New("unknown asset requested by Cloudflare")
 			}
 			// Without a type, Cloudflare serves the file without one.
 			kind := cmp.Or(webTypes[path.Ext(name)], mime.TypeByExtension(path.Ext(name)), "application/null")
@@ -303,7 +303,7 @@ func (w *Worker) deploy(ctx context.Context, e Environment, c component) error {
 	}, err error) {
 		err = api.call(ctx, http.MethodPost, versions, v, &result)
 		if err == nil && result.ID == "" {
-			err = errors.New("Cloudflare returned no version")
+			err = errors.New("no version returned by Cloudflare")
 		}
 		return result, err
 	}
@@ -357,7 +357,7 @@ func (w *Worker) deploy(ctx context.Context, e Environment, c component) error {
 		}
 		return fmt.Errorf("%s is not healthy with %.19s and serves version %s again: %w", w.Name, c.digest, previous[0].Version, err)
 	}
-	fmt.Fprintf(e.Log, "%s serves %.19s as version %s\n", w.Name, c.digest, uploaded.ID)
+	_, _ = fmt.Fprintf(e.Log, "%s serves %.19s as version %s\n", w.Name, c.digest, uploaded.ID)
 	return nil
 }
 

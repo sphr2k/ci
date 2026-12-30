@@ -15,8 +15,12 @@ func TestAnEditStartsOnlyTheTitleCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	own, err := filepath.Glob(filepath.Join(root(t), ".github/workflows/*.yml"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	edited := 0
-	for _, file := range callers {
+	for _, file := range slices.Concat(callers, own) {
 		caller, err := workflow.Load(file)
 		if err != nil {
 			t.Fatal(err)
@@ -25,12 +29,16 @@ func TestAnEditStartsOnlyTheTitleCheck(t *testing.T) {
 			continue
 		}
 		edited++
-		if len(caller.Jobs) != 1 || caller.Jobs["ci"].Uses != "sphr2k/ci/.github/workflows/title.yml@main" {
+		uses := "sphr2k/ci/.github/workflows/title.yml@main"
+		if slices.Contains(own, file) {
+			uses = "./.github/workflows/title.yml"
+		}
+		if len(caller.Jobs) != 1 || caller.Jobs["ci"].Uses != uses {
 			t.Errorf("an edit also starts %v in %s", caller.Jobs, file)
 		}
 	}
-	if edited != 3 {
-		t.Errorf("%d of 3 templates check an edited title", edited)
+	if edited != 4 {
+		t.Errorf("%d of 3 templates and this repository check an edited title", edited)
 	}
 	if jobs := load(t, "title.yml").Jobs; len(jobs) != 1 || len(jobs["title"].Steps) == 0 {
 		t.Errorf("title.yml has other checks than ci / title: %v", jobs)

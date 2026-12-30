@@ -77,7 +77,7 @@ func (w *world) serves(versions ...string) {
 		if len(w.shares) == 0 || !slices.Contains(versions, w.shares[0][0].Version) {
 			answer.WriteHeader(http.StatusInternalServerError)
 		}
-		fmt.Fprint(answer, "text")
+		_, _ = fmt.Fprint(answer, "text")
 	}
 }
 

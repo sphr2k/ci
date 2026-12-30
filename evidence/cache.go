@@ -35,7 +35,7 @@ func readProof(path string) (responses, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var e responses
 	err = json.NewDecoder(io.LimitReader(f, 2*maxEvidenceBytes)).Decode(&e)
 	return e, err
@@ -46,7 +46,7 @@ func writeProof(path string, e responses) error {
 	if err != nil {
 		return err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	err = json.NewEncoder(f).Encode(e)
 	closeErr := f.Close()
 	if err != nil {

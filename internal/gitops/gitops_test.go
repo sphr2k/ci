@@ -337,7 +337,7 @@ func TestLastRollout(t *testing.T) {
 				for n := range test.runs {
 					runs = append(runs, fmt.Sprintf(`{"id":%d,"head_sha":"abc"}`, n+1))
 				}
-				fmt.Fprintf(w, `{"workflow_runs":[%s]}`, strings.Join(runs, ","))
+				_, _ = fmt.Fprintf(w, `{"workflow_runs":[%s]}`, strings.Join(runs, ","))
 				return
 			}
 			var id int
@@ -345,7 +345,7 @@ func TestLastRollout(t *testing.T) {
 				t.Errorf("%s: asked %s", name, r.URL)
 				return
 			}
-			fmt.Fprintf(w, `{"jobs":[%s]}`, test.runs[id-1])
+			_, _ = fmt.Fprintf(w, `{"jobs":[%s]}`, test.runs[id-1])
 		}))
 		api, err := github.NewClient(github.WithURLs(&server.URL, nil))
 		if err != nil {

@@ -1,0 +1,13 @@
+name: Title
+# A file of its own: title.yml says why, and is itself the workflow that every repository calls. The local path checks a
+# change to title.yml or cictl on its own pull request, so a broken title check can be repaired by one.
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+concurrency:
+  group: pr-title-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+permissions: {}
+jobs:
+  ci:
+    uses: ./.github/workflows/title.yml

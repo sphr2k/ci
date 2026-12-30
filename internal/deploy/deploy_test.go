@@ -108,7 +108,7 @@ func (w *world) cloudflare(answer http.ResponseWriter, r *http.Request) {
 	}
 	if status := w.fail[key]; status != 0 {
 		answer.WriteHeader(status)
-		fmt.Fprint(answer, `{"success":false,"errors":[{"code":10021,"message":"the text quotes a-secret-value"}]}`)
+		_, _ = fmt.Fprint(answer, `{"success":false,"errors":[{"code":10021,"message":"the text quotes a-secret-value"}]}`)
 		return
 	}
 	var body map[string]any

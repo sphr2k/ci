@@ -46,14 +46,14 @@ func TestUpdates(t *testing.T) {
 	const repositories = "https://api.github.com/installation/repositories"
 	bin := t.TempDir()
 	// It stands for docker and shows how Renovate was started.
-	script := "#!/bin/sh\necho \"$RENOVATE_REPOSITORIES with $RENOVATE_TOKEN:\" \"$@\" \"$RENOVATE_HOST_RULES\" \"$RENOVATE_SECRETS\"\nexit ${RESULT:-0}\n"
+	script := "#!/bin/sh\necho \"$RENOVATE_REPOSITORIES with $RENOVATE_TOKEN:\" \"$@\" \"$RENOVATE_SECRETS\"\nexit ${RESULT:-0}\n"
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(script), 0o700); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	start := func(list, cache string) (string, error) {
 		server := &forgetest.Server{Grants: `[{"type":"github","request":{}},{"type":"doppler","request":{"project":"cloud","config":"prd_ci_updates"}}]`,
-			Secrets: map[string]string{"DOCKER_HUB_USERNAME": "jan", "DOCKER_HUB_TOKEN": "hub-token"}, Answer: func(r forgetest.Request) *http.Response {
+			Secrets: map[string]string{"REGISTRY_TOKEN": "hub-token", "DOPPLER_CONFIG": "prd_ci_updates"}, Answer: func(r forgetest.Request) *http.Response {
 				switch {
 				case !strings.HasPrefix(r.URL, repositories):
 					return nil
@@ -78,7 +78,7 @@ func TestUpdates(t *testing.T) {
 	const more = `{"repositories":[{"full_name":"o/homelab","private":true}]}`
 	out, err := start(more, "")
 	if err != nil || !strings.HasPrefix(out, "o/cloud,o/homelab with secret-token: run") || strings.Contains(strings.ToLower(out), "cache") ||
-		!strings.Contains(out, `[{"hostType":"docker","matchHost":"dhi.io","password":"hub-token","username":"jan"}] {"GITHUB_API_TOKEN":"secret-token"}`) {
+		!strings.Contains(out, ` {"GITHUB_API_TOKEN":"secret-token","REGISTRY_TOKEN":"hub-token"}`) {
 		t.Errorf("private: %v\n%s", err, out)
 	}
 	cache := filepath.Join(t.TempDir(), "cache")

@@ -39,7 +39,33 @@ func (p Product) providerBinary(provider string) string {
 	return providerPrefix + provider + "_v" + p.number()
 }
 
-// Provider builds an OpenTofu provider for one platform. The Go module is not the provider but its builder.
+// builder compiles the Go module of a provider, which is not the provider but its builder. `go run` would build it for the
+// other platform as well, so it is built once for this machine. See CLI for the API that was checked.
+func (p Product) builder(ctx context.Context, work string) (string, error) {
+	path := filepath.Join(work, "builder")
+	return path, p.inModule(ctx, nil, "go", "build", "-o", path, ".")
+}
+
+func (p Product) inModule(ctx context.Context, env []string, name string, args ...string) error {
+	_, err := p.Run(ctx, Command{Directory: p.Module, Env: env, Name: name, Args: args})
+	return err
+}
+
+// CheckProvider changes the source of an OpenTofu provider and tests the changes, without building the provider.
+func (p Product) CheckProvider(ctx context.Context) error {
+	work, err := os.MkdirTemp("", "provider-")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.RemoveAll(work) }()
+	builder, err := p.builder(ctx, work)
+	if err != nil {
+		return err
+	}
+	return p.inModule(ctx, nil, builder, "-check")
+}
+
+// Provider builds an OpenTofu provider for one platform.
 func (p Product) Provider(ctx context.Context, provider, platform, output string) error {
 	if err := p.validate(false); err != nil {
 		return err
@@ -53,18 +79,12 @@ func (p Product) Provider(ctx context.Context, provider, platform, output string
 		return err
 	}
 	defer func() { _ = os.RemoveAll(work) }()
-	run := func(env []string, name string, args ...string) error {
-		_, err := p.Run(ctx, Command{Directory: p.Module, Env: env, Name: name, Args: args})
-		return err
-	}
-	// `go run` would build the builder for the other platform as well, so it is built once for this machine. See CLI for the
-	// API that was checked.
-	builder := filepath.Join(work, "builder")
-	if err := run(nil, "go", "build", "-o", builder, "."); err != nil {
+	builder, err := p.builder(ctx, work)
+	if err != nil {
 		return err
 	}
 	if platform == "linux/amd64" {
-		if err := run(nil, builder, "-check"); err != nil {
+		if err := p.inModule(ctx, nil, builder, "-check"); err != nil {
 			return err
 		}
 	}
@@ -73,7 +93,7 @@ func (p Product) Provider(ctx context.Context, provider, platform, output string
 	if err := os.Mkdir(filepath.Dir(executable), 0o755); err != nil {
 		return err
 	}
-	if err := run([]string{"GOOS=" + goos, "GOARCH=" + goarch, "CGO_ENABLED=0"}, builder, "-version", p.number(), "-output", executable); err != nil {
+	if err := p.inModule(ctx, []string{"GOOS=" + goos, "GOARCH=" + goarch, "CGO_ENABLED=0"}, builder, "-version", p.number(), "-output", executable); err != nil {
 		return err
 	}
 	if err := os.MkdirAll(output, 0o755); err != nil {

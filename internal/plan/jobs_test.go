@@ -20,6 +20,7 @@ func TestJobs(t *testing.T) {
 	only := Product{Kind: product.Go, Directory: ".", Check: true, Release: build, Build: []product.Target{target("tool", "image", "./cmd/tool")}}
 	provider := Product{Name: "box", Kind: product.Go, Directory: "provider", Check: true, Release: Decision{Action: None},
 		Build: []product.Target{target("terraform-provider-box", "provider", "provider")}}
+	builder := Product{Name: "box", Kind: product.Go, Directory: "provider", Check: true, CheckProvider: true, Release: Decision{Action: None}}
 	tests := Product{Name: "tests", Kind: product.Go, Directory: "tests", Check: true, Release: Decision{Action: None}}
 	recovered := Product{Name: "old", Kind: product.Go, Directory: "old", Release: Decision{Action: Recover, Version: "v1.0.0", ReleaseID: 7}}
 	workers := Product{Kind: product.Workers, Directory: ".", Check: true, Release: build, Build: []product.Target{target("api", "worker", "api"), target("helper", "image", "docker-bake.hcl")}}
@@ -34,6 +35,7 @@ func TestJobs(t *testing.T) {
 			Images: []Artifact{{"server", "server", "./cmd/server"}, {"agent", "agent", "./cmd/agent"}}, Providers: none}},
 		"only image of a repository": {only, Job{Name: "go", Directory: ".", Check: true, Release: true, Version: "v1.2.0", CLI: none, Images: []Artifact{{"runtime", "tool", "./cmd/tool"}}, Providers: none}},
 		"provider on a pull request": {provider, Job{Name: "box", Directory: "provider", Check: true, CLI: none, Images: none, Providers: []Artifact{{"terraform-provider-box", "box", "provider"}}}},
+		"only the builder changed":   {builder, Job{Name: "box", Directory: "provider", Check: true, CheckProvider: true, CLI: none, Images: none, Providers: none}},
 		"only tests changed":         {tests, Job{Name: "tests", Directory: "tests", Check: true, CLI: none, Images: none, Providers: none}},
 		// It must not build anything: the version keeps its original artifacts.
 		"interrupted release": {recovered, Job{Name: "old", Directory: "old", Release: true, CLI: none, Images: none, Providers: none}},

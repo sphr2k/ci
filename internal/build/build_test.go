@@ -221,6 +221,12 @@ func TestProvider(t *testing.T) {
 			t.Errorf("after %s, checked is %t", platform, checked)
 		}
 	}
+	if err := errors.Join(os.Remove(filepath.Join(module, "checked")), p.CheckProvider(t.Context())); err != nil {
+		t.Error(err)
+	}
+	if _, err := os.Stat(filepath.Join(module, "checked")); err != nil {
+		t.Error(err)
+	}
 	archive, err := zip.OpenReader(filepath.Join(output, "terraform-provider-app_0.1.0_linux_arm64.zip"))
 	if err != nil {
 		t.Fatal(err)

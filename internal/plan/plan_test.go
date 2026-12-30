@@ -50,6 +50,9 @@ func jobs(p Plan) (result []string) {
 			continue
 		}
 		parts := []string{"check"}
+		if product.CheckProvider {
+			parts = append(parts, "provider check")
+		}
 		for _, target := range product.Build {
 			parts = append(parts, target.Name)
 		}
@@ -108,6 +111,7 @@ func TestAProviderIsBuiltOnlyWhenItsInputsChange(t *testing.T) {
 		"provider = \"cloudflare\"\nnot-shipped = [\"main.go\", \"go.mod\", \"go.sum\"]\n"
 	const build = "cloudflare-provider: check, terraform-provider-cloudflare"
 	const check = "cloudflare-provider: check"
+	const provider = "cloudflare-provider: check, provider check"
 	for _, test := range []struct {
 		name     string
 		files    []string
@@ -118,8 +122,12 @@ func TestAProviderIsBuiltOnlyWhenItsInputsChange(t *testing.T) {
 		{"overlay", []string{directory + "transform.go"}, []string{build}, true},
 		{"extension", []string{directory + "extensions/readback.go.tmpl"}, []string{build}, true},
 		{"upstream and shared tools", []string{"mise.toml", directory + "upstream.lock"}, []string{build}, true},
-		{"builder", []string{directory + "main.go"}, []string{check}, false},
-		{"module and shared tools", []string{"mise.toml", "mise.lock", directory + "go.mod", directory + "go.sum"}, []string{check}, false},
+		{"upstream and builder", []string{directory + "go.mod", directory + "upstream.lock"}, []string{build}, true},
+		{"builder", []string{directory + "main.go"}, []string{provider}, false},
+		{"builder and its tests", []string{directory + "main.go", directory + "main_test.go"}, []string{provider}, false},
+		{"module and shared tools", []string{"mise.toml", "mise.lock", directory + "go.mod", directory + "go.sum"}, []string{provider}, false},
+		{"shared tools", []string{"mise.toml", "mise.lock"}, []string{check}, false},
+		{"tests", []string{directory + "main_test.go"}, []string{check}, false},
 		{"documentation", []string{directory + "README.md"}, nil, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {

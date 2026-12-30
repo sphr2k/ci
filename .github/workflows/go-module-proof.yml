@@ -7,6 +7,10 @@ on:
       directory:
         type: string
         required: true
+      provider:
+        description: Also check the provider that the module builds. A build of the provider does this itself
+        type: boolean
+        default: false
 permissions: {}
 jobs:
   check:
@@ -37,6 +41,16 @@ jobs:
           scope: check
       - working-directory: source/${{ inputs.directory }}
         run: mise run check
+      # With the Go that go-tofu-provider.yml builds with, instead of the one of the module.
+      - if: inputs.provider
+        uses: ./.ci/actions/setup
+        with:
+          tools: go
+      - if: inputs.provider
+        env:
+          DIRECTORY: ${{ inputs.directory }}
+          GOTOOLCHAIN: local
+        run: cictl check provider --module "source/$DIRECTORY"
   # Never runs the caller's code.
   sign:
     needs: check

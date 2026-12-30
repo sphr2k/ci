@@ -21,7 +21,7 @@ func runArtifact(ctx context.Context, command string, args []string, getenv func
 		return usage
 	}
 	kind := args[0]
-	if kind == "packages" && command != "smoke" {
+	if kind == "packages" && (command == "build" || command == "publish") {
 		return runPackages(ctx, command, args[1:], getenv, stdout, stderr)
 	}
 	flags := flag.NewFlagSet(command+" "+kind, flag.ContinueOnError)
@@ -46,6 +46,8 @@ func runArtifact(ctx context.Context, command string, args []string, getenv func
 		return p.SmokeCLI(ctx, *directory, *name)
 	case "build provider":
 		return p.Provider(ctx, *name, *platform, *directory)
+	case "check provider":
+		return p.CheckProvider(ctx)
 	case "smoke provider":
 		return p.SmokeProvider(ctx, *directory, *name)
 	case "build image":

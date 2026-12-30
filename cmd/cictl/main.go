@@ -37,6 +37,7 @@ const usage = `usage: cictl COMMAND
   plan       print what a run checks, builds and releases as JSON, and explain it on stderr
   go-cache   name the Go caches of a module as step outputs, for actions/go-cache
   build      build a CLI or an OpenTofu provider into a directory, or a Go image into the registry
+  check      apply the changes of an OpenTofu provider to its source and test them, without building it
   smoke      start what was built, on this machine
   publish    store a built CLI or provider in the registry, without a tag
   images     build the images of a Bake file: load them for the tests, check all platforms, or push them for a release
@@ -80,7 +81,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runPlan(args, getenv, stdout, stderr)
 	case "go-cache":
 		return runGoCache(ctx, args, getenv, stderr)
-	case "build", "smoke", "publish":
+	case "build", "check", "smoke", "publish":
 		return runArtifact(ctx, command, args, getenv, stdout, stderr)
 	case "images":
 		return runImages(ctx, args, getenv, stdout, stderr)

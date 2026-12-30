@@ -23,6 +23,7 @@ jobs:
     uses: ./.github/workflows/go-module-proof.yml
     with:
       directory: ${{ fromJSON(inputs.job).directory }}
+      provider: ${{ fromJSON(inputs.job).checkProvider }}
 
   cli:
     if: fromJSON(inputs.job).cli[0] != null

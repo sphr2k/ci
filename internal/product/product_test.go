@@ -130,6 +130,7 @@ func TestRejectsWhatItCannotRelease(t *testing.T) {
 		{"[[data]]\nname = \"a\"", "", "data needs a name and a directory"},
 		{"shipped = [\"/etc\"]", "", "invalid path"},
 		{"initial-version = \"1.0\"", "docker-bake.hcl", "initial version"},
+		{"[[go]]\nimages = [\"./a\"]\ninitial-version = \"2.0\"", "", "initial version"},
 	} {
 		if _, err := Read("sphr2k/app", test.settings, []string{test.file}); err == nil || !strings.Contains(err.Error(), test.want) {
 			t.Errorf("%q: %v, want %q", test.settings, err, test.want)

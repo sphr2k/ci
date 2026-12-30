@@ -327,6 +327,25 @@ func TestImagesOfAPrivateRepository(t *testing.T) {
 	requireDecisions(t, evaluate(t, repo, event, inventory), map[string]string{"": "build v2.0.1"})
 }
 
+func TestTheInitialVersionLiftsAnExistingProduct(t *testing.T) {
+	repo := gittest.New(t)
+	settings := "[[go]]\nimages = [\"./cmd/app\"]\n"
+	first := repo.Commit("feat: start", gittest.Files("product.toml", settings, "go.mod", "module app"))
+	inventory := &Inventory{Releases: []Release{{ID: 1, Tag: "v0.6.6", Source: first, Immutable: true}}, Tags: map[string]string{"v0.6.6": first}}
+	next := func(want string, title string, files ...string) string {
+		head := repo.Commit(title, gittest.Files(files...))
+		inventory.Main = Branch{head, true}
+		requireDecisions(t, evaluate(t, repo, Event{Name: "push", SHA: head, Ref: mainRef, Protected: true}, inventory), map[string]string{"": want})
+		return head
+	}
+	// The setting alone releases nothing.
+	next("none", "chore: next major version", "product.toml", settings+"initial-version = \"v2.0.0\"\n")
+	second := next("build v2.0.0", "feat!: a", "a.go", "a")
+	inventory.Releases = append(inventory.Releases, Release{ID: 2, Tag: "v2.0.0", Source: second, Immutable: true})
+	inventory.Tags["v2.0.0"] = second
+	next("build v2.0.1", "fix: b", "b.go", "b")
+}
+
 func TestARepositoryWithoutAProductOnlyHasChecks(t *testing.T) {
 	repo := gittest.New(t)
 	base := repo.Commit("a", gittest.Files("a", "a"))

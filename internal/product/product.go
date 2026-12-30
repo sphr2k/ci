@@ -3,7 +3,7 @@
 //
 //	shipped = ["workers"]            # changing these releases a version, default is everything
 //	not-shipped = ["scripts"]        # except these, besides tests and documentation
-//	initial-version = "v1.0.0"       # of the images of a Bake file
+//	initial-version = "v1.0.0"       # the lowest version of the images of a Bake file
 //
 //	[image]                          # released together with the Workers
 //	name = "app-image"
@@ -16,6 +16,7 @@
 //	cli = "./cmd/app"
 //	images = ["./cmd/server"]
 //	provider = "app"                 # an OpenTofu provider is released on its own
+//	initial-version = "v2.0.0"       # the next release gets at least this version
 //	not-shipped = ["test"]
 //
 //	[[data]]                         # rebuilt on a schedule
@@ -63,10 +64,11 @@ type Target struct {
 
 // Product is released under one version. The only product of a repository has no name.
 type Product struct {
-	Name           string
-	Kind           Kind
-	Directory      string
-	Targets        []Target
+	Name      string
+	Kind      Kind
+	Directory string
+	Targets   []Target
+	// InitialVersion is the lowest version that a release may get. Empty means version.First.
 	InitialVersion string
 	shipped        paths
 }
@@ -123,12 +125,13 @@ type imageSettings struct {
 }
 
 type goSettings struct {
-	Product    string   `toml:"product"`
-	Directory  string   `toml:"directory"`
-	CLI        string   `toml:"cli"`
-	Images     []string `toml:"images"`
-	Provider   string   `toml:"provider"`
-	NotShipped []string `toml:"not-shipped"`
+	Product        string   `toml:"product"`
+	Directory      string   `toml:"directory"`
+	CLI            string   `toml:"cli"`
+	Images         []string `toml:"images"`
+	Provider       string   `toml:"provider"`
+	NotShipped     []string `toml:"not-shipped"`
+	InitialVersion string   `toml:"initial-version"`
 }
 
 type dataSettings struct {
@@ -179,8 +182,8 @@ func (s settings) products(repository string, files []string) ([]Product, error)
 			return nil, fmt.Errorf("invalid path %q", value)
 		}
 	}
-	if s.InitialVersion != "" && !version.Stable(s.InitialVersion) {
-		return nil, fmt.Errorf("the initial version must look like %s", version.First)
+	if err := validInitial(s.InitialVersion); err != nil {
+		return nil, err
 	}
 	repositoryName := repository[strings.LastIndex(repository, "/")+1:]
 	// Other Markdown can be content, such as the skills that a Worker serves.
@@ -236,6 +239,13 @@ func (s settings) products(repository string, files []string) ([]Product, error)
 	return products, unique(products)
 }
 
+func validInitial(value string) error {
+	if value != "" && !version.Stable(value) {
+		return fmt.Errorf("the initial version must look like %s", version.First)
+	}
+	return nil
+}
+
 // unique keeps releases, artifacts and channels of different products apart.
 func unique(products []Product) error {
 	names, targets := map[string]bool{}, map[string]bool{}
@@ -269,7 +279,10 @@ func (s imageSettings) target() (Target, error) {
 }
 
 func (s goSettings) product(repositoryName string) (Product, error) {
-	result := Product{Name: s.Product, Kind: Go, Directory: s.Directory}
+	result := Product{Name: s.Product, Kind: Go, Directory: s.Directory, InitialVersion: s.InitialVersion}
+	if err := validInitial(s.InitialVersion); err != nil {
+		return result, err
+	}
 	if result.Directory == "" {
 		result.Directory = "."
 	}

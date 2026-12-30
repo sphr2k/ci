@@ -97,6 +97,14 @@ func (c *Client) Publish(ctx context.Context, id int64, body string, latest bool
 	return err
 }
 
+// CreateRelease publishes a version that has no artifacts. GitHub creates its Git tag in the same request, so there is
+// never one without the other. It is not the latest release of the repository.
+func (c *Client) CreateRelease(ctx context.Context, tag, commit, body string) error {
+	_, _, err := c.github.Repositories.CreateRelease(ctx, c.owner, c.name, github.CreateReleaseRequest{TagName: tag,
+		TargetCommitish: &commit, Name: &tag, Body: &body, MakeLatest: new("false")})
+	return err
+}
+
 // TagCommit returns the commit of a Git tag, or an empty string if there is no such tag.
 func (c *Client) TagCommit(ctx context.Context, tag string) (string, error) {
 	// GitHub returns every tag that starts with this name.

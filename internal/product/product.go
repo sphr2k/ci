@@ -359,12 +359,24 @@ func (s goSettings) product(repositoryName string) (Product, error) {
 			return result, fmt.Errorf("invalid Go package %q", target.Path)
 		}
 	}
-	excluded, err := within(result.Directory, notShippedGo, s.NotShipped)
-	if err != nil {
-		return result, err
-	}
-	result.shipped = paths{include: []string{result.Directory}, exclude: excluded, excludeFile: func(name string) bool {
+	var err error
+	result.shipped, err = shippedGo(result.Directory, s.NotShipped)
+	return result, err
+}
+
+func shippedGo(directory string, notShipped []string) (paths, error) {
+	excluded, err := within(directory, notShippedGo, notShipped)
+	return paths{include: []string{directory}, exclude: excluded, excludeFile: func(name string) bool {
 		return strings.HasSuffix(name, ".md") || strings.HasSuffix(name, "_test.go")
-	}}
-	return result, nil
+	}}, err
+}
+
+// Module is a Go module below the root of its repository that others only import. Go finds its versions by tags that
+// start with the directory. Other files than tests ship, because a package can embed them.
+func Module(directory string) (Product, error) {
+	if directory == "." || !validPath(directory) {
+		return Product{}, fmt.Errorf("invalid module directory %q", directory)
+	}
+	shipped, err := shippedGo(directory, nil)
+	return Product{Name: directory, Kind: Go, Directory: directory, shipped: shipped}, err
 }

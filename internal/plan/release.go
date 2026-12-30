@@ -44,7 +44,7 @@ func decide(event Event, inventory *Inventory, p product.Product, repo *source.R
 	switch {
 	case event.Ref != mainRef:
 		return none("only main releases")
-	case p.Kind == product.Data && event.Name == "push":
+	case p.Kind == product.Data && event.Name == "push" && !p.OnPush:
 		return none("the schedule releases data")
 	case p.Kind != product.Data && event.Name == "schedule":
 		return none("the schedule releases data only")
@@ -54,7 +54,7 @@ func decide(event Event, inventory *Inventory, p product.Product, repo *source.R
 		if inventory.Main.SHA != event.SHA {
 			return none("main has moved on")
 		}
-		return Decision{Action: Build, Channel: p.Name + "-main", Reason: "scheduled or requested build"}, nil
+		return data(event, inventory, p, repo)
 	}
 	history, err := releases(inventory, p)
 	if err != nil {
@@ -89,8 +89,12 @@ func decide(event Event, inventory *Inventory, p product.Product, repo *source.R
 		notes, err := version.Notes(nil)
 		return Decision{Action: Build, Version: first, Tag: p.Tag(first), Notes: notes, Reason: "first release"}, err
 	}
-	previous := history[0]
-	commits, err := repo.Since(previous.Source, event.SHA)
+	return Next(p, history[0], event.SHA, repo)
+}
+
+// Next plans the version after a release, from what has shipped since. Its tag has no prefix.
+func Next(p product.Product, previous Release, head string, repo *source.Repository) (Decision, error) {
+	commits, err := repo.Since(previous.Source, head)
 	if err != nil {
 		return Decision{}, err
 	}
@@ -101,7 +105,7 @@ func decide(event Event, inventory *Inventory, p product.Product, repo *source.R
 		}
 	}
 	if len(shipped) == 0 {
-		return none("nothing shipped changed since " + previous.Tag)
+		return Decision{Action: None, Reason: "nothing shipped changed since " + previous.Tag}, nil
 	}
 	next, breaking, err := version.Next(previous.Tag, shipped)
 	if err != nil {
@@ -113,6 +117,29 @@ func decide(event Event, inventory *Inventory, p product.Product, repo *source.R
 	notes, err := version.Notes(shipped)
 	return Decision{Action: Build, Version: next, Tag: p.Tag(next), Previous: previous.Tag, Breaking: breaking, Notes: notes,
 		Reason: fmt.Sprintf("%d shipped changes since %s", len(shipped), previous.Tag)}, err
+}
+
+// data has no version. A push compares with the commit that its channel holds, not with the push before: a release that has
+// failed or was overtaken by the next push is made up for by that one.
+func data(event Event, inventory *Inventory, p product.Product, repo *source.Repository) (Decision, error) {
+	build := Decision{Action: Build, Channel: p.Channel(), Reason: "scheduled or requested build"}
+	if event.Name != "push" {
+		return build, nil
+	}
+	released, exists := inventory.Channels[p.Channel()]
+	if !exists {
+		build.Reason = "first release"
+		return build, nil
+	}
+	changed, err := repo.Changed(released, event.SHA)
+	if err != nil {
+		return Decision{}, err
+	}
+	if !slices.ContainsFunc(changed, p.Ships) {
+		return Decision{Action: None, Reason: fmt.Sprintf("nothing shipped changed since %.12s", released)}, nil
+	}
+	build.Reason = fmt.Sprintf("shipped files changed since %.12s", released)
+	return build, nil
 }
 
 // releases returns the versions of a product, newest first, without the prefix of its tags.

@@ -55,7 +55,7 @@ func (c Container) Push(ctx context.Context) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
 	metadata := filepath.Join(directory, "metadata.json")
 	if err := c.bake(ctx, "--metadata-file", metadata, "--set", only+".tags="+c.Repository,
 		"--set", only+".cache-to=type=registry,mode=max,ref="+c.Repository+layers,

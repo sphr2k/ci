@@ -1,6 +1,6 @@
 module github.com/sphr2k/ci
 
-go 1.27.3
+go 1.27.5
 
 require (
 	github.com/aws/aws-sdk-go-v2 v1.51.3
@@ -125,6 +125,9 @@ require (
 	gopkg.in/warnings.v0 v0.1.2 // indirect
 	k8s.io/klog/v2 v2.140.0 // indirect
 )
+
+// cictl uses the evidence module of its own commit. Its tags are for other repositories.
+replace github.com/sphr2k/ci/evidence => ./evidence
 
 // Templates of other modules
 ignore ./scaffold

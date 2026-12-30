@@ -41,6 +41,12 @@
       "schedule": ["* * * * 1"]
     },
     {
+      "description": "It compiles its own ./evidence.",
+      "matchRepositories": ["sphr2k/ci"],
+      "matchPackageNames": ["github.com/sphr2k/ci/evidence"],
+      "enabled": false
+    },
+    {
       "description": "Hijacked packages are usually found within days.",
       "matchDatasources": ["npm", "pypi"],
       "minimumReleaseAge": "3 days"

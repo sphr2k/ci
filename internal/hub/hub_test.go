@@ -39,7 +39,7 @@ func start(t *testing.T, answers map[string]string) (*Client, map[string]map[str
 			w.WriteHeader(http.StatusForbidden)
 			answer = `{}`
 		}
-		fmt.Fprint(w, answer)
+		_, _ = fmt.Fprint(w, answer)
 	}))
 	t.Cleanup(server.Close)
 	api, err := github.NewClient(github.WithURLs(&server.URL, nil))

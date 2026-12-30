@@ -225,7 +225,7 @@ func TestProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer archive.Close()
+	defer func() { _ = archive.Close() }()
 	file, err := archive.File[0].Open()
 	if err != nil {
 		t.Fatal(err)

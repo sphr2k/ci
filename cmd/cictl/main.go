@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -15,10 +16,12 @@ import (
 	"time"
 
 	"github.com/google/go-github/v94/github"
+	"oras.land/oras-go/v2/registry/remote/auth"
 
 	"github.com/sphr2k/ci/internal/forge"
 	"github.com/sphr2k/ci/internal/inventory"
 	"github.com/sphr2k/ci/internal/plan"
+	"github.com/sphr2k/ci/internal/registry"
 	"github.com/sphr2k/ci/internal/source"
 	"github.com/sphr2k/ci/internal/updates"
 	"github.com/sphr2k/ci/internal/version"
@@ -27,7 +30,8 @@ import (
 const usage = `usage: cictl COMMAND
 
   title      check the pull request title in PR_TITLE
-  inventory  print main and the releases of GITHUB_REPOSITORY as JSON, read with GH_TOKEN
+  inventory  print main and the releases of GITHUB_REPOSITORY as JSON, read with GH_TOKEN. With --repo also what the data
+             that a push releases was last built from
   forge      lease the credentials of this job, for the command in FORGE_RUN or for its later steps
   plan       print what a run checks, builds and releases as JSON, and explain it on stderr
   build      build a CLI or an OpenTofu provider into a directory, or a Go image into the registry
@@ -41,11 +45,11 @@ const usage = `usage: cictl COMMAND
   stack      select, prepare, review or back up the OpenTofu stacks of a deployment repository
   deploy     bring one released component live, as DEPLOYMENT describes it
   gitops     plan or apply the GitOps state of a deployment repository
+  module     release a Go module of sphr2k/ci that others import, if something in it has changed, and start the update run
   announce   start the update run of sphr2k/ci
   updates    run Renovate for the private or the public repositories that Forge grants
   runner     show or switch the runner provider of private repositories
-  release    release one product of a plan as this job, or complete its earlier release, and print the result as JSON
-`
+  release    release one product of a plan as this job, or complete its earlier release, and print the result as JSON`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -67,15 +71,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	case "title":
 		return version.Validate(getenv("PR_TITLE"))
 	case "inventory":
-		client, err := githubClient(getenv)
-		if err != nil {
-			return err
-		}
-		result, err := inventory.Collect(ctx, client, getenv("GITHUB_REPOSITORY"))
-		if err != nil {
-			return err
-		}
-		return write(stdout, result)
+		return runInventory(ctx, args, getenv, stdout, stderr)
 	case "forge":
 		return runForge(ctx, forge.FromActions(getenv, stdout), getenv, stdout, stderr)
 	case "plan":
@@ -90,6 +86,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runGitOps(ctx, args, getenv, stdout, stderr)
 	case "deploy":
 		return runDeploy(ctx, args, getenv, stdout)
+	case "module":
+		return runModule(ctx, args, getenv, stderr)
 	case "announce":
 		return updates.Announce(ctx, forge.FromActions(getenv, stdout))
 	case "updates":
@@ -144,6 +142,41 @@ func runForge(ctx context.Context, client *forge.Client, getenv func(string) str
 		}
 		return command.Run()
 	})
+}
+
+func runInventory(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
+	flags := flag.NewFlagSet("inventory", flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	directory := flags.String("repo", "", "clone of the repository at GITHUB_SHA")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	name := getenv("GITHUB_REPOSITORY")
+	client, err := githubClient(getenv)
+	if err != nil {
+		return err
+	}
+	result, err := inventory.Collect(ctx, client, name)
+	if err != nil {
+		return err
+	}
+	if *directory != "" {
+		repository, err := source.Open(*directory)
+		if err != nil {
+			return err
+		}
+		products, err := plan.Products(name, getenv("GITHUB_SHA"), repository)
+		if err != nil {
+			return err
+		}
+		// GHCR takes the token of a job with any name.
+		login := auth.StaticCredential("ghcr.io", auth.Credential{Username: "cictl", Password: getenv("GH_TOKEN")})
+		records := registry.Connect(http.DefaultTransport, login, 2*time.Second, 5*time.Second)
+		if result.Channels, err = inventory.Channels(ctx, records, name, products); err != nil {
+			return err
+		}
+	}
+	return write(stdout, result)
 }
 
 func runPlan(args []string, getenv func(string) string, stdout, stderr io.Writer) error {
@@ -219,7 +252,7 @@ func read(file string, value any) error {
 	if err != nil {
 		return err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	return decode(input, file, value)
 }
 

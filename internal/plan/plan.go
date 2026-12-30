@@ -74,25 +74,31 @@ func Evaluate(event Event, inventory *Inventory, repo *source.Repository) (Plan,
 	if err := event.validate(); err != nil {
 		return result, err
 	}
-	settings, _, err := repo.Read(event.SHA, product.Settings)
+	products, err := Products(event.Repository, event.SHA, repo)
 	if err != nil {
 		return result, err
 	}
-	files, err := repo.Files(event.SHA)
-	if err != nil {
-		return result, err
-	}
-	products, err := product.Read(event.Repository, settings, files)
-	if err != nil {
-		return result, err
-	}
-	if !slices.ContainsFunc(products, func(p product.Product) bool { return p.Kind != product.Data }) {
+	// Data at the root has the same tasks as the repository.
+	if !slices.ContainsFunc(products, func(p product.Product) bool { return p.Kind != product.Data || p.Directory == "." }) {
 		result.Check, result.Reason = true, "no product runs the checks of the repository"
 	}
 	if event.Name == "pull_request" {
 		return pullRequest(result, products, repo)
 	}
 	return result, release(&result, event, inventory, products, repo)
+}
+
+// Products reads what a commit of a repository releases.
+func Products(repository, revision string, repo *source.Repository) ([]product.Product, error) {
+	settings, _, err := repo.Read(revision, product.Settings)
+	if err != nil {
+		return nil, err
+	}
+	files, err := repo.Files(revision)
+	if err != nil {
+		return nil, err
+	}
+	return product.Read(repository, settings, files)
 }
 
 // pullRequest plans the products that a pull request concerns. It releases nothing and needs no inventory.
@@ -188,17 +194,17 @@ func label(p Product) string {
 
 // Explain writes the plan for a person.
 func (p Plan) Explain(out io.Writer) {
-	fmt.Fprintf(out, "%s: %s of %.12s\n", p.Repository, p.Event, p.Source)
+	_, _ = fmt.Fprintf(out, "%s: %s of %.12s\n", p.Repository, p.Event, p.Source)
 	if p.Base != "" {
-		fmt.Fprintf(out, "compared with %.12s\n", p.Base)
+		_, _ = fmt.Fprintf(out, "compared with %.12s\n", p.Base)
 	}
 	if p.Reason != "" {
-		fmt.Fprintf(out, "repository checks: %t, %s\n", p.Check, p.Reason)
+		_, _ = fmt.Fprintf(out, "repository checks: %t, %s\n", p.Check, p.Reason)
 	}
 	for _, product := range p.Products {
-		fmt.Fprintf(out, "\n%s (%s in %s)\n", label(product), product.Kind, product.Directory)
+		_, _ = fmt.Fprintf(out, "\n%s (%s in %s)\n", label(product), product.Kind, product.Directory)
 		if product.Error != "" {
-			fmt.Fprintf(out, "  error    %s\n", product.Error)
+			_, _ = fmt.Fprintf(out, "  error    %s\n", product.Error)
 			continue
 		}
 		var names []string
@@ -208,8 +214,8 @@ func (p Plan) Explain(out io.Writer) {
 		if len(names) == 0 {
 			names = []string{"nothing"}
 		}
-		fmt.Fprintf(out, "  check    %t, %s\n  build    %s\n", product.Check, product.Reason, strings.Join(names, ", "))
+		_, _ = fmt.Fprintf(out, "  check    %t, %s\n  build    %s\n", product.Check, product.Reason, strings.Join(names, ", "))
 		decision := product.Release
-		fmt.Fprintf(out, "  release  %s\n", strings.TrimSpace(string(decision.Action)+" "+decision.Tag+decision.Channel)+", "+decision.Reason)
+		_, _ = fmt.Fprintf(out, "  release  %s\n", strings.TrimSpace(string(decision.Action)+" "+decision.Tag+decision.Channel)+", "+decision.Reason)
 	}
 }

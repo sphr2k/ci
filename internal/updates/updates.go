@@ -78,7 +78,7 @@ func run(ctx context.Context, client *forge.Client, private bool, cache string, 
 			return err
 		}
 		if len(repositories) == 0 {
-			return fmt.Errorf("Forge grants no %s repository", map[bool]string{true: "private", false: "public"}[private])
+			return fmt.Errorf("no %s repository granted by Forge", map[bool]string{true: "private", false: "public"}[private])
 		}
 		command := exec.CommandContext(ctx, "docker", append(options, renovate)...)
 		command.Env = append(os.Environ(), "RENOVATE_TOKEN="+values["GH_TOKEN"], "RENOVATE_REPOSITORIES="+strings.Join(repositories, ","))
@@ -96,7 +96,7 @@ func run(ctx context.Context, client *forge.Client, private bool, cache string, 
 		}
 		command.Stdout, command.Stderr = stdout, stderr
 		if err := command.Run(); err != nil {
-			return fmt.Errorf("Renovate has skipped a repository, see its result in the log: %w", err)
+			return fmt.Errorf("a repository was skipped by Renovate, see its result in the log: %w", err)
 		}
 		return nil
 	})
@@ -161,10 +161,21 @@ func Announce(ctx context.Context, client *forge.Client) error {
 		if err != nil {
 			return errors.New("the update run was not started: no connection to GitHub")
 		}
-		defer response.Body.Close()
+		defer func() { _ = response.Body.Close() }()
 		if response.StatusCode < 200 || response.StatusCode > 299 {
 			return fmt.Errorf("the update run was not started: HTTP %d", response.StatusCode)
 		}
 		return nil
 	})
+}
+
+// Start starts the update run for all repositories, from a job of sphr2k/ci itself. Its own token may do that with
+// actions: write, so it needs none of Forge.
+func Start(ctx context.Context, client *github.Client) error {
+	_, _, err := client.Actions.CreateWorkflowDispatchEventByFileName(ctx, "sphr2k", "ci", "updates.yml",
+		github.CreateWorkflowDispatchEventRequest{Ref: "main", Inputs: map[string]any{"all": "true"}})
+	if err != nil {
+		return fmt.Errorf("the update run was not started: %w", err)
+	}
+	return nil
 }

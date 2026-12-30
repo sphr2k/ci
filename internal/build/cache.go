@@ -54,7 +54,7 @@ func GoCache(ctx context.Context, run Runner, directory string) (cache Cache, er
 		if err != nil {
 			return cache, err
 		}
-		fmt.Fprintf(digests, "%x  %s\n", sha256.Sum256(data), name)
+		_, _ = fmt.Fprintf(digests, "%x  %s\n", sha256.Sum256(data), name)
 	}
 	cache.Dependencies = fmt.Sprintf("%x", digests.Sum(nil))
 	return cache, nil

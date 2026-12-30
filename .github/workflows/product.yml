@@ -5,6 +5,9 @@ name: Check, build and release a product
 #     pull_request:
 #     push:
 #       branches: [main]
+#     schedule:            # only with [[data]], see internal/product/product.go
+#       - cron: "17 2 * * 1"
+#     workflow_dispatch:   # only with [[data]]
 #   permissions: {contents: write, packages: write, id-token: write, attestations: read}
 #   jobs:
 #     ci:
@@ -24,6 +27,8 @@ jobs:
     permissions:
       # GitHub hides draft releases from contents-read tokens. A draft is a version that is not published yet.
       contents: write
+      # A push is compared with the record of the last release of data that has on-push.
+      packages: read
     outputs:
       go: ${{ steps.plan.outputs.go }}
       workers: ${{ steps.plan.outputs.workers }}
@@ -47,7 +52,7 @@ jobs:
       - if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: cictl inventory > "$RUNNER_TEMP/inventory.json"
+        run: cictl inventory --repo source > "$RUNNER_TEMP/inventory.json"
       - id: plan
         env:
           INVENTORY: ${{ github.event_name != 'pull_request' && format('{0}/inventory.json', runner.temp) || '' }}

@@ -65,6 +65,8 @@ type Inventory struct {
 	Releases []Release `json:"releases"`
 	// Tags maps every Git tag to its commit.
 	Tags map[string]string `json:"tags"`
+	// Channels maps the channel of data that a push releases to the commit of its newest release.
+	Channels map[string]string `json:"channels,omitempty"`
 }
 
 // Branch is the state of the main branch.

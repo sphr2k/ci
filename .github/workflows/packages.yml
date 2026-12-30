@@ -1,6 +1,7 @@
 name: Check and release Workers or data
-# Runs the job that `cictl plan` has written for one product, see internal/plan/jobs.go. Data is rebuilt on a schedule and has
-# a channel instead of a version. Its directory has a mise.toml with the tasks check and build. Build writes to dist.
+# Runs the job that `cictl plan` has written for one product, see internal/plan/jobs.go. Data is rebuilt on a schedule or by
+# hand, and with on-push also after a push that changes it. It has a channel instead of a version. Its directory has a
+# mise.toml with the tasks check and build. Build writes to dist.
 on:
   workflow_call:
     inputs:

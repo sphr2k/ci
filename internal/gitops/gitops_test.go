@@ -316,10 +316,12 @@ func TestPlan(t *testing.T) {
 	p := start(t, child("old"), child("app"))
 	clone := filepath.Join(t.TempDir(), "x")
 	p.git(p.remote, "clone", "--quiet", p.remote, clone)
-	p.write(clone, map[string]string{"rendered/app.yaml": child("branch")})
-	p.git(clone, "commit", "--quiet", "--all", "-m", "branch")
+	p.write(clone, map[string]string{"rendered/app.yaml": child("branch"), "rendered/c.yaml": "", "rendered/a.yaml": "", "rendered/d.yaml": "", "rendered/b.yaml": ""})
+	p.git(clone, "add", "--all")
+	p.git(clone, "commit", "--quiet", "-m", "branch")
 	p.git(clone, "push", "--quiet", "origin", "HEAD:main")
-	if err := p.d.Plan(t.Context(), true); err == nil || !strings.Contains(err.Error(), "rendered/app.yaml") {
+	const changes = "D rendered/a.yaml\n D rendered/b.yaml\n D rendered/c.yaml\n D rendered/d.yaml\n M rendered/app.yaml"
+	if err := p.d.Plan(t.Context(), true); err == nil || !strings.HasSuffix(err.Error(), changes) {
 		t.Error(err)
 	}
 	if err := p.d.Plan(t.Context(), false); err != nil {

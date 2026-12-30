@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -206,8 +207,14 @@ func (w workspace) unpublished(ctx context.Context, scratch string) (changes str
 			return err
 		}
 		status, err := tree.Status()
-		changes = strings.TrimSpace(status.String())
-		return err
+		if err != nil {
+			return err
+		}
+		// go-git returns the files in random order.
+		lines := strings.Split(strings.Trim(status.String(), "\n"), "\n")
+		slices.Sort(lines)
+		changes = strings.TrimSpace(strings.Join(lines, "\n"))
+		return nil
 	})
 	return changes, err
 }

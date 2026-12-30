@@ -74,25 +74,31 @@ func Evaluate(event Event, inventory *Inventory, repo *source.Repository) (Plan,
 	if err := event.validate(); err != nil {
 		return result, err
 	}
-	settings, _, err := repo.Read(event.SHA, product.Settings)
+	products, err := Products(event.Repository, event.SHA, repo)
 	if err != nil {
 		return result, err
 	}
-	files, err := repo.Files(event.SHA)
-	if err != nil {
-		return result, err
-	}
-	products, err := product.Read(event.Repository, settings, files)
-	if err != nil {
-		return result, err
-	}
-	if !slices.ContainsFunc(products, func(p product.Product) bool { return p.Kind != product.Data }) {
+	// Data at the root has the same tasks as the repository.
+	if !slices.ContainsFunc(products, func(p product.Product) bool { return p.Kind != product.Data || p.Directory == "." }) {
 		result.Check, result.Reason = true, "no product runs the checks of the repository"
 	}
 	if event.Name == "pull_request" {
 		return pullRequest(result, products, repo)
 	}
 	return result, release(&result, event, inventory, products, repo)
+}
+
+// Products reads what a commit of a repository releases.
+func Products(repository, revision string, repo *source.Repository) ([]product.Product, error) {
+	settings, _, err := repo.Read(revision, product.Settings)
+	if err != nil {
+		return nil, err
+	}
+	files, err := repo.Files(revision)
+	if err != nil {
+		return nil, err
+	}
+	return product.Read(repository, settings, files)
 }
 
 // pullRequest plans the products that a pull request concerns. It releases nothing and needs no inventory.

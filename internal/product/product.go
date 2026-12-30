@@ -19,9 +19,11 @@
 //	initial-version = "v2.0.0"       # the next release gets at least this version
 //	not-shipped = ["test"]
 //
-//	[[data]]                         # rebuilt on a schedule
+//	[[data]]                         # rebuilt on a schedule or by hand
 //	name = "app-index"
 //	directory = "pipelines/index"
+//	on-push = true                   # a push to main that changes the directory also releases it
+//	not-shipped = ["tests"]          # except these, besides documentation
 package product
 
 import (
@@ -70,7 +72,9 @@ type Product struct {
 	Targets   []Target
 	// InitialVersion is the lowest version that a release may get. Empty means version.First.
 	InitialVersion string
-	shipped        paths
+	// OnPush says that a push to main releases data when shipped files have changed. All other products do that anyway.
+	OnPush  bool
+	shipped paths
 }
 
 // Tag returns the Git tag of a version.
@@ -84,7 +88,10 @@ func (p Product) Prefix() string {
 	return p.Name + "/"
 }
 
-// Ships reports whether changing a file releases a version.
+// Channel is the tag that follows the newest release of data.
+func (p Product) Channel() string { return p.Name + "-main" }
+
+// Ships reports whether changing a file releases the product.
 func (p Product) Ships(file string) bool { return p.shipped.match(file) }
 
 type paths struct {
@@ -102,11 +109,12 @@ func Within(directory, file string) bool {
 	return directory == "." || file == directory || strings.HasPrefix(file, directory+"/")
 }
 
-// These release nothing. In a Go product they are relative to its module, otherwise to the repository.
+// These release nothing. In a Go product or data they are relative to its directory, otherwise to the repository.
 var (
 	notShippedGo = []string{"docs", "hack", ".github", "mise.toml", "mise.lock", ".golangci.yml", ".copier-answers.yml",
 		".gitignore", Settings}
-	notShipped = []string{"docs", ".github", ".gitignore", ".copier-answers.yml", Settings}
+	notShipped     = []string{"docs", ".github", ".gitignore", ".copier-answers.yml", Settings}
+	notShippedData = append([]string{"README.md", "AGENTS.md", "renovate.json"}, notShipped...)
 )
 
 type settings struct {
@@ -135,8 +143,10 @@ type goSettings struct {
 }
 
 type dataSettings struct {
-	Name      string `toml:"name"`
-	Directory string `toml:"directory"`
+	Name       string   `toml:"name"`
+	Directory  string   `toml:"directory"`
+	OnPush     bool     `toml:"on-push"`
+	NotShipped []string `toml:"not-shipped"`
 }
 
 var (
@@ -233,10 +243,28 @@ func (s settings) products(repository string, files []string) ([]Product, error)
 		if !name.MatchString(entry.Name) || !validPath(entry.Directory) {
 			return nil, fmt.Errorf("data needs a name and a directory, found %q and %q", entry.Name, entry.Directory)
 		}
-		products = append(products, Product{Name: entry.Name, Kind: Data, Directory: entry.Directory,
-			Targets: []Target{{Name: entry.Name, Kind: "data", Path: entry.Directory}}})
+		excluded, err := within(entry.Directory, notShippedData, entry.NotShipped)
+		if err != nil {
+			return nil, err
+		}
+		products = append(products, Product{Name: entry.Name, Kind: Data, Directory: entry.Directory, OnPush: entry.OnPush,
+			Targets: []Target{{Name: entry.Name, Kind: "data", Path: entry.Directory}},
+			// Only paths are left out: a file of any name can be content.
+			shipped: paths{include: []string{entry.Directory}, exclude: excluded, excludeFile: func(string) bool { return false }}})
 	}
 	return products, unique(products)
+}
+
+// within returns the paths that a product does not ship, relative to the repository.
+func within(directory string, defaults, own []string) ([]string, error) {
+	excluded := []string{}
+	for _, value := range slices.Concat(defaults, own) {
+		if !validPath(value) {
+			return nil, fmt.Errorf("invalid not-shipped path %q", value)
+		}
+		excluded = append(excluded, path.Join(directory, value))
+	}
+	return excluded, nil
 }
 
 func validInitial(value string) error {
@@ -331,12 +359,9 @@ func (s goSettings) product(repositoryName string) (Product, error) {
 			return result, fmt.Errorf("invalid Go package %q", target.Path)
 		}
 	}
-	excluded := []string{}
-	for _, value := range slices.Concat(notShippedGo, s.NotShipped) {
-		if !validPath(value) {
-			return result, fmt.Errorf("invalid not-shipped path %q", value)
-		}
-		excluded = append(excluded, path.Join(result.Directory, value))
+	excluded, err := within(result.Directory, notShippedGo, s.NotShipped)
+	if err != nil {
+		return result, err
 	}
 	result.shipped = paths{include: []string{result.Directory}, exclude: excluded, excludeFile: func(name string) bool {
 		return strings.HasSuffix(name, ".md") || strings.HasSuffix(name, "_test.go")

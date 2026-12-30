@@ -250,6 +250,8 @@ type Selection struct {
 	R2Prefix string
 	// Secrets are read from the granted Doppler config. The Doppler token itself is not returned.
 	Secrets []string
+	// AllSecrets reads the whole granted Doppler config instead, for a job that only passes it on.
+	AllSecrets bool
 }
 
 func (c *Client) grants(ctx context.Context, s Selection) ([]grant, error) {
@@ -336,6 +338,8 @@ func (c *Client) Lease(ctx context.Context, s Selection) (map[string]string, err
 		switch {
 		case g.Type != Doppler:
 			issued, err = c.exchange(ctx, g)
+		case s.AllSecrets:
+			issued, err = c.doppler(ctx, g, nil)
 		case len(s.Secrets) > 0:
 			issued, err = c.doppler(ctx, g, s.Secrets)
 		}
@@ -361,6 +365,7 @@ func (c *Client) Secrets(ctx context.Context, names []string) (map[string]string
 	return c.doppler(ctx, held[0], names)
 }
 
+// doppler reads the named secrets, or all of the config without names.
 func (c *Client) doppler(ctx context.Context, g grant, names []string) (map[string]string, error) {
 	names = slices.Compact(slices.Sorted(slices.Values(names)))
 	for _, name := range names {
@@ -376,11 +381,22 @@ func (c *Client) doppler(ctx context.Context, g grant, names []string) (map[stri
 	if err != nil {
 		return nil, err
 	}
-	query := url.Values{"project": {config.Project}, "config": {config.Config}, "format": {"json"}, "secrets": {strings.Join(names, ",")}}
+	query := url.Values{"project": {config.Project}, "config": {config.Config}, "format": {"json"}}
+	if len(names) > 0 {
+		query.Set("secrets", strings.Join(names, ","))
+	}
 	var found map[string]any
 	if err := c.call(ctx, request{label: "Doppler", url: "https://api.doppler.com/v3/configs/config/secrets/download?" + query.Encode(),
 		bearer: token["DOPPLER_TOKEN"]}, &found); err != nil {
 		return nil, err
+	}
+	if len(names) == 0 {
+		for name, value := range found {
+			// Doppler adds DOPPLER_PROJECT and the like to every config.
+			if text, _ := value.(string); text != "" && !strings.HasPrefix(name, "DOPPLER_") {
+				names = append(names, name)
+			}
+		}
 	}
 	values := map[string]string{}
 	var missing []string

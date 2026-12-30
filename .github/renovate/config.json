@@ -33,18 +33,6 @@
       "groupName": "dependencies before 1.0"
     },
     {
-      "description": "A deployment rolls out one component at a time.",
-      "matchRepositories": ["sphr2k/cloud", "sphr2k/homelab"],
-      "groupName": null
-    },
-    {
-      "description": "The check of a product runs its tests, so it decides alone. A deployment only shows a plan, so the owner decides about major versions.",
-      "matchRepositories": ["sphr2k/cloud", "sphr2k/homelab"],
-      "matchUpdateTypes": ["major"],
-      "automerge": false,
-      "addLabels": ["review"]
-    },
-    {
       "description": "Every other repository runs this one's main. The owner gets one pull request a week.",
       "matchRepositories": ["sphr2k/ci"],
       "automerge": false,
@@ -72,47 +60,6 @@
       "description": "Consumers call it at main.",
       "matchPackageNames": ["sphr2k/ci"],
       "enabled": false
-    },
-    {
-      "description": "The upstream release under sphr2k/aiostreams. The type sets the version of the images.",
-      "matchPackageNames": ["ghcr.io/viren070/aiostreams"],
-      "groupName": null,
-      "semanticCommitType": "feat",
-      "semanticCommitScope": "",
-      "commitMessageAction": "update",
-      "commitMessageTopic": "AIOStreams",
-      "commitMessageExtra": "to {{newValue}}"
-    },
-    {
-      "matchPackageNames": ["ghcr.io/viren070/aiostreams"],
-      "matchUpdateTypes": ["patch"],
-      "semanticCommitType": "fix"
-    },
-    {
-      "description": "Only releases, no rebuilt tags.",
-      "matchPackageNames": ["ghcr.io/viren070/aiostreams"],
-      "matchUpdateTypes": ["digest"],
-      "enabled": false
-    }
-  ],
-  "customManagers": [
-    {
-      "description": "Upstream image under the overlays of sphr2k/aiostreams.",
-      "customType": "regex",
-      "managerFilePatterns": ["/^overlays/aiostreams/Dockerfile$/"],
-      "matchStrings": [
-        "AIO_IMAGE=(?<depName>ghcr\\.io/viren070/aiostreams):(?<currentValue>v[0-9.]+)@(?<currentDigest>sha256:[a-f0-9]{64})"
-      ],
-      "datasourceTemplate": "docker"
-    },
-    {
-      "description": "The release that a stack in sphr2k/cloud rolls out.",
-      "customType": "regex",
-      "managerFilePatterns": ["/^stacks/[^/]+/release-pin\\.json$/"],
-      "matchStrings": [
-        "\"artifact\": \"(?<depName>ghcr\\.io/[^:\"]+):(?<currentValue>[a-z0-9-]+)@(?<currentDigest>sha256:[a-f0-9]{64})\""
-      ],
-      "datasourceTemplate": "docker"
     }
   ]
 }

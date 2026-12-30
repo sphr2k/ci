@@ -16,20 +16,20 @@ import (
 
 func TestPrepare(t *testing.T) {
 	for name, test := range map[string]struct {
-		config string
+		config string // besides the components
 		apply  bool
 		broken bool // the release is not signed
 		want   string
 	}{
-		"plan":                     {config: `{"portalConfig":"config/portal.yaml","cliConfig":"delivery/x.tfrc"}`},
-		"plan of an unfit release": {config: `{"portalConfig":"config/portal.yaml"}`, broken: true, want: "not signed"},
-		"apply does not check it":  {config: `{"portalConfig":"config/portal.yaml"}`, apply: true, broken: true},
-		"setup with a variable of CI": {config: `{"portalConfig":"config/portal.yaml","setup":{"secrets":{"TF_VAR_worker_references":"A"}}}`,
+		"plan":                     {config: `,"cliConfig":"delivery/x.tfrc"`},
+		"plan of an unfit release": {broken: true, want: "not signed"},
+		"apply does not check it":  {apply: true, broken: true},
+		"setup with a variable of CI": {config: `,"setup":{"secrets":{"TF_VAR_worker_references":"A"}}`,
 			want: "belongs to CI"},
 	} {
 		s := published(t)
-		root, _ := deploymentOf(s)
-		root["stacks/gateway/stack.json"], root["stacks/shared.tf"], root["stacks/gateway/tofu/main.tf"] = file(test.config), file("backend"), file("")
+		root, names := deploymentOf(s)
+		root["stacks/gateway/stack.json"], root["stacks/shared.tf"], root["stacks/gateway/tofu/main.tf"] = file(gatewayConfig(names[:len(names)-1], test.config)), file("backend"), file("")
 		if test.broken {
 			s.err = errors.New("not signed")
 		}

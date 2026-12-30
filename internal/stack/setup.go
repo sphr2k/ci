@@ -23,8 +23,6 @@ import (
 type Config struct {
 	// Components of the release that the stack rolls out. Default is the component with the name of the stack.
 	Components []string `json:"components,omitempty"`
-	// PortalConfig lists the components instead.
-	PortalConfig string `json:"portalConfig,omitempty"`
 	// CLIConfig is the path of the OpenTofu CLI configuration.
 	CLIConfig string `json:"cliConfig,omitempty"`
 	Setup     *Setup `json:"setup,omitempty"`

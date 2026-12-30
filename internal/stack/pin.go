@@ -10,8 +10,6 @@ import (
 	"slices"
 	"strings"
 
-	"go.yaml.in/yaml/v4"
-
 	"github.com/sphr2k/ci/internal/record"
 )
 
@@ -207,51 +205,8 @@ func components(root fs.FS, name string) ([]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}
-	switch {
-	case config.PortalConfig != "":
-		content, err := fs.ReadFile(directory, config.PortalConfig)
-		if err != nil {
-			return nil, err
-		}
-		return portalComponents(content)
-	case len(config.Components) > 0:
+	if len(config.Components) > 0 {
 		return slices.Sorted(slices.Values(config.Components)), nil
 	}
 	return []string{name}, nil
-}
-
-// portalComponents returns the managed servers, the Workers and the images of a portal configuration.
-func portalComponents(content []byte) ([]string, error) {
-	var file struct {
-		Servers []struct {
-			ID         string `yaml:"id"`
-			Deployment string `yaml:"deployment"`
-			Worker     struct {
-				Image string `yaml:"containerImage"`
-			} `yaml:"worker"`
-		} `yaml:"servers"`
-		Workers []struct {
-			ID    string `yaml:"id"`
-			Image string `yaml:"containerImage"`
-		} `yaml:"workers"`
-	}
-	if err := yaml.Unmarshal(content, &file); err != nil {
-		return nil, fmt.Errorf("portal configuration: %w", err)
-	}
-	var found []string
-	for _, server := range file.Servers {
-		if server.Deployment == "managed" {
-			found = append(found, server.ID)
-		}
-		found = append(found, server.Worker.Image)
-	}
-	for _, worker := range file.Workers {
-		found = append(found, worker.ID, worker.Image)
-	}
-	slices.Sort(found)
-	found = slices.DeleteFunc(slices.Compact(found), func(name string) bool { return name == "" })
-	if len(found) == 0 {
-		return nil, errors.New("the portal configuration declares nothing")
-	}
-	return found, nil
 }

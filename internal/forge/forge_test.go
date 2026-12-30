@@ -96,6 +96,18 @@ func TestDopplerIsReadOnlyForNamedSecrets(t *testing.T) {
 	}
 }
 
+func TestReadsAWholeDopplerConfig(t *testing.T) {
+	server := &forgetest.Server{Grants: "[" + doppler + "]", Secrets: map[string]string{"PASS": "a", "EMPTY": "", "DOPPLER_CONFIG": "prd_web"}}
+	client, log := newClient(server, nil)
+	values, err := client.Lease(t.Context(), Selection{AllSecrets: true})
+	if err != nil || !maps.Equal(values, map[string]string{"PASS": "a"}) || !strings.Contains(log.String(), "::add-mask::a\n") {
+		t.Errorf("got %v, %v", values, err)
+	}
+	if read := server.Requests("https://api.doppler.com/"); len(read) != 1 || strings.Contains(read[0].URL, "secrets=") {
+		t.Errorf("got %+v", read)
+	}
+}
+
 func TestRefusesAnUnclearOrEmptySelection(t *testing.T) {
 	for name, test := range map[string]struct {
 		grants    string

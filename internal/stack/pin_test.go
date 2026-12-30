@@ -97,25 +97,24 @@ func published(t *testing.T) *shelf {
 
 func file(text string) *fstest.MapFile { return &fstest.MapFile{Data: []byte(text)} }
 
-// deployment has a portal with all components of the release but the last one, which has a stack of its own.
+// deploymentOf has a stack with all components of the release but the last one, which has a stack of its own.
 func deploymentOf(s *shelf) (fstest.MapFS, []string) {
 	names := sortedNames(s.release)
 	last := len(names) - 1
-	portal := "servers:\n  - id: remote\n    deployment: external\n"
-	for _, name := range names[:last-1] {
-		portal += "  - id: " + name + "\n    deployment: managed\n"
-	}
-	portal += "workers:\n  - id: " + names[last-1] + "\n"
 	pin := `{"artifact":"ghcr.io/sphr2k/mcp-release:main@` + s.digest + `"}`
 	return fstest.MapFS{
 		"delivery/ci-minimum-revision":                file(minimum + "\n"),
 		"stacks/gateway/release-pin.json":             file(pin),
-		"stacks/gateway/stack.json":                   file(`{"portalConfig":"config/portal.yaml"}`),
-		"stacks/gateway/config/portal.yaml":           file(portal),
+		"stacks/gateway/stack.json":                   file(gatewayConfig(names[:last], "")),
 		"stacks/" + names[last] + "/release-pin.json": file(pin),
 		"stacks/plain/tofu/main.tf":                   file(""),
 		"stacks/other/release-pin.json":               file(`{"artifact":"ghcr.io/sphr2k/mcp-release:other-main@` + s.digest + `"}`),
 	}, names
+}
+
+// gatewayConfig is a stack.json with these components and further keys.
+func gatewayConfig(components []string, more string) string {
+	return `{"components":["` + strings.Join(components, `","`) + `"]` + more + `}`
 }
 
 func sortedNames(release record.Release) (names []string) {
@@ -158,8 +157,8 @@ func TestPinnedRefuses(t *testing.T) {
 		"component without a stack": {func(_ *shelf, root fstest.MapFS, names []string) {
 			delete(root, "stacks/"+names[len(names)-1]+"/release-pin.json")
 		}, "no stack declares"},
-		"missing component": {func(_ *shelf, root fstest.MapFS, _ []string) {
-			root["stacks/gateway/config/portal.yaml"].Data = append(root["stacks/gateway/config/portal.yaml"].Data, "    containerImage: new\n"...)
+		"missing component": {func(_ *shelf, root fstest.MapFS, names []string) {
+			root["stacks/gateway/stack.json"] = file(gatewayConfig(append(names[:len(names)-1:len(names)-1], "new"), ""))
 		}, "the release lacks new"},
 		"stack of another channel": {func(s *shelf, root fstest.MapFS, names []string) {
 			root["stacks/"+names[len(names)-1]+"/release-pin.json"] = file(`{"artifact":"ghcr.io/sphr2k/mcp-release:other-main@` + s.digest + `"}`)
@@ -186,9 +185,6 @@ func TestPinnedRefuses(t *testing.T) {
 		"another digest": {func(_ *shelf, root fstest.MapFS, _ []string) {
 			root["stacks/gateway/release-pin.json"] = file(`{"artifact":"ghcr.io/sphr2k/mcp-release:main@sha256:` + strings.Repeat("0", 64) + `"}`)
 		}, "not found"},
-		"empty portal": {func(_ *shelf, root fstest.MapFS, _ []string) {
-			root["stacks/gateway/config/portal.yaml"] = file("servers: []")
-		}, "declares nothing"},
 	} {
 		s := published(t)
 		root, names := deploymentOf(s)

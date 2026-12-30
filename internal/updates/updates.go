@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -66,9 +67,9 @@ func run(ctx context.Context, client *forge.Client, private bool, cache string, 
 	defer cancel()
 	lease := forge.Selection{}
 	if private {
-		// Docker Hardened Images need a login even to list their tags. Only sphr2k/homelab uses them.
-		lease.Secrets = []string{"DOCKER_HUB_TOKEN", "DOCKER_HUB_USERNAME"}
-		options = append(options, "--env", "RENOVATE_HOST_RULES", "--env", "RENOVATE_SECRETS",
+		// The logins for private registries. The hostRules in the renovate.json of a repository name them.
+		lease.AllSecrets = true
+		options = append(options, "--env", "RENOVATE_SECRETS",
 			"--env", `RENOVATE_CUSTOM_ENV_VARIABLES={"VENDIR_GITHUB_API_TOKEN":"{{ secrets.GITHUB_API_TOKEN }}"}`)
 	}
 	return client.With(ctx, lease, func(values map[string]string) error {
@@ -84,15 +85,12 @@ func run(ctx context.Context, client *forge.Client, private bool, cache string, 
 		command := exec.CommandContext(ctx, "docker", append(options, renovate)...)
 		command.Env = append(os.Environ(), "RENOVATE_TOKEN="+values["GH_TOKEN"], "RENOVATE_REPOSITORIES="+strings.Join(repositories, ","))
 		if private {
-			rules, err := json.Marshal([]map[string]string{{"hostType": "docker", "matchHost": "dhi.io",
-				"username": values["DOCKER_HUB_USERNAME"], "password": values["DOCKER_HUB_TOKEN"]}})
-			if err != nil {
-				return err
-			}
-			command.Env = append(command.Env, "RENOVATE_HOST_RULES="+string(rules))
+			// Renovate hides all of them in the public log.
+			named := maps.Clone(values)
+			delete(named, "GH_TOKEN")
 			// Renovate starts vendir without a token for the API, and the address of a runner has often used up its anonymous requests.
-			// As a secret, it is hidden in the public log.
-			secrets, err := json.Marshal(map[string]string{"GITHUB_API_TOKEN": values["GH_TOKEN"]})
+			named["GITHUB_API_TOKEN"] = values["GH_TOKEN"]
+			secrets, err := json.Marshal(named)
 			if err != nil {
 				return err
 			}

@@ -144,19 +144,25 @@ var sharedInputs = []string{product.Settings, ".github", "mise.toml", "mise.lock
 
 // affected selects by module. It compares paths instead of package graphs, so it can select too much but not too little.
 func affected(p product.Product, changed []string) (scope, string) {
+	found, reason := nothing, "nothing changed in "+p.Directory
 	for _, file := range changed {
-		if slices.ContainsFunc(sharedInputs, func(path string) bool { return product.Within(path, file) }) {
+		if !slices.ContainsFunc(sharedInputs, func(path string) bool { return product.Within(path, file) }) {
+			continue
+		}
+		// Nothing of this goes into a provider, which takes long to build. Its Go is the one in mise.toml of sphr2k/ci.
+		if !slices.ContainsFunc(p.Targets, func(target product.Target) bool { return target.Kind == "provider" }) {
 			return everything, file + " concerns every product"
 		}
+		found, reason = checks, file+" concerns the checks of every product"
 	}
 	if p.Kind == product.Workers || p.Kind == product.Images {
 		return everything, "the product covers the repository"
 	}
-	found, reason := nothing, "nothing changed in "+p.Directory
 	for _, file := range changed {
 		if !product.Within(p.Directory, file) {
 			continue
 		}
+		ships := p.Ships(file)
 		file := strings.TrimPrefix(file, p.Directory+"/")
 		switch {
 		case p.Kind != product.Go:
@@ -167,6 +173,8 @@ func affected(p product.Product, changed []string) (scope, string) {
 			}
 		case strings.HasSuffix(file, "_test.go") || slices.Contains(strings.Split(file, "/"), "testdata"):
 			found, reason = checks, "only tests changed"
+		case !ships:
+			found, reason = checks, file+" is not shipped"
 		default:
 			return everything, file + " changed"
 		}

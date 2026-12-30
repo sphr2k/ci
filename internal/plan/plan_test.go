@@ -60,8 +60,7 @@ func jobs(p Plan) (result []string) {
 
 // The rule and the measurement behind it are in https://github.com/sphr2k/ci/issues/299.
 func TestPullRequestsSelectByModule(t *testing.T) {
-	all := []string{"cloudflare-provider: check, terraform-provider-cloudflare", "forge: check",
-		"platform: check, platformctl", "quadlet-provider: check, terraform-provider-quadlet"}
+	all := []string{"cloudflare-provider: check", "forge: check", "platform: check, platformctl", "quadlet-provider: check"}
 	for _, test := range []struct {
 		name  string
 		files map[string]*string
@@ -98,6 +97,52 @@ func TestPullRequestsSelectByModule(t *testing.T) {
 					t.Errorf("a pull request releases %s", product.Name)
 				}
 			}
+		})
+	}
+}
+
+// https://github.com/sphr2k/ci/issues/370
+func TestAProviderIsBuiltOnlyWhenItsInputsChange(t *testing.T) {
+	const directory = "projects/cloudflare-provider/"
+	const settings = "[[go]]\nproduct = \"cloudflare-provider\"\ndirectory = \"projects/cloudflare-provider\"\n" +
+		"provider = \"cloudflare\"\nnot-shipped = [\"main.go\", \"go.mod\", \"go.sum\"]\n"
+	const build = "cloudflare-provider: check, terraform-provider-cloudflare"
+	const check = "cloudflare-provider: check"
+	for _, test := range []struct {
+		name     string
+		files    []string
+		want     []string
+		releases bool
+	}{
+		{"upstream", []string{directory + "upstream.lock"}, []string{build}, true},
+		{"overlay", []string{directory + "transform.go"}, []string{build}, true},
+		{"extension", []string{directory + "extensions/readback.go.tmpl"}, []string{build}, true},
+		{"upstream and shared tools", []string{"mise.toml", directory + "upstream.lock"}, []string{build}, true},
+		{"builder", []string{directory + "main.go"}, []string{check}, false},
+		{"module and shared tools", []string{"mise.toml", "mise.lock", directory + "go.mod", directory + "go.sum"}, []string{check}, false},
+		{"documentation", []string{directory + "README.md"}, nil, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			repo := gittest.New(t)
+			base := repo.Commit("feat: start", gittest.Files("product.toml", settings))
+			var files []string
+			for _, file := range test.files {
+				files = append(files, file, "a")
+			}
+			head := repo.Commit("fix: change", gittest.Files(files...))
+			if got := jobs(evaluate(t, repo, Event{Name: "pull_request", SHA: head}, nil)); !slices.Equal(got, test.want) {
+				t.Errorf("a pull request runs %q, want %q", got, test.want)
+			}
+			const tag = "cloudflare-provider/v0.1.0"
+			inventory := &Inventory{Main: Branch{head, true}, Tags: map[string]string{tag: base},
+				Releases: []Release{{ID: 1, Tag: tag, Immutable: true, Source: base}}}
+			want := "none"
+			if test.releases {
+				want = "build cloudflare-provider/v0.1.1"
+			}
+			requireDecisions(t, evaluate(t, repo, Event{Name: "push", SHA: head, Ref: mainRef, Protected: true}, inventory),
+				map[string]string{"cloudflare-provider": want})
 		})
 	}
 }

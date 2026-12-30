@@ -29,6 +29,8 @@ type Registry interface {
 	Resolve(ctx context.Context, repository, tag string) (string, error)
 	// Tag points a tag to a digest of the same repository.
 	Tag(ctx context.Context, repository, digest, tag string) error
+	// Await waits until a tag shows this digest, because a registry can show a write late. It fails if it never does.
+	Await(ctx context.Context, repository, digest, tag string) error
 	// PushRecord stores record.Manifest of the data under a tag.
 	PushRecord(ctx context.Context, repository, tag string, data []byte) error
 	// PullRecord returns the data of a stored record, checked with record.Layer and record.Content.
@@ -251,7 +253,7 @@ func (p Publisher) confirm(ctx context.Context, id int64, release record.Release
 	}
 	for _, name := range slices.Sorted(maps.Keys(release.Artifacts)) {
 		artifact := release.Artifacts[name]
-		if err := p.requireTag(ctx, artifact.Repository, artifact.Digest, artifactTag(artifact, release.Version)); err != nil {
+		if err := p.Registry.Await(ctx, artifact.Repository, artifact.Digest, artifactTag(artifact, release.Version)); err != nil {
 			return err
 		}
 	}
@@ -260,7 +262,7 @@ func (p Publisher) confirm(ctx context.Context, id int64, release record.Release
 	if err != nil {
 		return err
 	}
-	if err := p.requireTag(ctx, location, digest, release.RegistryTag()); err != nil {
+	if err := p.Registry.Await(ctx, location, digest, release.RegistryTag()); err != nil {
 		return err
 	}
 	if _, err := p.Registry.PullRecord(ctx, location, digest); err != nil {
@@ -286,7 +288,7 @@ func (p Publisher) stage(ctx context.Context, release record.Release, data []byt
 			return err
 		}
 	}
-	if err := p.requireTag(ctx, location, digest, tag); err != nil {
+	if err := p.Registry.Await(ctx, location, digest, tag); err != nil {
 		return err
 	}
 	if p.Evidence.VerifyRecord(ctx, release, digest) == nil {
@@ -343,15 +345,7 @@ func (p Publisher) alias(ctx context.Context, repository, digest, tag string) er
 			return err
 		}
 	}
-	return p.requireTag(ctx, repository, digest, tag)
-}
-
-func (p Publisher) requireTag(ctx context.Context, repository, digest, tag string) error {
-	set, err := p.tagged(ctx, repository, digest, tag)
-	if err == nil && !set {
-		err = fmt.Errorf("%s:%s is missing", repository, tag)
-	}
-	return err
+	return p.Registry.Await(ctx, repository, digest, tag)
 }
 
 func (p Publisher) gitTag(ctx context.Context, tag, commit string) error {

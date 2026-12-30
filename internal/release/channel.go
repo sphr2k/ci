@@ -64,7 +64,7 @@ func (p Publisher) advance(ctx context.Context, digest, channel string) (record.
 			return release, err
 		}
 	}
-	return release, p.requireTag(ctx, location, digest, channel)
+	return release, p.Registry.Await(ctx, location, digest, channel)
 }
 
 func commitTag(commit string) string { return "sha-" + commit }
@@ -157,5 +157,5 @@ func (p Publisher) name(ctx context.Context, commit, version, notes string) (sou
 	if found, err := p.GitHub.TagCommit(ctx, version); err != nil || found != commit {
 		return "", "", errors.Join(err, fmt.Errorf("the Git tag %s does not name the released commit", version))
 	}
-	return commit, digest, p.requireTag(ctx, location, digest, version)
+	return commit, digest, p.Registry.Await(ctx, location, digest, version)
 }

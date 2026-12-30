@@ -28,8 +28,10 @@ const usage = `usage: cictl COMMAND
 
   title      check the pull request title in PR_TITLE
   inventory  print main and the releases of GITHUB_REPOSITORY as JSON, read with GH_TOKEN
-  forge      lease the credentials of this job, for the command in FORGE_RUN or for its later steps
+  forge      lease the credentials of this job, for the command in FORGE_RUN or for its later steps. FORGE_RUN is a program and
+             its arguments, separated by spaces. No shell reads it
   plan       print what a run checks, builds and releases as JSON, and explain it on stderr
+  go-cache   name the Go caches of a module as step outputs, for actions/go-cache
   build      build a CLI or an OpenTofu provider into a directory, or a Go image into the registry
   smoke      start what was built, on this machine
   publish    store a built CLI or provider in the registry, without a tag
@@ -80,6 +82,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runForge(ctx, forge.FromActions(getenv, stdout), getenv, stdout, stderr)
 	case "plan":
 		return runPlan(args, getenv, stdout, stderr)
+	case "go-cache":
+		return runGoCache(ctx, args, getenv, stderr)
 	case "build", "smoke", "publish":
 		return runArtifact(ctx, command, args, getenv, stdout, stderr)
 	case "images":
@@ -125,8 +129,8 @@ func githubClient(getenv func(string) string) (*github.Client, error) {
 func runForge(ctx context.Context, client *forge.Client, getenv func(string) string, stdout, stderr io.Writer) error {
 	selection := forge.Selection{Types: strings.Fields(getenv("FORGE_TYPES")), R2Prefix: getenv("FORGE_R2_PREFIX"),
 		Secrets: strings.Fields(getenv("FORGE_SECRETS"))}
-	script := getenv("FORGE_RUN")
-	if script == "" {
+	line := strings.Fields(getenv("FORGE_RUN"))
+	if len(line) == 0 {
 		values, err := client.Lease(ctx, selection)
 		if err != nil {
 			return err
@@ -134,8 +138,8 @@ func runForge(ctx context.Context, client *forge.Client, getenv func(string) str
 		return forge.Export(getenv("GITHUB_ENV"), values)
 	}
 	return client.With(ctx, selection, func(values map[string]string) error {
-		// The command is a shell script, as in a `run` step.
-		command := exec.CommandContext(ctx, "bash", "-eo", "pipefail", "-c", script)
+		// The caller names the program, so there is no API for it.
+		command := exec.CommandContext(ctx, line[0], line[1:]...)
 		command.Stdout, command.Stderr, command.Env = stdout, stderr, os.Environ()
 		command.Cancel = func() error { return command.Process.Signal(os.Interrupt) }
 		command.WaitDelay = 5 * time.Second

@@ -36,6 +36,8 @@ func runRunner(ctx context.Context, args []string, getenv func(string) string, s
 	}
 	token := getenv("GH_TOKEN")
 	if token == "" {
+		// Checked: auth.TokenForHost of github.com/cli/go-gh/v2. It cannot read the keyring, where gh keeps a login by default, and
+		// starts `gh auth token` for it.
 		output, err := exec.CommandContext(ctx, "gh", "auth", "token").Output()
 		if err != nil {
 			return errors.New("set GH_TOKEN or sign in with gh")

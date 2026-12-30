@@ -31,7 +31,9 @@ type Command struct {
 // Runner runs a command and returns its output.
 type Runner func(ctx context.Context, c Command) ([]byte, error)
 
-// Exec runs commands on this machine. Everything that is not output goes to the log.
+// Exec runs commands on this machine. Everything that is not output goes to the log. It is for programs that no Go API
+// replaces: each call says which one was checked and what it lacks. A caller's own program and what was just built are run
+// because running them is the task.
 func Exec(log io.Writer) Runner {
 	return func(ctx context.Context, c Command) ([]byte, error) {
 		command := exec.CommandContext(ctx, c.Name, c.Args...)

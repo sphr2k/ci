@@ -89,10 +89,13 @@ func TestAFailedProductFailsThePlanAfterItIsWritten(t *testing.T) {
 }
 
 func TestForgeLimitsCredentialsToTheCommand(t *testing.T) {
-	for script, want := range map[string]int{`test "$GH_TOKEN" = secret-token`: 0, `false | true; exit 7`: 1, `exit 7`: 7} {
+	for line, test := range map[string]struct {
+		code int
+		out  string
+	}{"printenv GH_TOKEN": {0, "secret-token\n"}, "false": {1, ""}, "expr 1 /": {2, ""}, " echo  $GH_TOKEN; exit 7 ": {0, "$GH_TOKEN; exit 7\n"}} {
 		server := &forgetest.Server{Grants: `[{"type":"github","request":{}}]`}
 		environment := forgetest.Environment()
-		environment["FORGE_RUN"] = script
+		environment["FORGE_RUN"] = line
 		getenv := func(name string) string { return environment[name] }
 		var out, stderr bytes.Buffer
 		client := forge.FromActions(getenv, &out)
@@ -104,8 +107,9 @@ func TestForgeLimitsCredentialsToTheCommand(t *testing.T) {
 		} else if err != nil {
 			t.Error(err)
 		}
-		if code != want || len(server.Requests("https://api.github.com/installation/token")) != 1 {
-			t.Errorf("%s: exit %d, want %d", script, code, want)
+		// The client masks its values on the same output before the command runs.
+		if code != test.code || !strings.HasSuffix(out.String(), test.out) || len(server.Requests("https://api.github.com/installation/token")) != 1 {
+			t.Errorf("%s: exit %d, printed %q", line, code, &out)
 		}
 	}
 }

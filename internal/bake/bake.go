@@ -58,6 +58,10 @@ func (run docker) pull(ctx context.Context, platform, image string, pauses []tim
 }
 
 // Docker runs the docker command. Everything that is not a result goes to the log.
+//
+// Checked: github.com/moby/moby/client. It has no Bake, and reads neither the login that docker/login-action has stored nor
+// the context of a workstation, only DOCKER_HOST. Package bake of github.com/docker/buildx parses a file. The
+// command around it, which writes the metadata file, is runBake in its package commands and not exported.
 func Docker(log io.Writer, version string) func(ctx context.Context, args ...string) ([]byte, error) {
 	return func(ctx context.Context, args ...string) ([]byte, error) {
 		command := exec.CommandContext(ctx, "docker", args...)

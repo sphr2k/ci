@@ -84,6 +84,7 @@ func runStack(ctx context.Context, args []string, getenv func(string) string, st
 		if err != nil {
 			return err
 		}
+		// Checked: github.com/hashicorp/terraform-exec. It starts the same command. OpenTofu reads its plan files in internal/plans.
 		plan, err := build.Exec(stderr)(ctx, build.Command{Directory: root, Name: "tofu", Args: []string{"show", "-json", "tfplan"}})
 		if err != nil {
 			return err

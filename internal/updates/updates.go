@@ -79,6 +79,8 @@ func run(ctx context.Context, client *forge.Client, private bool, cache string, 
 		if len(repositories) == 0 {
 			return fmt.Errorf("Forge grants no %s repository", map[bool]string{true: "private", false: "public"}[private])
 		}
+		// Checked: github.com/moby/moby/client. It has no counterpart of `docker run`, which pulls, starts, streams, waits, passes on
+		// signals and removes, and it does not read the context of a workstation, only DOCKER_HOST.
 		command := exec.CommandContext(ctx, "docker", append(options, renovate)...)
 		command.Env = append(os.Environ(), "RENOVATE_TOKEN="+values["GH_TOKEN"], "RENOVATE_REPOSITORIES="+strings.Join(repositories, ","))
 		if private {

@@ -12,11 +12,18 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
+	"github.com/go-git/go-git/v5"
+	"github.com/go-git/go-git/v5/config"
+	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
+	"github.com/go-git/go-git/v5/plumbing/transport/http"
 	"go.yaml.in/yaml/v4"
 
 	"github.com/sphr2k/ci/internal/build"
@@ -42,11 +49,20 @@ type Deployment struct {
 
 var repositoryURL = regexp.MustCompile(`^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\.git$`)
 
-// workspace is a clone of the GitOps repository with the login for it.
+// The author of what this package and platformctl commit.
+const (
+	authorName  = "github-actions[bot]"
+	authorEmail = "41898282+github-actions[bot]@users.noreply.github.com"
+)
+
+// workspace is a clone of the GitOps repository with the login for it. Platformctl works in the same clone and gets the
+// login from the environment.
 type workspace struct {
 	d         Deployment
 	directory string
 	env       []string
+	clone     *git.Repository
+	login     *http.BasicAuth
 }
 
 // open clones the GitOps repository below a directory. The token stays out of the arguments and of the clone.
@@ -70,40 +86,61 @@ func (d Deployment) open(ctx context.Context, scratch, token string) (w workspac
 	if !repositoryURL.MatchString(settings.Repository) || settings.Revision == "" || strings.HasPrefix(settings.Revision, "-") {
 		return w, errors.New("platform.yaml names no GitOps repository on GitHub with a branch")
 	}
-	login := base64.StdEncoding.EncodeToString([]byte("x-access-token:" + token))
+	w = workspace{d: d, directory: filepath.Join(scratch, "gitops"), login: &http.BasicAuth{Username: "x-access-token", Password: token}}
+	login := base64.StdEncoding.EncodeToString([]byte(w.login.Username + ":" + w.login.Password))
 	d.Mask(login)
-	w = workspace{d, filepath.Join(scratch, "gitops"), []string{"GIT_CONFIG_COUNT=3", "GIT_CONFIG_KEY_0=http." + settings.Repository + ".extraheader",
-		"GIT_CONFIG_VALUE_0=Authorization: Basic " + login, "GIT_CONFIG_KEY_1=user.name", "GIT_CONFIG_VALUE_1=github-actions[bot]",
-		"GIT_CONFIG_KEY_2=user.email", "GIT_CONFIG_VALUE_2=41898282+github-actions[bot]@users.noreply.github.com"}}
-	w.env = append(w.env, "GITOPS_REPO="+w.directory)
-	_, err = w.run(ctx, d.Root, "git", "clone", "--quiet", "--branch", settings.Revision, settings.Repository, w.directory)
-	return w, err
+	w.env = []string{"GIT_CONFIG_COUNT=3", "GIT_CONFIG_KEY_0=http." + settings.Repository + ".extraheader",
+		"GIT_CONFIG_VALUE_0=Authorization: Basic " + login, "GIT_CONFIG_KEY_1=user.name", "GIT_CONFIG_VALUE_1=" + authorName,
+		"GIT_CONFIG_KEY_2=user.email", "GIT_CONFIG_VALUE_2=" + authorEmail, "GITOPS_REPO=" + w.directory}
+	if w.clone, err = git.PlainCloneContext(ctx, w.directory, false, &git.CloneOptions{URL: settings.Repository, Auth: w.login,
+		ReferenceName: plumbing.NewBranchReferenceName(settings.Revision)}); err != nil {
+		return w, fmt.Errorf("clone the GitOps repository: %w", err)
+	}
+	return w, nil
 }
 
-func (w workspace) run(ctx context.Context, directory, name string, args ...string) (string, error) {
-	output, err := w.d.Run(ctx, build.Command{Directory: directory, Env: w.env, Name: name, Args: args})
-	return strings.TrimSpace(string(output)), err
+func (w workspace) run(ctx context.Context, directory, name string, args ...string) error {
+	_, err := w.d.Run(ctx, build.Command{Directory: directory, Env: w.env, Name: name, Args: args})
+	return err
 }
 
-func (w workspace) git(ctx context.Context, args ...string) (string, error) {
-	return w.run(ctx, w.directory, "git", args...)
+// head returns the commit that is checked out.
+func (w workspace) head() (string, error) {
+	head, err := w.clone.Head()
+	if err != nil {
+		return "", err
+	}
+	return head.Hash().String(), nil
 }
 
 // newest returns the commit that is published now.
 func (w workspace) newest(ctx context.Context) (string, error) {
-	branch, err := w.git(ctx, "branch", "--show-current")
+	head, err := w.clone.Head()
 	if err != nil {
 		return "", err
 	}
-	found, err := w.git(ctx, "ls-remote", "--exit-code", "origin", "refs/heads/"+branch)
-	commit, _, _ := strings.Cut(found, "\t")
-	return commit, err
+	origin, err := w.clone.Remote(git.DefaultRemoteName)
+	if err != nil {
+		return "", err
+	}
+	published, err := origin.ListContext(ctx, &git.ListOptions{Auth: w.login})
+	if err != nil {
+		return "", err
+	}
+	for _, reference := range published {
+		if reference.Name() == head.Name() {
+			return reference.Hash().String(), nil
+		}
+	}
+	return "", fmt.Errorf("the GitOps repository has no %s", head.Name())
 }
 
 // platformctl runs the version that the checkout pins, also for another revision of the repository.
+//
+// Checked: the Go module of platformctl. Its commands are in internal packages, and each deployment repository pins its own
+// version. Mise, which selects that version and runs the checks of the repository, is written in Rust and has no Go API.
 func (w workspace) platformctl(ctx context.Context, root string, args ...string) error {
-	_, err := w.run(ctx, w.d.Root, "mise", append(append([]string{"exec", "--", "platformctl"}, args...), "--repo-root", root, "--non-interactive")...)
-	return err
+	return w.run(ctx, w.d.Root, "mise", append(append([]string{"exec", "--", "platformctl"}, args...), "--repo-root", root, "--non-interactive")...)
 }
 
 // inScratch leases the token and runs work in a clone that is removed afterwards.
@@ -138,12 +175,12 @@ func (d Deployment) Plan(ctx context.Context, update bool) error {
 				return fmt.Errorf("updates wait: main is not what is published\n%s", changes)
 			}
 		}
-		if _, err := w.run(ctx, d.Root, "mise", "run", "check"); err != nil {
+		if err := w.run(ctx, d.Root, "mise", "run", "check"); err != nil {
 			return err
 		}
 		// After the merge it would be too late to notice that nobody can tell when this state is complete.
-		if err := w.rendered(ctx, d.Root, filepath.Join(scratch, "rendered-change"), func() error {
-			_, err := rollout.Expected(os.DirFS(w.directory))
+		if err := w.rendered(ctx, d.Root, filepath.Join(scratch, "change"), func(directory string) error {
+			_, err := rollout.Expected(os.DirFS(directory))
 			return err
 		}); err != nil {
 			return err
@@ -155,35 +192,58 @@ func (d Deployment) Plan(ctx context.Context, update bool) error {
 // unpublished returns what differs between main and the published state.
 func (w workspace) unpublished(ctx context.Context, scratch string) (changes string, err error) {
 	main := filepath.Join(scratch, "main")
-	if _, err := w.run(ctx, w.d.Root, "git", "worktree", "add", "--quiet", "--detach", main, "HEAD^1"); err != nil {
+	// Checked: go-git v5. It opens a linked worktree but cannot add one. Its clone of a local directory starts git as well.
+	if err := w.run(ctx, w.d.Root, "git", "worktree", "add", "--quiet", "--detach", main, "HEAD^1"); err != nil {
 		return "", err
 	}
-	err = w.rendered(ctx, main, filepath.Join(scratch, "rendered-main"), func() error {
-		changes, err = w.git(ctx, "status", "--porcelain")
+	err = w.rendered(ctx, main, filepath.Join(scratch, "unpublished"), func(directory string) error {
+		clone, err := git.PlainOpen(directory)
+		if err != nil {
+			return err
+		}
+		tree, err := clone.Worktree()
+		if err != nil {
+			return err
+		}
+		status, err := tree.Status()
+		changes = strings.TrimSpace(status.String())
 		return err
 	})
 	return changes, err
 }
 
-// rendered puts the state of a checkout into the clone for one look at it.
-func (w workspace) rendered(ctx context.Context, root, target string, look func() error) error {
-	if err := w.platformctl(ctx, root, "export", "manifests", "--to", target); err != nil {
+// rendered shows look a copy of the clone with the state of a checkout. The clone stays as it is published.
+func (w workspace) rendered(ctx context.Context, root, scratch string, look func(directory string) error) error {
+	if err := os.Mkdir(scratch, 0o700); err != nil {
 		return err
 	}
-	if err := os.RemoveAll(filepath.Join(w.directory, "rendered")); err != nil {
+	state, directory := filepath.Join(scratch, "state"), filepath.Join(scratch, "clone")
+	if err := w.platformctl(ctx, root, "export", "manifests", "--to", state); err != nil {
 		return err
 	}
-	if _, err := w.run(ctx, w.d.Root, "cp", "-R", target+"/.", w.directory); err != nil {
+	if err := errors.Join(os.CopyFS(directory, os.DirFS(w.directory)), os.RemoveAll(filepath.Join(directory, "rendered"))); err != nil {
 		return err
 	}
-	if err := look(); err != nil {
+	if err := overlay(directory, os.DirFS(state)); err != nil {
 		return err
 	}
-	if _, err := w.git(ctx, "reset", "--quiet", "--hard"); err != nil {
+	return look(directory)
+}
+
+// overlay copies files over a directory and replaces those that exist. CopyFS alone refuses them.
+func overlay(directory string, files fs.FS) error {
+	if err := fs.WalkDir(files, ".", func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		if err := os.Remove(filepath.Join(directory, path)); !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
-	_, err := w.git(ctx, "clean", "--quiet", "-ffd")
-	return err
+	return os.CopyFS(directory, files)
 }
 
 // Apply publishes the state of the checkout and waits until it is healthy.
@@ -191,7 +251,7 @@ func (d Deployment) Apply(ctx context.Context) error {
 	var previous, revision string
 	var unhealthy error
 	if err := d.inScratch(ctx, func(w workspace, _ string) (err error) {
-		if previous, err = w.git(ctx, "rev-parse", "HEAD"); err != nil {
+		if previous, err = w.head(); err != nil {
 			return err
 		}
 		// Rollouts run one after the other, so no newer one publishes between this check and the push. The push itself fails if
@@ -205,7 +265,7 @@ func (d Deployment) Apply(ctx context.Context) error {
 		}
 		applied := w.platformctl(ctx, d.Root, "apply", "apps", "--yes")
 		// It can have published before it failed or was cancelled.
-		if revision, err = w.git(context.WithoutCancel(ctx), "rev-parse", "HEAD"); err != nil || applied != nil {
+		if revision, err = w.head(); err != nil || applied != nil {
 			return errors.Join(applied, err)
 		}
 		expected, err := rollout.Expected(os.DirFS(w.directory))
@@ -247,7 +307,7 @@ func (d Deployment) goBack(ctx context.Context, previous, revision string) (mess
 		return "It has changed nothing, so there is nothing to go back to.", nil
 	}
 	err = d.inScratch(ctx, func(w workspace, _ string) error {
-		current, err := w.git(ctx, "rev-parse", "HEAD")
+		current, err := w.head()
 		if err != nil {
 			return err
 		}
@@ -259,19 +319,36 @@ func (d Deployment) goBack(ctx context.Context, previous, revision string) (mess
 			message = "Somebody has published a newer state, which stays."
 			return nil
 		}
-		commit, err := w.git(ctx, "commit-tree", previous+"^{tree}", "-p", revision, "-m", fmt.Sprintf("rollback: %.8s did not become healthy", revision))
+		commit, err := w.publish(ctx, previous, revision, fmt.Sprintf("rollback: %.8s did not become healthy", revision))
 		if err != nil {
-			return err
-		}
-		branch, err := w.git(ctx, "branch", "--show-current")
-		if err != nil {
-			return err
-		}
-		if _, err := w.git(ctx, "push", "--quiet", "origin", commit+":refs/heads/"+branch); err != nil {
 			return err
 		}
 		message = fmt.Sprintf("The state of %.8s is published again as %.8s.", previous, commit)
 		return nil
 	})
 	return message, err
+}
+
+// publish pushes a commit with the files of another one. The push fails if the branch is not at the parent anymore.
+func (w workspace) publish(ctx context.Context, state, parent, message string) (string, error) {
+	from, err := w.clone.CommitObject(plumbing.NewHash(state))
+	if err != nil {
+		return "", err
+	}
+	head, err := w.clone.Head()
+	if err != nil {
+		return "", err
+	}
+	author := object.Signature{Name: authorName, Email: authorEmail, When: time.Now()}
+	commit, encoded := object.Commit{Author: author, Committer: author, Message: message + "\n", TreeHash: from.TreeHash,
+		ParentHashes: []plumbing.Hash{plumbing.NewHash(parent)}}, w.clone.Storer.NewEncodedObject()
+	if err := commit.Encode(encoded); err != nil {
+		return "", err
+	}
+	hash, err := w.clone.Storer.SetEncodedObject(encoded)
+	if err != nil {
+		return "", err
+	}
+	return hash.String(), w.clone.PushContext(ctx, &git.PushOptions{Auth: w.login,
+		RefSpecs: []config.RefSpec{config.RefSpec(hash.String() + ":" + head.Name().String())}})
 }

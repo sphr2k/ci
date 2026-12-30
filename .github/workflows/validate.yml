@@ -16,11 +16,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+      - uses: ./actions/setup
         with:
-          install: false
-      - run: mise exec arbitre -- arbitre
-      - run: scripts/install-tools.sh go
+          tools: arbitre go
+      - run: arbitre
       - run: go vet ./...
         env:
           GOTOOLCHAIN: local

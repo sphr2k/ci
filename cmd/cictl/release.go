@@ -83,6 +83,8 @@ func runAttest(ctx context.Context, args []string, getenv func(string) string, s
 		return err
 	}
 	defer job.close()
+	// Checked: syft.CreateSBOM of github.com/anchore/syft. It does not know the settings of the command, which are in
+	// cmd/syft/internal and differ: the command also writes the SHA-1 of a file, the API only its SHA-256.
 	scan := func(ctx context.Context, source string) (json.RawMessage, error) {
 		command := exec.CommandContext(ctx, "syft", "scan", source, "--output", "spdx-json")
 		command.Stderr = stderr
@@ -112,7 +114,7 @@ func runReceipt(ctx context.Context, args []string, getenv func(string) string, 
 	return job.checker.VerifyReceipt(ctx, job.Job, args[1])
 }
 
-// runSelf publishes the cictl of this commit for actions/cictl/download.sh. It needs id-token: write and a docker login that
+// runSelf publishes the cictl of this commit for actions/cictl. It needs id-token: write and a docker login that
 // may write packages.
 func runSelf(ctx context.Context, args []string, getenv func(string) string, stderr io.Writer) error {
 	if len(args) != 1 {

@@ -582,7 +582,7 @@ func TestCopyImage(t *testing.T) {
 	}
 }
 
-// actions/cictl/download.sh finds both files by their titles.
+// oras pull in actions/cictl names both files by their titles.
 func TestPushSigned(t *testing.T) {
 	f, client := start(t)
 	if err := client.PushSigned(t.Context(), repository, "commit-linux-amd64", "application/vnd.sphr2k.cictl.v1", "cictl-linux-amd64", []byte("binary"), []byte("bundle")); err != nil {

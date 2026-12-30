@@ -4,21 +4,52 @@ description: Put cictl of exactly this commit of sphr2k/ci on the PATH, publishe
 runs:
   using: composite
   steps:
-    - id: published
+    # Until cictl.yml has published a new commit, or if anything about its binary is not as expected, it is built below.
+    # So nothing before that fails the job.
+    - id: revision
+      shell: bash
+      run: echo "commit=$(git -C "$GITHUB_ACTION_PATH" rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+    - id: oras
+      if: runner.os == 'Linux' && steps.revision.outputs.commit != ''
+      continue-on-error: true
+      uses: oras-project/setup-oras@7aaaa39a92a58d993bf61fb110ec1fe52ce4b965
+      with:
+        version: 1.5.0
+    # The package is public. The login of the job stays out of it, because it may not cover this package.
+    - id: pull
+      if: steps.oras.outcome == 'success'
+      continue-on-error: true
       shell: bash
       env:
+        COMMIT: ${{ steps.revision.outputs.commit }}
+        DOCKER_CONFIG: ${{ runner.temp }}/cictl-anonymous
+        PLATFORM: linux-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+      run: oras pull --no-tty --output "$RUNNER_TEMP/cictl-published" "ghcr.io/sphr2k/ci/cictl:$COMMIT-$PLATFORM"
+    # The signature covers the bytes, so the registry is not trusted. Nothing runs the binary or puts it on the PATH before.
+    - id: verify
+      if: steps.pull.outcome == 'success'
+      continue-on-error: true
+      shell: bash
+      env:
+        COMMIT: ${{ steps.revision.outputs.commit }}
+        FILE: ${{ runner.temp }}/cictl-published/cictl-linux-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
         GH_TOKEN: ${{ github.token }}
-      run: '"$GITHUB_ACTION_PATH/download.sh"'
-    # Until cictl.yml has published a new commit, or if anything about its binary is not as expected.
-    - if: steps.published.outputs.found != 'true'
+      run: >-
+        gh attestation verify "$FILE" --bundle "$FILE.json" --repo sphr2k/ci
+        --signer-workflow sphr2k/ci/.github/workflows/cictl.yml --signer-digest "$COMMIT"
+        --source-ref refs/heads/main --source-digest "$COMMIT" --deny-self-hosted-runners
+    - if: steps.verify.outcome == 'success'
+      shell: bash
+      env:
+        FILE: ${{ runner.temp }}/cictl-published/cictl-linux-${{ runner.arch == 'ARM64' && 'arm64' || 'amd64' }}
+      run: install -D -m 0755 "$FILE" "$RUNNER_TEMP/cictl/cictl"
+    - if: steps.verify.outcome != 'success'
       uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
       with:
-        install: false
+        install_args: --locked go
+        working_directory: ${{ github.action_path }}/../..
         cache: false
-    - if: steps.published.outputs.found != 'true'
-      shell: bash
-      run: '"$GITHUB_ACTION_PATH/../../scripts/install-tools.sh" go'
-    - if: steps.published.outputs.found != 'true'
+    - if: steps.verify.outcome != 'success'
       shell: bash
       env:
         CGO_ENABLED: '0'
@@ -26,6 +57,6 @@ runs:
         GOFLAGS: ''
         GOTOOLCHAIN: local
         GOWORK: 'off'
-      run: cd "$GITHUB_ACTION_PATH/../.." && go build -trimpath -o "$RUNNER_TEMP/cictl/cictl" ./cmd/cictl
+      run: go -C "$GITHUB_ACTION_PATH/../.." build -trimpath -o "$RUNNER_TEMP/cictl/cictl" ./cmd/cictl
     - shell: bash
       run: echo "$RUNNER_TEMP/cictl" >> "$GITHUB_PATH"

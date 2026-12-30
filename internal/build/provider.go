@@ -57,7 +57,8 @@ func (p Product) Provider(ctx context.Context, provider, platform, output string
 		_, err := p.Run(ctx, Command{Directory: p.Module, Env: env, Name: name, Args: args})
 		return err
 	}
-	// `go run` would build the builder for the other platform as well, so it is built once for this machine.
+	// `go run` would build the builder for the other platform as well, so it is built once for this machine. See CLI for the
+	// API that was checked.
 	builder := filepath.Join(work, "builder")
 	if err := run(nil, "go", "build", "-o", builder, "."); err != nil {
 		return err
@@ -167,6 +168,8 @@ func (p Product) SmokeProvider(ctx context.Context, directory, provider string) 
 		duplicate(source, filepath.Join(mirror, address, filepath.Base(source)))); err != nil {
 		return err
 	}
+	// Checked: github.com/hashicorp/terraform-exec. It starts the same command. OpenTofu has its installer of providers and the
+	// client for their schema in internal packages.
 	tofu := func(args ...string) ([]byte, error) {
 		return p.Run(ctx, Command{Directory: root, Env: []string{"TF_CLI_CONFIG_FILE=" + config}, Name: "tofu", Args: args})
 	}

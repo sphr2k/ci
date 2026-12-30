@@ -126,5 +126,8 @@ require (
 	k8s.io/klog/v2 v2.140.0 // indirect
 )
 
+// cictl uses the evidence module of its own commit. Its tags are for other repositories.
+replace github.com/sphr2k/ci/evidence => ./evidence
+
 // Templates of other modules
 ignore ./scaffold

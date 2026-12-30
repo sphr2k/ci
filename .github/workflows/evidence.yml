@@ -1,0 +1,47 @@
+name: Release the evidence module
+# Every commit on main that changes what others import from evidence/ gets the next evidence/vX.Y.Z. `cictl module` decides,
+# so there is no path filter: the next run also releases what an interrupted one has left.
+on:
+  push:
+    branches: [main]
+# One release at a time. A waiting run gives way to a newer one, which releases both commits.
+concurrency:
+  group: evidence
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  test:
+    if: github.ref_protected
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: ./actions/setup
+        with:
+          tools: go
+      - run: go test ./...
+        working-directory: evidence
+        env:
+          GOTOOLCHAIN: local
+
+  release:
+    needs: test
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      # Starts updates.yml.
+      actions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./actions/cictl
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: cictl module evidence

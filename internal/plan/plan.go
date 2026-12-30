@@ -194,17 +194,17 @@ func label(p Product) string {
 
 // Explain writes the plan for a person.
 func (p Plan) Explain(out io.Writer) {
-	fmt.Fprintf(out, "%s: %s of %.12s\n", p.Repository, p.Event, p.Source)
+	_, _ = fmt.Fprintf(out, "%s: %s of %.12s\n", p.Repository, p.Event, p.Source)
 	if p.Base != "" {
-		fmt.Fprintf(out, "compared with %.12s\n", p.Base)
+		_, _ = fmt.Fprintf(out, "compared with %.12s\n", p.Base)
 	}
 	if p.Reason != "" {
-		fmt.Fprintf(out, "repository checks: %t, %s\n", p.Check, p.Reason)
+		_, _ = fmt.Fprintf(out, "repository checks: %t, %s\n", p.Check, p.Reason)
 	}
 	for _, product := range p.Products {
-		fmt.Fprintf(out, "\n%s (%s in %s)\n", label(product), product.Kind, product.Directory)
+		_, _ = fmt.Fprintf(out, "\n%s (%s in %s)\n", label(product), product.Kind, product.Directory)
 		if product.Error != "" {
-			fmt.Fprintf(out, "  error    %s\n", product.Error)
+			_, _ = fmt.Fprintf(out, "  error    %s\n", product.Error)
 			continue
 		}
 		var names []string
@@ -214,8 +214,8 @@ func (p Plan) Explain(out io.Writer) {
 		if len(names) == 0 {
 			names = []string{"nothing"}
 		}
-		fmt.Fprintf(out, "  check    %t, %s\n  build    %s\n", product.Check, product.Reason, strings.Join(names, ", "))
+		_, _ = fmt.Fprintf(out, "  check    %t, %s\n  build    %s\n", product.Check, product.Reason, strings.Join(names, ", "))
 		decision := product.Release
-		fmt.Fprintf(out, "  release  %s\n", strings.TrimSpace(string(decision.Action)+" "+decision.Tag+decision.Channel)+", "+decision.Reason)
+		_, _ = fmt.Fprintf(out, "  release  %s\n", strings.TrimSpace(string(decision.Action)+" "+decision.Tag+decision.Channel)+", "+decision.Reason)
 	}
 }

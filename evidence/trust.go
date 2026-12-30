@@ -87,7 +87,7 @@ func (c Client) key(ctx context.Context, url, pin string) (signature.Verifier, e
 		if e != nil {
 			return nil, e
 		}
-		defer res.Body.Close()
+		defer func() { _ = res.Body.Close() }()
 		if res.StatusCode != 200 {
 			return nil, fmt.Errorf("key fetch: %d", res.StatusCode)
 		}

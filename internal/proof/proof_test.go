@@ -23,7 +23,7 @@ func published(t *testing.T) (*evidencetest.Registry, Checker) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	text, err := gzip.NewReader(file)
 	if err != nil {
 		t.Fatal(err)

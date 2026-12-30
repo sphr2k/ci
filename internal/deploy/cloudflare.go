@@ -75,7 +75,7 @@ func (c cloudflare) send(ctx context.Context, method, path, contentType, token s
 	if err != nil {
 		return err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	answer, err := io.ReadAll(io.LimitReader(response.Body, maxFile))
 	if err != nil {
 		return err
@@ -97,7 +97,7 @@ func (c cloudflare) send(ctx context.Context, method, path, contentType, token s
 		return nil
 	}
 	if err := json.Unmarshal(envelope.Result, result); err != nil {
-		return fmt.Errorf("Cloudflare %s %s: unexpected answer", method, path)
+		return fmt.Errorf("unexpected answer from Cloudflare to %s %s", method, path)
 	}
 	return nil
 }

@@ -55,7 +55,7 @@ func (p Product) CLI(ctx context.Context, target, binary, output string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	defer func() { _ = os.RemoveAll(work) }()
 	files := cliFiles(output, binary)
 	for _, platform := range sorted(files) {
 		goos, goarch := split(platform)
@@ -124,7 +124,7 @@ func unpack(path, binary string, to io.Writer) error {
 	if err != nil {
 		return err
 	}
-	defer file.Close()
+	defer func() { _ = file.Close() }()
 	compressed, err := gzip.NewReader(file)
 	if err != nil {
 		return err
@@ -159,7 +159,7 @@ func (p Product) SmokeCLI(ctx context.Context, directory, binary string) error {
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	defer func() { _ = os.RemoveAll(work) }()
 	executable := filepath.Join(work, binary)
 	file, err := os.OpenFile(executable, os.O_WRONLY|os.O_CREATE, 0o755)
 	if err != nil {

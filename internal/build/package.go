@@ -53,7 +53,7 @@ func (p Product) Package(ctx context.Context, item Package, output string, inven
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	defer func() { _ = os.RemoveAll(work) }()
 	payload := filepath.Join(source, "dist")
 	commands := [][]string{{"run", "build"}}
 	if item.Kind == "worker" {
@@ -259,7 +259,7 @@ func bundle(directory string) ([]byte, error) {
 		if err != nil {
 			return err
 		}
-		defer content.Close()
+		defer func() { _ = content.Close() }()
 		_, err = io.Copy(archive, content)
 		return err
 	}); err != nil {

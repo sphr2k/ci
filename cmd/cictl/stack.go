@@ -65,10 +65,10 @@ func runStack(ctx context.Context, args []string, getenv func(string) string, st
 				return err
 			}
 			if mode.Command == "plan" {
-				fmt.Fprintf(stderr, "::warning::Nothing is applied: %s.\n", mode.Reason)
+				_, _ = fmt.Fprintf(stderr, "::warning::Nothing is applied: %s.\n", mode.Reason)
 			}
 		}
-		fmt.Fprintf(stderr, "%s: %s\n", mode.Command, mode.Reason)
+		_, _ = fmt.Fprintf(stderr, "%s: %s\n", mode.Command, mode.Reason)
 		return setOutputs(getenv, func(out io.Writer) error {
 			pull := ""
 			if mode.PullRequest != 0 {
@@ -107,7 +107,7 @@ func runStack(ctx context.Context, args []string, getenv func(string) string, st
 		if err != nil {
 			return fmt.Errorf("state backup: %w", err)
 		}
-		fmt.Fprintln(stderr, "State copied to", copied)
+		_, _ = fmt.Fprintln(stderr, "State copied to", copied)
 		return nil
 	}
 	return usage
@@ -147,7 +147,7 @@ func selectStacks(directory string, getenv func(string) string, stderr io.Writer
 		return err
 	}
 	for _, name := range selection.Removed {
-		fmt.Fprintf(stderr, "::warning::The stack %s was removed. Its resources still exist: nothing destroys them.\n", name)
+		_, _ = fmt.Fprintf(stderr, "::warning::The stack %s was removed. Its resources still exist: nothing destroys them.\n", name)
 	}
 	_, gitops, err := repository.Read(commit, "platform.yaml")
 	if err != nil {
@@ -157,7 +157,7 @@ func selectStacks(directory string, getenv func(string) string, stderr io.Writer
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(stderr, "stacks: %s\nGitOps: %t\n", strings.Join(selection.Stacks, ", "), gitops)
+	_, _ = fmt.Fprintf(stderr, "stacks: %s\nGitOps: %t\n", strings.Join(selection.Stacks, ", "), gitops)
 	return setOutputs(getenv, func(out io.Writer) error {
 		_, err := fmt.Fprintf(out, "stacks=%s\ngitops=%t\n", stacks, gitops)
 		return err

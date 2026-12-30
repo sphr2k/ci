@@ -52,7 +52,7 @@ func (p Product) Provider(ctx context.Context, provider, platform, output string
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	defer func() { _ = os.RemoveAll(work) }()
 	run := func(env []string, name string, args ...string) error {
 		_, err := p.Run(ctx, Command{Directory: p.Module, Env: env, Name: name, Args: args})
 		return err
@@ -134,7 +134,7 @@ func (p Product) checkZip(path, provider string) error {
 	if err != nil {
 		return err
 	}
-	defer archive.Close()
+	defer func() { _ = archive.Close() }()
 	if len(archive.File) != 1 || archive.File[0].Name != p.providerBinary(provider) || archive.File[0].UncompressedSize64 == 0 || archive.File[0].Mode() != 0o755 {
 		return errors.New("expected one executable provider")
 	}
@@ -154,7 +154,7 @@ func (p Product) SmokeProvider(ctx context.Context, directory, provider string) 
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(work)
+	defer func() { _ = os.RemoveAll(work) }()
 	address := "registry.opentofu.org/ci/" + provider
 	mirror, root, config := filepath.Join(work, "mirror"), filepath.Join(work, "root"), filepath.Join(work, "cli.tfrc")
 	settings, err := json.Marshal(map[string]any{"terraform": map[string]any{"required_providers": map[string]any{
@@ -197,7 +197,7 @@ func duplicate(from, to string) (err error) {
 	if err != nil {
 		return err
 	}
-	defer source.Close()
+	defer func() { _ = source.Close() }()
 	target, err := os.Create(to)
 	if err != nil {
 		return err

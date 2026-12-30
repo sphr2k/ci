@@ -86,7 +86,7 @@ func switchRunner(ctx context.Context, repository runner.Repository, current, pr
 	if current == "" {
 		current = "defaults of the workflows"
 	}
-	fmt.Fprintf(stdout, "%s: %s\n", repository.Name, current)
+	_, _ = fmt.Fprintf(stdout, "%s: %s\n", repository.Name, current)
 	runs, err := repository.Waiting(ctx, provider)
 	if err != nil {
 		return err
@@ -99,7 +99,7 @@ func switchRunner(ctx context.Context, repository runner.Repository, current, pr
 				result = err.Error()
 			}
 		}
-		fmt.Fprintf(stdout, "  %s: %s: %s\n    %s\n", run.Name, strings.Join(run.Jobs, ", "), result, run.URL)
+		_, _ = fmt.Fprintf(stdout, "  %s: %s: %s\n    %s\n", run.Name, strings.Join(run.Jobs, ", "), result, run.URL)
 	}
 	return nil
 }

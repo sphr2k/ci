@@ -68,7 +68,7 @@ func (r *rotations) DownloadFile(url string, limit int64, timeout time.Duration)
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(f.Name())
+	defer func() { _ = os.Remove(f.Name()) }()
 	_, err = f.Write(data)
 	closeErr := f.Close()
 	if err != nil {

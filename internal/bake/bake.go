@@ -159,7 +159,7 @@ func (b Builder) Push(ctx context.Context) ([]Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer os.RemoveAll(directory)
+	defer func() { _ = os.RemoveAll(directory) }()
 	metadata := filepath.Join(directory, "metadata.json")
 	args := []string{"--metadata-file", metadata, "--set", "*.output=type=image,oci-mediatypes=true,push-by-digest=true,name-canonical=true,push=true"}
 	names := slices.Sorted(maps.Keys(targets))

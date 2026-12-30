@@ -48,8 +48,8 @@ func decide(event Event, inventory *Inventory, p product.Product, repo *source.R
 		return none("the schedule releases data")
 	case p.Kind != product.Data && event.Name == "schedule":
 		return none("the schedule releases data only")
-	case p.Kind != product.Images && event.Private:
-		return none("only images can be released from a private repository")
+	case p.Kind != product.Images && p.Kind != product.Data && event.Private:
+		return none("only images and data can be released from a private repository")
 	case p.Kind == product.Data:
 		if inventory.Main.SHA != event.SHA {
 			return none("main has moved on")

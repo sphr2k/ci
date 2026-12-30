@@ -307,6 +307,13 @@ func TestScheduledDataIsBuiltAgainAtTheSameCommit(t *testing.T) {
 	}
 }
 
+func TestDataOfAPrivateRepository(t *testing.T) {
+	repo := gittest.New(t)
+	head := repo.Commit("feat: start", gittest.Files("product.toml", "[[data]]\nname = \"index\"\ndirectory = \"pipelines/index\"\n"))
+	event := Event{Name: "workflow_dispatch", SHA: head, Ref: mainRef, Protected: true, Private: true}
+	requireDecisions(t, evaluate(t, repo, event, &Inventory{Main: Branch{head, true}}), map[string]string{"index": "build"})
+}
+
 func TestImagesOfAPrivateRepository(t *testing.T) {
 	repo := gittest.New(t)
 	head := repo.Commit("feat: start", gittest.Files("docker-bake.hcl", "", "product.toml", "initial-version = \"v2.0.0\"\n"))

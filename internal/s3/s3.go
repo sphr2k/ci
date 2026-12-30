@@ -74,7 +74,7 @@ func (c Client) once(ctx context.Context, method, url string, header map[string]
 	if err != nil {
 		return nil, 0, err
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	answer, err := io.ReadAll(response.Body)
 	return answer, response.StatusCode, err
 }

@@ -153,7 +153,7 @@ type access struct {
 	cache    string
 }
 
-func (a access) close() { os.RemoveAll(a.cache) }
+func (a access) close() { _ = os.RemoveAll(a.cache) }
 
 func open(ctx context.Context, getenv func(string) string) (a access, err error) {
 	if a.github, err = githubClient(getenv); err != nil {

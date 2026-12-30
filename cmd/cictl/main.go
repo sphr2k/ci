@@ -48,8 +48,7 @@ const usage = `usage: cictl COMMAND
   announce   start the update run of sphr2k/ci
   updates    run Renovate for the private or the public repositories that Forge grants
   runner     show or switch the runner provider of private repositories
-  release    release one product of a plan as this job, or complete its earlier release, and print the result as JSON
-`
+  release    release one product of a plan as this job, or complete its earlier release, and print the result as JSON`
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
@@ -250,7 +249,7 @@ func read(file string, value any) error {
 	if err != nil {
 		return err
 	}
-	defer input.Close()
+	defer func() { _ = input.Close() }()
 	return decode(input, file, value)
 }
 

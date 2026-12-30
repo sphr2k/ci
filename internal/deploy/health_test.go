@@ -55,7 +55,7 @@ func TestHealth(t *testing.T) {
 			}
 			answer.Header().Set("Content-Type", test.kind)
 			answer.WriteHeader(test.status)
-			fmt.Fprint(answer, test.body)
+			_, _ = fmt.Fprint(answer, test.body)
 		}
 		if err := test.health.check(t.Context(), w.environment()); (err == nil) != test.works {
 			t.Errorf("%s: got %v", name, err)

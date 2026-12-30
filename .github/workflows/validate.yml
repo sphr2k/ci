@@ -10,7 +10,7 @@ permissions:
   contents: read
 jobs:
   lint:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -19,20 +19,7 @@ jobs:
       - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
         with:
           install: false
-      - run: mise exec arbitre -- arbitre
-      - run: scripts/install-tools.sh go
-      - run: go vet ./...
-        env:
-          GOTOOLCHAIN: local
-      - run: go test ./...
-        env:
-          GOTOOLCHAIN: local
-      # A module of its own, so the commands above leave it out.
-      - run: go vet ./...
-        working-directory: evidence
-        env:
-          GOTOOLCHAIN: local
-      - run: go test ./...
-        working-directory: evidence
+      - run: scripts/install-tools.sh go gotestsum golangci-lint arbitre shellcheck
+      - run: mise run check
         env:
           GOTOOLCHAIN: local

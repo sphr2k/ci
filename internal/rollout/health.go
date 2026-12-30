@@ -119,7 +119,7 @@ func (m Monitor) Wait(ctx context.Context, expected []Application, revision stri
 			if line == "" {
 				line = fmt.Sprintf("all %d applications are healthy", len(expected))
 			}
-			fmt.Fprintln(m.Log, m.now().Format(time.TimeOnly), line)
+			_, _ = fmt.Fprintln(m.Log, m.now().Format(time.TimeOnly), line)
 			last = state
 		}
 		if state == "" {
@@ -130,7 +130,7 @@ func (m Monitor) Wait(ctx context.Context, expected []Application, revision stri
 		}
 		// Without an answer, the next round asks again.
 		if current, err := newest(ctx); err == nil && current != revision {
-			fmt.Fprintln(m.Log, m.now().Format(time.TimeOnly), fmt.Sprintf("%.8s was published meanwhile and replaces %.8s", current, revision))
+			_, _ = fmt.Fprintln(m.Log, m.now().Format(time.TimeOnly), fmt.Sprintf("%.8s was published meanwhile and replaces %.8s", current, revision))
 			return nil
 		}
 		if m.now().After(deadline) {
@@ -169,7 +169,7 @@ func (m Monitor) read(ctx context.Context) ([]Observed, error) {
 		// The error of net/http names the private address.
 		return nil, errors.New("no connection")
 	}
-	defer response.Body.Close()
+	defer func() { _ = response.Body.Close() }()
 	if response.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", response.StatusCode)
 	}

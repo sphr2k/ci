@@ -16,7 +16,7 @@ var escape = strings.NewReplacer("%", "%25", "\r", "%0D", "\n", "%0A")
 func (c *Client) Mask(value string) {
 	for line := range strings.FieldsFuncSeq(value, func(r rune) bool { return r == '\n' || r == '\r' }) {
 		if strings.TrimSpace(line) != "" {
-			fmt.Fprintf(c.Commands, "::add-mask::%s\n", escape.Replace(line))
+			_, _ = fmt.Fprintf(c.Commands, "::add-mask::%s\n", escape.Replace(line))
 		}
 	}
 }
@@ -37,7 +37,7 @@ func Export(file string, values map[string]string) error {
 		return err
 	}
 	if _, err := output.WriteString(text.String()); err != nil {
-		output.Close()
+		_ = output.Close()
 		return err
 	}
 	return output.Close()

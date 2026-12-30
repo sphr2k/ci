@@ -14,6 +14,8 @@ type Job struct {
 	Name      string `json:"name"`
 	Directory string `json:"directory"`
 	Check     bool   `json:"check"`
+	// CheckProvider also runs the check of a provider that is not built.
+	CheckProvider bool `json:"checkProvider"`
 	// Release says that the run publishes a version or a channel, or completes an earlier version.
 	Release bool `json:"release"`
 	// Version is what the artifacts are built as. A pull request and a completed release have none.
@@ -60,7 +62,7 @@ func (p Plan) Jobs() (map[product.Kind][]Job, error) {
 		if item.Error != "" || !item.Check && len(item.Build) == 0 && item.Release.Action == None {
 			continue
 		}
-		job := Job{Name: label(item), Directory: item.Directory, Check: item.Check, Release: item.Release.Action != None,
+		job := Job{Name: label(item), Directory: item.Directory, Check: item.Check, CheckProvider: item.CheckProvider, Release: item.Release.Action != None,
 			CLI: []Artifact{}, Images: []Artifact{}, Providers: []Artifact{}, Plan: p}
 		job.Plan.Products = []Product{item}
 		if item.Release.Action == Build {

@@ -33,6 +33,8 @@ type Product struct {
 	Directory string       `json:"directory"`
 	// Check runs the checks of the product.
 	Check bool `json:"check"`
+	// CheckProvider runs the check of a provider that is not built. Building one includes it.
+	CheckProvider bool `json:"checkProvider,omitempty"`
 	// Build lists the artifacts to build.
 	Build   []product.Target `json:"build"`
 	Reason  string           `json:"reason"`
@@ -116,6 +118,7 @@ func pullRequest(result Plan, products []product.Product, repo *source.Repositor
 		}
 		planned := Product{Name: p.Name, Kind: p.Kind, Directory: p.Directory, Check: scope > nothing, Build: []product.Target{},
 			Reason: reason, Release: Decision{Action: None, Reason: "a pull request releases nothing"}}
+		planned.CheckProvider = scope == builder
 		if scope == everything {
 			planned.Build = pullRequestBuilds(p)
 		}
@@ -136,27 +139,43 @@ type scope int
 const (
 	nothing scope = iota
 	checks
+	// builder also applies the changes to the source of a provider and tests them. That takes minutes instead of half an hour.
+	builder
 	everything
 )
 
 // sharedInputs concern every product: its declaration, its workflow and the tools of its checks.
 var sharedInputs = []string{product.Settings, ".github", "mise.toml", "mise.lock"}
 
-// affected selects by module. It compares paths instead of package graphs, so it can select too much but not too little.
+// affected selects by module. It compares paths instead of package graphs, so it can select too much. It leaves out the build
+// of a provider if only shared inputs or files that do not ship have changed. So a provider that product.toml renames is
+// first built by its release on main.
 func affected(p product.Product, changed []string) (scope, string) {
+	found, reason := nothing, "nothing changed in "+p.Directory
+	raise := func(to scope, why string) {
+		if to > found {
+			found, reason = to, why
+		}
+	}
+	provider := slices.ContainsFunc(p.Targets, func(target product.Target) bool { return target.Kind == "provider" })
 	for _, file := range changed {
-		if slices.ContainsFunc(sharedInputs, func(path string) bool { return product.Within(path, file) }) {
+		if !slices.ContainsFunc(sharedInputs, func(path string) bool { return product.Within(path, file) }) {
+			continue
+		}
+		// Nothing of this goes into a provider, which takes long to build. Its Go is the one in mise.toml of sphr2k/ci.
+		if !provider {
 			return everything, file + " concerns every product"
 		}
+		raise(checks, file+" concerns the checks of every product")
 	}
 	if p.Kind == product.Workers || p.Kind == product.Images {
 		return everything, "the product covers the repository"
 	}
-	found, reason := nothing, "nothing changed in "+p.Directory
 	for _, file := range changed {
 		if !product.Within(p.Directory, file) {
 			continue
 		}
+		ships := p.Ships(file)
 		file := strings.TrimPrefix(file, p.Directory+"/")
 		switch {
 		case p.Kind != product.Go:
@@ -166,7 +185,11 @@ func affected(p product.Product, changed []string) (scope, string) {
 				reason = "only documentation changed"
 			}
 		case strings.HasSuffix(file, "_test.go") || slices.Contains(strings.Split(file, "/"), "testdata"):
-			found, reason = checks, "only tests changed"
+			raise(checks, "only tests changed")
+		case !ships && provider:
+			raise(builder, file+" is not shipped, but can break the build")
+		case !ships:
+			raise(checks, file+" is not shipped")
 		default:
 			return everything, file + " changed"
 		}

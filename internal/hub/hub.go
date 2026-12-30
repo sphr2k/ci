@@ -98,7 +98,8 @@ func (c *Client) Publish(ctx context.Context, id int64, body string, latest bool
 }
 
 // CreateRelease publishes a version that has no artifacts. GitHub creates its Git tag in the same request, so there is
-// never one without the other. It is not the latest release of the repository.
+// never one without the other. It asks GitHub not to make it the latest release. GitHub still shows it as that in a
+// repository without other releases, such as this one.
 func (c *Client) CreateRelease(ctx context.Context, tag, commit, body string) error {
 	_, _, err := c.github.Repositories.CreateRelease(ctx, c.owner, c.name, github.CreateReleaseRequest{TagName: tag,
 		TargetCommitish: &commit, Name: &tag, Body: &body, MakeLatest: new("false")})

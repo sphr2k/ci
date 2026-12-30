@@ -107,6 +107,9 @@ func decide(event Event, inventory *Inventory, p product.Product, repo *source.R
 	if err != nil {
 		return Decision{}, err
 	}
+	if version.Compare(next, p.InitialVersion) < 0 {
+		next = p.InitialVersion
+	}
 	notes, err := version.Notes(shipped)
 	return Decision{Action: Build, Version: next, Tag: p.Tag(next), Previous: previous.Tag, Breaking: breaking, Notes: notes,
 		Reason: fmt.Sprintf("%d shipped changes since %s", len(shipped), previous.Tag)}, err

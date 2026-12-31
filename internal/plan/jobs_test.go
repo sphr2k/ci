@@ -77,11 +77,20 @@ func TestOutputsAreOneLineEach(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	if len(lines) != 6 || lines[1] != "workers=[]" || lines[2] != "images=[]" || lines[3] != "app=[]" || lines[4] != "data=[]" || lines[5] != "check=true" {
+	if len(lines) != 7 || lines[1] != "workers=[]" || lines[2] != "images=[]" || lines[3] != "app=[]" || lines[4] != "data=[]" || lines[5] != "check=true" || lines[6] != "announce=true" {
 		t.Fatalf("got %q", lines)
 	}
 	var jobs []Job
 	if err := json.Unmarshal([]byte(strings.TrimPrefix(lines[0], "go=")), &jobs); err != nil || len(jobs) != 1 || !reflect.DeepEqual(jobs[0].Plan.Products, p.Products) {
 		t.Errorf("got %+v, %v", jobs, err)
+	}
+}
+
+// It has nothing to do in a run that releases nothing, so the products count, not the jobs.
+func TestNoDeploymentWaitsForAnApp(t *testing.T) {
+	var out strings.Builder
+	p := Plan{Products: []Product{{Kind: product.App, Release: Decision{Action: None}}}}
+	if err := p.Outputs(&out); err != nil || !strings.HasSuffix(out.String(), "announce=false\n") {
+		t.Errorf("got %q, %v", out.String(), err)
 	}
 }

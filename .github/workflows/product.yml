@@ -36,6 +36,7 @@ jobs:
       app: ${{ steps.plan.outputs.app }}
       data: ${{ steps.plan.outputs.data }}
       check: ${{ steps.plan.outputs.check }}
+      announce: ${{ steps.plan.outputs.announce }}
     steps:
       # A pull request is compared with the first parent of its merge commit, a version with the one before it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -153,9 +154,10 @@ jobs:
       - run: echo "Everything that had to run passed."
 
   announce:
-    needs: result
+    needs: [plan, result]
+    # No deployment waits for a macOS app.
     # Without a status function GitHub adds success(), which is false as soon as any job above was skipped.
-    if: ${{ !cancelled() && needs.result.result == 'success' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && needs.result.result == 'success' && needs.plan.outputs.announce == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     permissions:
       id-token: write
     uses: ./.github/workflows/announce.yml

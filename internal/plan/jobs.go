@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/sphr2k/ci/internal/product"
@@ -95,8 +96,8 @@ func (p Plan) Jobs() (map[product.Kind][]Job, error) {
 	return result, nil
 }
 
-// Outputs writes the jobs as outputs of a GitHub step: a list for each kind of product, and whether the checks of the
-// repository run.
+// Outputs writes the jobs as outputs of a GitHub step: a list for each kind of product, whether the checks of the
+// repository run, and whether the update run starts afterwards.
 func (p Plan) Outputs(out io.Writer) error {
 	jobs, err := p.Jobs()
 	if err != nil {
@@ -111,6 +112,8 @@ func (p Plan) Outputs(out io.Writer) error {
 			return err
 		}
 	}
-	_, err = fmt.Fprintf(out, "check=%t\n", p.Check)
+	// The update run serves deployments. None of them waits for a macOS app.
+	app := slices.ContainsFunc(p.Products, func(item Product) bool { return item.Kind == product.App })
+	_, err = fmt.Fprintf(out, "check=%t\nannounce=%t\n", p.Check, !app)
 	return err
 }

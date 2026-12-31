@@ -155,7 +155,7 @@ jobs:
 
   announce:
     needs: [plan, result]
-    # No deployment waits for a macOS app.
+    # No deployment waits for a macOS app or a repository without a product.
     # Without a status function GitHub adds success(), which is false as soon as any job above was skipped.
     if: ${{ !cancelled() && needs.result.result == 'success' && needs.plan.outputs.announce == 'true' && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' }}
     permissions:

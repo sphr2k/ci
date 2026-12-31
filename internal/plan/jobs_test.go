@@ -87,10 +87,18 @@ func TestOutputsAreOneLineEach(t *testing.T) {
 }
 
 // It has nothing to do in a run that releases nothing, so the products count, not the jobs.
-func TestNoDeploymentWaitsForAnApp(t *testing.T) {
+func TestDeploymentsWaitForProducts(t *testing.T) {
+	for want, products := range map[string][]Product{
+		"true":  {{Kind: product.Data, Release: Decision{Action: None}}},
+		"false": {{Kind: product.App, Release: Decision{Action: None}}},
+	} {
+		var out strings.Builder
+		if err := (Plan{Products: products}).Outputs(&out); err != nil || !strings.HasSuffix(out.String(), "announce="+want+"\n") {
+			t.Errorf("got %q, %v", out.String(), err)
+		}
+	}
 	var out strings.Builder
-	p := Plan{Products: []Product{{Kind: product.App, Release: Decision{Action: None}}}}
-	if err := p.Outputs(&out); err != nil || !strings.HasSuffix(out.String(), "announce=false\n") {
-		t.Errorf("got %q, %v", out.String(), err)
+	if err := (Plan{Check: true}).Outputs(&out); err != nil || !strings.HasSuffix(out.String(), "announce=false\n") {
+		t.Errorf("without a product: got %q, %v", out.String(), err)
 	}
 }

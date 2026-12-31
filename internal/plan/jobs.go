@@ -112,8 +112,8 @@ func (p Plan) Outputs(out io.Writer) error {
 			return err
 		}
 	}
-	// The update run serves deployments. None of them waits for a macOS app.
-	app := slices.ContainsFunc(p.Products, func(item Product) bool { return item.Kind == product.App })
-	_, err = fmt.Fprintf(out, "check=%t\nannounce=%t\n", p.Check, !app)
+	// The update run serves deployments. They wait for products, but not for a macOS app.
+	announce := slices.ContainsFunc(p.Products, func(item Product) bool { return item.Kind != product.App })
+	_, err = fmt.Fprintf(out, "check=%t\nannounce=%t\n", p.Check, announce)
 	return err
 }

@@ -14,7 +14,7 @@ func runApp(ctx context.Context, args []string, getenv func(string) string, stde
 	flags := flag.NewFlagSet("app", flag.ContinueOnError)
 	flags.SetOutput(stderr)
 	planFile := flags.String("plan", "", "output of cictl plan. Default is the variable PLAN")
-	directory := flags.String("directory", "dist", "directory with the ZIP that the build has made and the smoke test has started")
+	directory := flags.String("directory", "dist", "directory with the ZIP that the build has made")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}

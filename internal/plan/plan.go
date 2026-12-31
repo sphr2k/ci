@@ -168,7 +168,7 @@ func affected(p product.Product, changed []string) (scope, string) {
 		}
 		raise(checks, file+" concerns the checks of every product")
 	}
-	if p.Kind == product.Workers || p.Kind == product.Images {
+	if p.Kind == product.Workers || p.Kind == product.Images || p.Kind == product.App {
 		return everything, "the product covers the repository"
 	}
 	for _, file := range changed {

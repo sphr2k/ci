@@ -52,6 +52,7 @@ const usage = `usage: cictl COMMAND
   announce   start the update run of sphr2k/ci
   updates    run Renovate for the private or the public repositories that Forge grants
   runner     show or switch the runner provider of private repositories
+  app        release the macOS app of a plan on GitHub, as a ZIP and its SHA-256
   release    release one product of a plan as this job, or complete its earlier release, and print the result as JSON`
 
 func main() {
@@ -113,6 +114,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return runSelf(ctx, args, getenv, stderr)
 	case "runner":
 		return runRunner(ctx, args, getenv, stdout, stderr)
+	case "app":
+		return runApp(ctx, args, getenv, stderr)
 	case "release":
 		return runRelease(ctx, args, getenv, stdout, stderr)
 	default:

@@ -3,12 +3,15 @@
 //
 //	shipped = ["workers"]            # changing these releases a version, default is everything
 //	not-shipped = ["scripts"]        # except these, besides tests and documentation
-//	initial-version = "v1.0.0"       # the lowest version of the images of a Bake file
+//	initial-version = "v1.0.0"       # the lowest version of the images of a Bake file or of a macOS app
 //
 //	[image]                          # released together with the Workers
 //	name = "app-image"
 //	bake-file = "docker-bake.hcl"
 //	smoke = ["python3", "/app/smoke.py"]
+//
+//	[macos-app]                      # an app for macOS arm64, released as a ZIP on GitHub
+//	name = "App"
 //
 //	[[go]]                           # one table per Go product
 //	product = "app"
@@ -45,18 +48,19 @@ const Settings = "product.toml"
 // Kind selects how a product is built.
 type Kind string
 
-// A repository has Workers, the images of a Bake file or Go products. Data can accompany each of them.
+// A repository has Workers, a macOS app, the images of a Bake file or Go products. Data can accompany each of them.
 const (
 	Go      Kind = "go"
 	Workers Kind = "workers"
 	Images  Kind = "images"
+	App     Kind = "app"
 	Data    Kind = "data"
 )
 
 // Target is one artifact of a product.
 type Target struct {
 	Name string `json:"name"`
-	// Kind is cli, image, provider, worker, bake or data.
+	// Kind is cli, image, provider, worker, bake, app or data.
 	Kind string `json:"kind"`
 	// Path is a Go package, a directory or a Bake file.
 	Path string `json:"path,omitempty"`
@@ -122,6 +126,7 @@ type settings struct {
 	NotShipped     []string       `toml:"not-shipped"`
 	InitialVersion string         `toml:"initial-version"`
 	Image          *imageSettings `toml:"image"`
+	App            *appSettings   `toml:"macos-app"`
 	Go             []goSettings   `toml:"go"`
 	Data           []dataSettings `toml:"data"`
 }
@@ -130,6 +135,10 @@ type imageSettings struct {
 	Name     string   `toml:"name"`
 	BakeFile string   `toml:"bake-file"`
 	Smoke    []string `toml:"smoke"`
+}
+
+type appSettings struct {
+	Name string `toml:"name"`
 }
 
 type goSettings struct {
@@ -213,8 +222,17 @@ func (s settings) products(repository string, files []string) ([]Product, error)
 			workers = append(workers, worker)
 		}
 	}
+	if s.App != nil && (len(workers) > 0 || len(s.Go) > 0) {
+		return nil, errors.New("a repository with a macOS app has neither Workers nor Go products")
+	}
 	var products []Product
 	switch {
+	case s.App != nil:
+		if !binary.MatchString(s.App.Name) {
+			return nil, fmt.Errorf("invalid app name %q", s.App.Name)
+		}
+		products = append(products, Product{Kind: App, Directory: ".", InitialVersion: s.InitialVersion, shipped: shipped,
+			Targets: []Target{{Name: s.App.Name, Kind: "app"}}})
 	case len(workers) > 0:
 		if len(s.Go) > 0 {
 			return nil, errors.New("a repository has either Workers or Go products")

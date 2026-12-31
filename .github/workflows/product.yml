@@ -33,6 +33,7 @@ jobs:
       go: ${{ steps.plan.outputs.go }}
       workers: ${{ steps.plan.outputs.workers }}
       images: ${{ steps.plan.outputs.images }}
+      app: ${{ steps.plan.outputs.app }}
       data: ${{ steps.plan.outputs.data }}
       check: ${{ steps.plan.outputs.check }}
     steps:
@@ -97,6 +98,15 @@ jobs:
     with:
       job: ${{ toJSON(fromJSON(needs.plan.outputs.images)[0]) }}
 
+  app:
+    needs: plan
+    if: "!cancelled() && needs.plan.outputs.app != '' && needs.plan.outputs.app != '[]'"
+    permissions:
+      contents: write
+    uses: ./.github/workflows/app.yml
+    with:
+      job: ${{ toJSON(fromJSON(needs.plan.outputs.app)[0]) }}
+
   data:
     needs: plan
     if: "!cancelled() && needs.plan.outputs.data != '' && needs.plan.outputs.data != '[]'"
@@ -133,7 +143,7 @@ jobs:
   # The required check of everything that runs. A skipped job has nothing to say, a failed or cancelled one stops the
   # merge.
   result:
-    needs: [plan, go, workers, images, data, check]
+    needs: [plan, go, workers, images, app, data, check]
     if: always()
     runs-on: ${{ vars.RUNNER_SMALL || 'ubuntu-24.04' }}
     timeout-minutes: 5

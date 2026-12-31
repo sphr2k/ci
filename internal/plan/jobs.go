@@ -57,7 +57,7 @@ func (p Product) Artifact(target product.Target) string {
 
 // Jobs returns the products with something to do, by their kind. A product that could not be planned has no job.
 func (p Plan) Jobs() (map[product.Kind][]Job, error) {
-	result := map[product.Kind][]Job{product.Go: {}, product.Workers: {}, product.Images: {}, product.Data: {}}
+	result := map[product.Kind][]Job{product.Go: {}, product.Workers: {}, product.Images: {}, product.App: {}, product.Data: {}}
 	for _, item := range p.Products {
 		if item.Error != "" || !item.Check && len(item.Build) == 0 && item.Release.Action == None {
 			continue
@@ -84,6 +84,8 @@ func (p Plan) Jobs() (map[product.Kind][]Job, error) {
 				job.Packages = true
 			case target.Kind == "bake":
 				job.Bake = true
+			case target.Kind == "app":
+				// app.yml always builds the only app of a repository.
 			default:
 				return nil, fmt.Errorf("%s: unknown kind of artifact %q", target.Name, target.Kind)
 			}
@@ -100,7 +102,7 @@ func (p Plan) Outputs(out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	for _, kind := range []product.Kind{product.Go, product.Workers, product.Images, product.Data} {
+	for _, kind := range []product.Kind{product.Go, product.Workers, product.Images, product.App, product.Data} {
 		line, err := json.Marshal(jobs[kind])
 		if err != nil {
 			return err

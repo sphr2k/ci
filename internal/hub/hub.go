@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -95,6 +97,23 @@ func (c *Client) Publish(ctx context.Context, id int64, body string, latest bool
 	_, _, err := c.github.Repositories.UpdateRelease(ctx, c.owner, c.name, id,
 		github.UpdateReleaseRequest{Draft: new(false), Body: &body, MakeLatest: new(strconv.FormatBool(latest))})
 	return err
+}
+
+// Delete removes a release or draft, but no Git tag.
+func (c *Client) Delete(ctx context.Context, id int64) error {
+	_, err := c.github.Repositories.DeleteRelease(ctx, c.owner, c.name, id)
+	return err
+}
+
+// Upload adds a file to a draft and returns the digest that GitHub has computed, such as sha256:HEX.
+func (c *Client) Upload(ctx context.Context, id int64, path string) (string, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = file.Close() }()
+	asset, _, err := c.github.Repositories.UploadReleaseAsset(ctx, c.owner, c.name, id, &github.UploadOptions{Name: filepath.Base(path)}, file)
+	return asset.GetDigest(), err
 }
 
 // CreateRelease publishes a version that has no artifacts. GitHub creates its Git tag in the same request, so there is

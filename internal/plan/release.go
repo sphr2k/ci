@@ -60,6 +60,10 @@ func decide(event Event, inventory *Inventory, p product.Product, repo *source.R
 	if err != nil {
 		return Decision{}, err
 	}
+	if p.Kind == product.App {
+		// The draft of an interrupted release reserves nothing. It has no Git tag, and the next release replaces it.
+		history = slices.DeleteFunc(history, func(release Release) bool { return release.Draft })
+	}
 	drafts := slices.DeleteFunc(slices.Clone(history), func(release Release) bool { return !release.Draft })
 	reserved := func(draft Release) (Decision, error) {
 		return Decision{Action: Recover, Version: draft.Tag, Tag: p.Tag(draft.Tag), ReleaseID: draft.ID,

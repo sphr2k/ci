@@ -25,6 +25,7 @@ func TestJobs(t *testing.T) {
 	recovered := Product{Name: "old", Kind: product.Go, Directory: "old", Release: Decision{Action: Recover, Version: "v1.0.0", ReleaseID: 7}}
 	workers := Product{Kind: product.Workers, Directory: ".", Check: true, Release: build, Build: []product.Target{target("api", "worker", "api"), target("helper", "image", "docker-bake.hcl")}}
 	images := Product{Kind: product.Images, Directory: ".", Check: true, Release: build, Build: []product.Target{target("app", "bake", "docker-bake.hcl")}}
+	app4mac := Product{Kind: product.App, Directory: ".", Check: true, Release: build, Build: []product.Target{target("App", "app", "")}}
 	data := Product{Name: "index", Kind: product.Data, Directory: "index", Check: true, Release: Decision{Action: Build, Channel: "index-main"}, Build: []product.Target{target("index", "data", "index")}}
 	none := []Artifact{}
 	for name, test := range map[string]struct {
@@ -41,6 +42,7 @@ func TestJobs(t *testing.T) {
 		"interrupted release": {recovered, Job{Name: "old", Directory: "old", Release: true, CLI: none, Images: none, Providers: none}},
 		"Workers":             {workers, Job{Name: "workers", Directory: ".", Check: true, Release: true, Version: "v1.2.0", CLI: none, Images: none, Providers: none, Packages: true, Container: true}},
 		"Bake file":           {images, Job{Name: "images", Directory: ".", Check: true, Release: true, Version: "v1.2.0", CLI: none, Images: none, Providers: none, Bake: true}},
+		"macOS app":           {app4mac, Job{Name: "app", Directory: ".", Check: true, Release: true, Version: "v1.2.0", CLI: none, Images: none, Providers: none}},
 		"data":                {data, Job{Name: "index", Directory: "index", Check: true, Release: true, CLI: none, Images: none, Providers: none, Packages: true}},
 	} {
 		whole := Plan{Repository: "sphr2k/app", Event: "push", Source: "c", Products: []Product{
@@ -75,7 +77,7 @@ func TestOutputsAreOneLineEach(t *testing.T) {
 		t.Fatal(err)
 	}
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	if len(lines) != 5 || lines[1] != "workers=[]" || lines[2] != "images=[]" || lines[3] != "data=[]" || lines[4] != "check=true" {
+	if len(lines) != 6 || lines[1] != "workers=[]" || lines[2] != "images=[]" || lines[3] != "app=[]" || lines[4] != "data=[]" || lines[5] != "check=true" {
 		t.Fatalf("got %q", lines)
 	}
 	var jobs []Job

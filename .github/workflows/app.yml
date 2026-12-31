@@ -1,0 +1,63 @@
+name: Check, build and release a macOS app
+# Built on Linux. Nothing starts the app here, because a Mac runner can take long to become free. The caller's task
+# `check` also writes dist/NAME-VERSION-mac-arm64.zip, with the variable VERSION, such as v1.2.0. It is `dev` on a pull
+# request, where any version will do. A release publishes exactly this ZIP.
+on:
+  workflow_call:
+    inputs:
+      job:
+        description: JSON object with what to run, see internal/plan/jobs.go
+        type: string
+        required: true
+permissions: {}
+concurrency:
+  group: app-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  build:
+    runs-on: ${{ vars.RUNNER_MEDIUM || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92
+        with:
+          cache: false
+      - env:
+          VERSION: ${{ fromJSON(inputs.job).version || 'dev' }}
+        run: mise run check
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: app-${{ github.run_attempt }}
+          path: dist/*-mac-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  release:
+    needs: build
+    if: fromJSON(inputs.job).release
+    runs-on: ubuntu-26.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .ci
+          persist-credentials: false
+      - uses: ./.ci/actions/cictl
+      # "Re-run failed jobs" finds no ZIP of its attempt and fails, "Re-run all jobs" works.
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: app-${{ github.run_attempt }}
+          path: dist
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PLAN: ${{ toJSON(fromJSON(inputs.job).plan) }}
+        run: cictl app --directory dist

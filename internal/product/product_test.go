@@ -52,6 +52,7 @@ func TestProductsFollowFromTheFiles(t *testing.T) {
 		{"nothing", "", []string{"README.md"}, nil},
 		{"a Bake file", "", []string{"docker-bake.hcl"}, []string{"images v1.0.0: bake app docker-bake.hcl"}},
 		{"a Bake file below the root", "", []string{"a/docker-bake.hcl"}, nil},
+		{"a macOS app", "[macos-app]\nname = \"Hyper\"", nil, []string{"app v1.0.0: app Hyper "}},
 		{"one Worker", "", []string{"cloudflare.config.ts", "docker-bake.hcl"}, []string{"workers v1.0.0: worker app ."}},
 		{"one image of the repository", "[[go]]\nimages = [\"./cmd/server\"]", nil, []string{"go v1.0.0: image app ./cmd/server"}},
 		{"Workers, an image and data", `
@@ -141,6 +142,8 @@ func TestRejectsWhatItCannotRelease(t *testing.T) {
 		{"[[go]]\nprovider = \"a\"\ncli = \"./a\"", "", "provider alone"},
 		{"[[go]]\nproduct = \"p\"\ncli = \"./a\"\n[[go]]\nproduct = \"p\"\ncli = \"./b\"", "", "several products"},
 		{"[[go]]\ncli = \"./a\"", worker, "either Workers or Go"},
+		{"[macos-app]\nname = \"a/b\"", "", "invalid app name"},
+		{"[macos-app]\nname = \"a\"", worker, "neither Workers nor Go"},
 		{"[[data]]\nname = \"a\"", "", "data needs a name and a directory"},
 		{"[[data]]\nname = \"a\"\ndirectory = \"a\"\nnot-shipped = [\"../b\"]", "", "invalid not-shipped path"},
 		{"shipped = [\"/etc\"]", "", "invalid path"},

@@ -162,6 +162,9 @@ jobs:
         env:
           ROOT: source/stacks/${{ matrix.stack }}/tofu
         run: rm -f "$ROOT/tfplan"
+      - name: Revoke the Cloudflare token
+        if: always() && env.CLOUDFLARE_API_TOKEN != ''
+        run: cictl forge revoke
 
   gitops:
     needs: select

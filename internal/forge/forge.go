@@ -415,21 +415,32 @@ func (c *Client) doppler(ctx context.Context, g grant, names []string) (map[stri
 	return values, nil
 }
 
-// With leases for one piece of work and revokes the GitHub token afterwards, also if the work fails or is cancelled.
-// The other types cannot be revoked. A failed revocation is only a warning, because the token expires.
+// With leases for one piece of work and revokes the tokens afterwards, also if the work fails or is cancelled.
 func (c *Client) With(ctx context.Context, s Selection, work func(map[string]string) error) error {
 	values, err := c.Lease(ctx, s)
 	if err != nil {
 		return err
 	}
-	if token := values["GH_TOKEN"]; token != "" {
-		defer func() {
-			err := c.call(context.WithoutCancel(ctx), request{label: "revocation", method: http.MethodDelete,
-				url: "https://api.github.com/installation/token", bearer: token}, nil)
-			if err != nil {
-				_, _ = fmt.Fprintf(c.Commands, "::warning::The GitHub token stays valid until it expires (%v)\n", err)
-			}
-		}()
-	}
+	defer func() {
+		c.revoke(ctx, "GitHub", "https://api.github.com/installation/token", values["GH_TOKEN"])
+		c.RevokeCloudflare(ctx, values["CLOUDFLARE_API_TOKEN"])
+	}()
 	return work(values)
+}
+
+// RevokeCloudflare ends a leased Cloudflare API token. Cloudflare lets no token delete itself, so Forge does it.
+func (c *Client) RevokeCloudflare(ctx context.Context, token string) {
+	c.revoke(ctx, "Cloudflare", c.Origin+"/v1/sts/"+exchanges[CloudflareAPI].path, token)
+}
+
+// revoke ends a token, also in a cancelled job. The other types cannot be revoked. A failure is only a warning, because
+// the token expires.
+func (c *Client) revoke(ctx context.Context, name, url, token string) {
+	if token == "" {
+		return
+	}
+	err := c.call(context.WithoutCancel(ctx), request{label: "revocation", method: http.MethodDelete, url: url, bearer: token}, nil)
+	if err != nil {
+		_, _ = fmt.Fprintf(c.Commands, "::warning::The %s token stays valid until it expires (%v)\n", name, err)
+	}
 }

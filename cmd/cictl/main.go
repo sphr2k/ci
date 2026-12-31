@@ -33,7 +33,8 @@ const usage = `usage: cictl COMMAND
   inventory  print main and the releases of GITHUB_REPOSITORY as JSON, read with GH_TOKEN. With --repo also what the data
              that a push releases was last built from
   forge      lease the credentials of this job, for the command in FORGE_RUN or for its later steps. FORGE_RUN is a program and
-             its arguments, separated by spaces. No shell reads it
+             its arguments, separated by spaces. No shell reads it. "forge revoke" ends the Cloudflare API token that later
+             steps got
   plan       print what a run checks, builds and releases as JSON, and explain it on stderr
   go-cache   name the Go caches of a module as step outputs, for actions/go-cache
   build      build a CLI or an OpenTofu provider into a directory, or a Go image into the registry
@@ -77,6 +78,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	case "inventory":
 		return runInventory(ctx, args, getenv, stdout, stderr)
 	case "forge":
+		if len(args) == 1 && args[0] == "revoke" {
+			forge.FromActions(getenv, stdout).RevokeCloudflare(ctx, getenv("CLOUDFLARE_API_TOKEN"))
+			return nil
+		}
 		return runForge(ctx, forge.FromActions(getenv, stdout), getenv, stdout, stderr)
 	case "plan":
 		return runPlan(args, getenv, stdout, stderr)

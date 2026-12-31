@@ -221,6 +221,45 @@ func TestWithRevokesTheGitHubTokenInAnyCase(t *testing.T) {
 	}
 }
 
+func TestWithRevokesTheCloudflareToken(t *testing.T) {
+	server := &forgetest.Server{Grants: "[" + github + "," + api + "]"}
+	client, log := newClient(server, nil)
+	ended := func() (result []forgetest.Request) {
+		for _, r := range server.Requests(sts + "cloudflare/token") {
+			if r.Method == http.MethodDelete {
+				result = append(result, r)
+			}
+		}
+		return result
+	}
+	err := client.With(t.Context(), Selection{}, func(map[string]string) error {
+		if len(ended()) != 0 {
+			t.Error("revoked before the work")
+		}
+		return nil
+	})
+	if got := ended(); err != nil || len(got) != 1 || got[0].Bearer != "secret-token" || got[0].Body != "" || len(server.Requests(revoke)) != 1 {
+		t.Errorf("%v, %+v", err, got)
+	}
+	if strings.Contains(log.String(), "::warning::") {
+		t.Error(log.String())
+	}
+	server.Answer = func(r forgetest.Request) *http.Response {
+		if r.Method == http.MethodDelete {
+			return forgetest.Response(404, `{"error":"unknown_token"}`)
+		}
+		return nil
+	}
+	client.RevokeCloudflare(t.Context(), "secret-token")
+	if !strings.Contains(log.String(), "::warning::The Cloudflare token stays valid until it expires (revocation: HTTP 404 unknown_token)") {
+		t.Error(log.String())
+	}
+	before := len(server.Requests(""))
+	if client.RevokeCloudflare(t.Context(), ""); len(server.Requests("")) != before {
+		t.Error("sent a request without a token")
+	}
+}
+
 func answer(response func() *http.Response) func(forgetest.Request) *http.Response {
 	return func(r forgetest.Request) *http.Response {
 		if strings.HasPrefix(r.URL, sts) {
